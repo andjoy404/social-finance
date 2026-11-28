@@ -201,8 +201,12 @@ describe('ResidentDetail — renders resident information', () => {
   })
 
   it('Ketua RT sees pre-populated NIK in Ubah modal and saves updated NIK', async () => {
-    let residentPatchBody: Record<string, unknown> | null = null
-    let householdPatchBody: Record<string, unknown> | null = null
+    interface CapturedPatchBody {
+      nik?: string
+      [key: string]: unknown
+    }
+    let residentPatchBody: CapturedPatchBody = {}
+    let householdPatchBody: CapturedPatchBody = {}
     const testResident: ApiResident = {
       ...mockResident,
       house_number: '001',
@@ -254,11 +258,9 @@ describe('ResidentDetail — renders resident information', () => {
     fireEvent.click(submitBtn)
 
     await waitFor(() => {
-      expect(residentPatchBody).not.toBeNull()
+      expect(residentPatchBody.nik).toBe('3201019999990001')
+      expect(householdPatchBody.nik).toBe('3201019999990001')
     })
-
-    expect(residentPatchBody?.nik).toBe('3201019999990001')
-    expect(householdPatchBody?.nik).toBe('3201019999990001')
   })
 
   it('renders phone number', async () => {

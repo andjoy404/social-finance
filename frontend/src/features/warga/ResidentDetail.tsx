@@ -58,7 +58,6 @@ export function ResidentDetail() {
   const isSuperAdmin = isSuperAdminUser(user)
   const isKetua = isKetuaRTUser(user)
   const isPengurus = user.role === 'pengurus'
-  const isSecurity = (user.jabatan ?? '').trim().toLowerCase() === 'keamanan'
   // Strict privacy rule: NIK is viewable ONLY by Ketua RT in their active RT.
   // Super Admin and other roles (Sekretaris, Bendahara, Keamanan, regular Warga, etc.) MUST NOT see NIK.
   const showNik = isKetua && !isSuperAdmin
