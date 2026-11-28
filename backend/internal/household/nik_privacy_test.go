@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"social-finance/internal/auth"
 
@@ -265,4 +266,160 @@ func TestNIKPrivacy_RBAC(t *testing.T) {
 		require.True(t, foundPhone, "Export for Ketua RT must include phone")
 		require.True(t, foundEmail, "Export for Ketua RT must include email")
 	})
+}
+
+func TestNIK_LeadingZeroAndRoundTrip(t *testing.T) {
+	pool := testPool(t)
+	t.Cleanup(func() { pool.Close() })
+	signingSecret()
+
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1000000)
+	rtID := setupTestRT(t, pool, "RoundTrip RT", 1, "RTR"+suffix)
+
+	// Ketua RT token (role=warga, jabatan=ketua, within RT)
+	ketuaUID := toUUID("ketua-" + suffix)
+	ketuaMID := toUUID("mid-ketua-" + suffix)
+	_, _ = pool.Raw().ExecContext(context.Background(),
+		`INSERT INTO users (id, email, phone, password_hash, full_name, is_active)
+		 VALUES ($1, $2, '08123456789', 'dummyhash', 'Ketua RT', true)
+		 ON CONFLICT (id) DO UPDATE SET is_active = true`,
+		ketuaUID, fmt.Sprintf("ketua-%s@test.com", suffix),
+	)
+	_, _ = pool.Raw().ExecContext(context.Background(),
+		`INSERT INTO user_rt_memberships (id, user_id, rt_id, role, jabatan, is_active)
+		 VALUES ($1, $2, $3, 'warga', 'ketua', true)
+		 ON CONFLICT (id) DO UPDATE SET role = EXCLUDED.role, jabatan = EXCLUDED.jabatan, is_active = true`,
+		ketuaMID, ketuaUID, rtID,
+	)
+	ketuaToken := makeToken(t, auth.TokenClaims{
+		UserID:  ketuaUID,
+		MID:     ketuaMID,
+		RTID:    rtID,
+		Role:    string(auth.RoleWarga),
+		Jabatan: "ketua",
+	})
+
+	// Pengurus token for import commit (endpoint requires RolePengurus)
+	pengurusToken := makeTenantToken(t, "user-pengurus-"+suffix, "mid-pengurus-"+suffix, rtID, auth.RolePengurus)
+	superAdminToken := makeSuperAdminToken(t)
+
+	// 1. Build an Excel workbook with leading-zero NIK
+	const leadingZeroNik = "0271012345678901"
+	const residentPhone = "081299992222"
+	const residentEmail = "leadingzero@test.com"
+	houseNumber := "LZ-" + suffix
+
+	f := excelize.NewFile()
+	writeHeaderRow(f)
+	writeRow(f, 0, []string{
+		houseNumber, "Kepala LeadingZero", "OWNER", "Jl. Leading Zero",
+		"Warga Leading Zero", leadingZeroNik, residentPhone, residentEmail,
+		"2026-01-01", "", "Pass123!",
+	})
+	xlsxData := xlsxBytes(f)
+	f.Close()
+
+	router := setupWargaImportExportRouter(pool)
+
+	// 2. Import into database
+	buf, boundary := buildMultipartBody("file", "import_leadingzero.xlsx", xlsxData)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/warga/import/commit/xlsx", buf)
+	req.Header.Set("Authorization", "Bearer "+pengurusToken)
+	req.Header.Set("Content-Type", boundary)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusCreated, rec.Code, "import commit failed: %s", rec.Body.String())
+
+	// 3. Verify in PostgreSQL that the exact string with leading zero is persisted
+	var dbNik, residentID string
+	err := pool.Raw().QueryRowContext(context.Background(),
+		`SELECT id, nik FROM residents WHERE rt_id = $1 AND nik = $2`,
+		rtID, leadingZeroNik,
+	).Scan(&residentID, &dbNik)
+	require.NoError(t, err, "resident with leading zero NIK must exist in DB")
+	require.Equal(t, leadingZeroNik, dbNik, "database must preserve leading zero")
+
+	// 4. Test GET /api/v1/residents/:id
+	detailRouter := setUpRouter(pool)
+
+	// 4a. Ketua RT sees the leading-zero NIK
+	reqKetua := httptest.NewRequest("GET", "/api/v1/residents/"+residentID, nil)
+	reqKetua.Header.Set("Authorization", "Bearer "+ketuaToken)
+	recKetua := httptest.NewRecorder()
+	detailRouter.ServeHTTP(recKetua, reqKetua)
+	require.Equal(t, http.StatusOK, recKetua.Code)
+	var ketuaRes Resident
+	require.NoError(t, json.Unmarshal(recKetua.Body.Bytes(), &ketuaRes))
+	require.NotNil(t, ketuaRes.Nik)
+	require.Equal(t, leadingZeroNik, *ketuaRes.Nik)
+
+	// 4b. Super Admin receives nil NIK
+	reqSA := httptest.NewRequest("GET", "/api/v1/residents/"+residentID+"?rt_id="+rtID, nil)
+	reqSA.Header.Set("Authorization", "Bearer "+superAdminToken)
+	recSA := httptest.NewRecorder()
+	detailRouter.ServeHTTP(recSA, reqSA)
+	require.Equal(t, http.StatusOK, recSA.Code)
+	var saRes Resident
+	require.NoError(t, json.Unmarshal(recSA.Body.Bytes(), &saRes))
+	require.Nil(t, saRes.Nik, "Super Admin must receive nil NIK")
+
+	// 5. Test Export to XLSX
+	// 5a. Ketua RT export contains the exact NIK with leading zero
+	reqExportKetua := httptest.NewRequest("GET", "/api/v1/warga/export/xlsx", nil)
+	reqExportKetua.Header.Set("Authorization", "Bearer "+ketuaToken)
+	recExportKetua := httptest.NewRecorder()
+	router.ServeHTTP(recExportKetua, reqExportKetua)
+	require.Equal(t, http.StatusOK, recExportKetua.Code)
+
+	exportedFile, err := excelize.OpenReader(bytes.NewReader(recExportKetua.Body.Bytes()))
+	require.NoError(t, err)
+	defer exportedFile.Close()
+
+	exportedRows, err := exportedFile.GetRows("Warga")
+	require.NoError(t, err)
+	var foundExportedNik bool
+	for _, row := range exportedRows {
+		if len(row) > 5 && row[5] == leadingZeroNik {
+			foundExportedNik = true
+			break
+		}
+	}
+	require.True(t, foundExportedNik, "Ketua RT export must contain the leading-zero NIK in column F")
+
+	// 5b. Super Admin export redacts the NIK
+	reqExportSA := httptest.NewRequest("GET", "/api/v1/warga/export/xlsx?rt_id="+rtID, nil)
+	reqExportSA.Header.Set("Authorization", "Bearer "+superAdminToken)
+	recExportSA := httptest.NewRecorder()
+	router.ServeHTTP(recExportSA, reqExportSA)
+	require.Equal(t, http.StatusOK, recExportSA.Code)
+
+	saFile, err := excelize.OpenReader(bytes.NewReader(recExportSA.Body.Bytes()))
+	require.NoError(t, err)
+	defer saFile.Close()
+	saRows, err := saFile.GetRows("Warga")
+	require.NoError(t, err)
+	for _, row := range saRows {
+		for _, cell := range row {
+			require.NotEqual(t, leadingZeroNik, cell, "Super Admin export must NOT leak NIK")
+		}
+	}
+
+	// 6. Round-trip idempotency test:
+	// Re-import the exact exported file from Ketua RT back into the system
+	bufReimport, boundaryReimport := buildMultipartBody("file", "reimport.xlsx", recExportKetua.Body.Bytes())
+	reqReimport := httptest.NewRequest(http.MethodPost, "/api/v1/warga/import/commit/xlsx", bufReimport)
+	reqReimport.Header.Set("Authorization", "Bearer "+pengurusToken)
+	reqReimport.Header.Set("Content-Type", boundaryReimport)
+	recReimport := httptest.NewRecorder()
+	router.ServeHTTP(recReimport, reqReimport)
+	require.Equal(t, http.StatusCreated, recReimport.Code, "re-import must succeed: %s", recReimport.Body.String())
+
+	// Verify no duplicates were created
+	var countResidents int
+	err = pool.Raw().QueryRowContext(context.Background(),
+		`SELECT COUNT(*) FROM residents WHERE rt_id = $1 AND nik = $2`,
+		rtID, leadingZeroNik,
+	).Scan(&countResidents)
+	require.NoError(t, err)
+	require.Equal(t, 1, countResidents, "round-trip re-import must be idempotent with no duplicate residents")
 }

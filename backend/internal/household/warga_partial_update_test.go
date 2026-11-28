@@ -30,6 +30,8 @@ func setupWargaImportExportRouter(pool *database.Pool) http.Handler {
 		r.Use(auth.RequireRole(auth.RolePengurus))
 		r.Post("/api/v1/warga/import/preview", HandleWargaImportPreview(pool))
 		r.Post("/api/v1/warga/import/commit", HandleWargaImportCommit(pool))
+		r.Post("/api/v1/warga/import/preview/xlsx", HandleWargaImportPreviewXLSX(pool))
+		r.Post("/api/v1/warga/import/commit/xlsx", HandleWargaImportCommitXLSX(pool))
 	})
 
 	return r

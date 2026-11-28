@@ -695,6 +695,12 @@ func exportWargaToXLSX(ctx context.Context, pool *database.Pool, rtID string, ac
 		}
 	}
 
+	// Text format style (NumFmt: 49 corresponds to standard text format "@")
+	// to ensure Excel preserves leading zeroes and never converts NIK/phone to scientific notation.
+	textStyle, _ := f.NewStyle(&excelize.Style{
+		NumFmt: 49,
+	})
+
 	rowNum := 2
 	for rows.Next() {
 		var houseNum, headName, occStatus, addr, resName, nik, phone, email string
@@ -733,6 +739,9 @@ func exportWargaToXLSX(ctx context.Context, pool *database.Pool, rtID string, ac
 			if err := f.SetCellStr("Warga", cell, val); err != nil {
 				f.Close()
 				return nil, fmt.Errorf("set export cell %s: %w", cell, err)
+			}
+			if textStyle > 0 {
+				_ = f.SetCellStyle("Warga", cell, cell, textStyle)
 			}
 		}
 

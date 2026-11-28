@@ -29,6 +29,16 @@ const mockWargaUser = {
   rt: { id: 'rt-1', name: 'RT 001' },
 }
 
+const mockKetuaUser = {
+  id: 'user-ketua',
+  name: 'Test Ketua RT',
+  email: 'ketua@example.com',
+  systemRole: null,
+  role: 'warga',
+  jabatan: 'ketua',
+  rt: { id: 'rt-1', name: 'RT 001' },
+}
+
 const mockResident: ApiResident = {
   id: 'res-1',
   rt_id: 'rt-1',
@@ -144,18 +154,18 @@ describe('ResidentDetail — renders resident information', () => {
     })
   })
 
-  it('renders NIK for pengurus role', async () => {
+  it('renders NIK for ketua role', async () => {
     mockFetch(() => {
       return mockSuccessResponse(mockResident)
     })
-    renderResidentDetail(mockPengurusUser)
+    renderResidentDetail(mockKetuaUser)
 
     await waitFor(() => {
       expect(screen.getByDisplayValue('3201011234560001')).toBeInTheDocument()
     })
   })
 
-  it('renders NIK for super_admin role', async () => {
+  it('hides NIK for super_admin role', async () => {
     const superAdminUser = { ...mockPengurusUser, systemRole: 'super_admin', name: 'Super Admin' }
     mockFetch(() => {
       return mockSuccessResponse(mockResident)
@@ -163,7 +173,19 @@ describe('ResidentDetail — renders resident information', () => {
     renderResidentDetail(superAdminUser)
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('3201011234560001')).toBeInTheDocument()
+      expect(screen.queryByDisplayValue('3201011234560001')).not.toBeInTheDocument()
+    })
+  })
+
+  it('hides NIK for non-ketua pengurus (e.g. sekretaris / bendahara)', async () => {
+    const bendaharaUser = { ...mockPengurusUser, role: 'pengurus', jabatan: 'bendahara', name: 'Bendahara' }
+    mockFetch(() => {
+      return mockSuccessResponse(mockResident)
+    })
+    renderResidentDetail(bendaharaUser)
+
+    await waitFor(() => {
+      expect(screen.queryByDisplayValue('3201011234560001')).not.toBeInTheDocument()
     })
   })
 
@@ -176,6 +198,67 @@ describe('ResidentDetail — renders resident information', () => {
     await waitFor(() => {
       expect(screen.queryByDisplayValue('3201011234560001')).not.toBeInTheDocument()
     })
+  })
+
+  it('Ketua RT sees pre-populated NIK in Ubah modal and saves updated NIK', async () => {
+    let residentPatchBody: Record<string, unknown> | null = null
+    let householdPatchBody: Record<string, unknown> | null = null
+    const testResident: ApiResident = {
+      ...mockResident,
+      house_number: '001',
+      start_date: '2026-01-01',
+    }
+
+    mockFetch((input, init) => {
+      if (init?.method === 'PATCH' && input.includes('/api/v1/residents/res-1')) {
+        residentPatchBody = JSON.parse((init.body as string) || '{}')
+        return mockSuccessResponse({ ...testResident, nik: '3201019999990001' })
+      }
+      if (init?.method === 'PATCH' && input.includes('/api/v1/households/hh-1')) {
+        householdPatchBody = JSON.parse((init.body as string) || '{}')
+        return mockSuccessResponse({})
+      }
+      if (init?.method === 'GET' && input.includes('/api/v1/residents/res-1')) {
+        return mockSuccessResponse(testResident)
+      }
+      if (init?.method === 'GET' && input.includes('/api/v1/households/hh-1')) {
+        return mockSuccessResponse({ id: 'hh-1', house_number: '001', head_name: 'Budi Santoso' })
+      }
+      return mockSuccessResponse({})
+    })
+
+    renderResidentDetail(mockKetuaUser)
+
+    await waitFor(() => {
+      expect(screen.getByText('Budi Santoso')).toBeInTheDocument()
+    })
+
+    // Click Ubah button
+    fireEvent.click(screen.getByText('Ubah'))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Simpan Perubahan/i })).toBeInTheDocument()
+    })
+
+    // Verify NIK field appears in Ubah modal and is pre-populated
+    const nikInput = screen.getByLabelText(/NIK/i) as HTMLInputElement
+    expect(nikInput).toBeInTheDocument()
+    expect(nikInput.value).toBe('3201011234560001')
+
+    // Change NIK
+    fireEvent.change(nikInput, { target: { value: '3201019999990001' } })
+    expect(nikInput.value).toBe('3201019999990001')
+
+    // Submit form
+    const submitBtn = screen.getByRole('button', { name: /Simpan Perubahan/i })
+    fireEvent.click(submitBtn)
+
+    await waitFor(() => {
+      expect(residentPatchBody).not.toBeNull()
+    })
+
+    expect(residentPatchBody?.nik).toBe('3201019999990001')
+    expect(householdPatchBody?.nik).toBe('3201019999990001')
   })
 
   it('renders phone number', async () => {
@@ -675,7 +758,9 @@ describe('ResidentDetail — edit flow dispatches warga:refresh on success', () 
     expect(getHouseholdCalled).toBe(false)
 
     // Enter edit mode and update only full_name (redacted contact fields remain empty)
-    fireEvent.click(screen.getByText('Ubah'))
+    const editBtns = screen.getAllByRole('button', { name: /Ubah/i })
+    const footerEditBtn = editBtns.find((b) => b.classList.contains('sf-btn-primary')) || editBtns[editBtns.length - 1]
+    fireEvent.click(footerEditBtn)
     const nameInput = (await screen.findByLabelText(/Nama Lengkap/i)) as HTMLInputElement
     fireEvent.change(nameInput, { target: { value: 'Petugas Anggota RW Edited' } })
     fireEvent.click(screen.getByRole('button', { name: /Simpan Perubahan/i }))

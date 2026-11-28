@@ -223,7 +223,7 @@ func TestSpecialResidentRoutesEnforceTenantScope(t *testing.T) {
 	tokenA := makeTenantToken(t, "special-scope-a", "special-scope-a-membership", rtA, auth.RolePengurus)
 	tokenB := makeTenantToken(t, "special-scope-b", "special-scope-b-membership", rtB, auth.RolePengurus)
 
-	body := fmt.Sprintf(`{"rt_id":%q,"jabatan":"keamanan","full_name":"RT A Security Officer","nik":"3173000000000993","phone":"081299990093","email":"special.scope.%d@test.com"}`, rtB, time.Now().UnixNano())
+	body := fmt.Sprintf(`{"rt_id":%q,"jabatan":"keamanan","full_name":"RT A Security Officer","nik":"3173000000000993","phone":"081299990093","email":"special.scope.%d@test.com"}`, rtA, time.Now().UnixNano())
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/residents/special", bytes.NewBufferString(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+tokenA)

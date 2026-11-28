@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useAuth } from '@/app/AuthContext'
+import { useAuth, isKetuaRTUser, isSuperAdminUser } from '@/app/AuthContext'
 import { hasWargaWriteAccess } from '@/app/wargaAuth'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import {
@@ -55,10 +55,13 @@ export function ResidentDetail() {
 
   if (!user || !id) return null
 
+  const isSuperAdmin = isSuperAdminUser(user)
+  const isKetua = isKetuaRTUser(user)
   const isPengurus = user.role === 'pengurus'
-  const isSuperAdmin = user.systemRole === 'super_admin' || user.role === 'super_admin'
   const isSecurity = (user.jabatan ?? '').trim().toLowerCase() === 'keamanan'
-  const showNik = (isPengurus || isSuperAdmin) && !isSecurity
+  // Strict privacy rule: NIK is viewable ONLY by Ketua RT in their active RT.
+  // Super Admin and other roles (Sekretaris, Bendahara, Keamanan, regular Warga, etc.) MUST NOT see NIK.
+  const showNik = isKetua && !isSuperAdmin
   const canWrite = hasWargaWriteAccess(user)
 
   const [loading, setLoading] = useState(true)
@@ -66,16 +69,16 @@ export function ResidentDetail() {
   const [resident, setResident] = useState<ApiResident | null>(null)
   const [notFound, setNotFound] = useState(false)
 
+  // Ketua RT, Pengurus, and Super Admin can see phone.
   // Warga can see phone only from residents whose jabatan is 'keamanan'.
-  // Pengurus/Bendahara/Super Admin can see all phones.
   const showPhone = (() => {
-    if (isPengurus || isSuperAdmin) return true
+    if (isKetua || isPengurus || isSuperAdmin) return true
     if (!resident?.jabatan) return false
     return resident.jabatan.trim().toLowerCase() === 'keamanan'
   })()
 
-  // Warga can NEVER see email — only pengurus/bendahara/super_admin.
-  const showEmail = isPengurus || isSuperAdmin
+  // Warga can NEVER see email — only Ketua RT / pengurus / super_admin.
+  const showEmail = isKetua || isPengurus || isSuperAdmin
 
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false)
@@ -545,6 +548,7 @@ export function ResidentDetail() {
                 const householdBody: ApiUpdateHouseholdBody = {
                   house_number: editForm.houseNumber.trim(),
                   head_name: editForm.fullName.trim(),
+                  nik: editForm.nik.trim() || undefined,
                   phone: editForm.phone.trim() || undefined,
                   email: editForm.email.trim() || undefined,
                   address: editForm.address.trim() || null,
