@@ -2,17 +2,17 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
 import 'package:social_finance/core/widgets/app_card.dart';
-import 'package:social_finance/core/widgets/community_image.dart';
 import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/banner_style_editor.dart';
 
 const _allowedDeepLinkPrefixes = [
   '/keuangan',
@@ -46,6 +46,7 @@ class _AnnouncementFormScreenState
   List<BannerTemplate> _templates = [];
   String? _selectedTemplateId;
   String? _imageUrl;
+  BannerStyleConfig? _styleConfig;
   DateTime? _scheduledStart;
   DateTime? _scheduledEnd;
   bool _publishNow = true;
@@ -55,13 +56,48 @@ class _AnnouncementFormScreenState
   bool _isUploadingImage = false;
   String? _error;
 
+  // Snapshot & guard registration
+  late final FormSnapshot _snapshot;
+  FormGuardRegistration? _guardReg;
+
   bool get _isEditing =>
       widget.announcementId != null && widget.announcementId!.isNotEmpty;
+
+  String get _routePath => _isEditing
+      ? '/home/pengumuman/${widget.announcementId}/edit'
+      : '/home/pengumuman/create';
+
+  Map<String, Object?> _currentValues() => {
+    'title': _titleCtrl.text,
+    'body': _bodyCtrl.text,
+    'deepLink': _deepLinkCtrl.text,
+    'priority': _priorityCtrl.text,
+    'displayOrder': _displayOrderCtrl.text,
+    'scheduledStart': _scheduledStart,
+    'scheduledEnd': _scheduledEnd,
+    'imageUrl': _imageUrl,
+    'selectedTemplateId': _selectedTemplateId,
+    'styleConfig': _styleConfig?.toJson(),
+    'publishNow': _publishNow,
+  };
+
+  bool get _isDirty => !_isLoading && _snapshot.isDirty(_currentValues());
+
+  void _initSnapshot() {
+    _snapshot.reset(_currentValues());
+  }
 
   @override
   void initState() {
     super.initState();
+    _snapshot = FormSnapshot(_currentValues());
+    _guardReg = FormNavigationGuard.register(
+      _routePath,
+      isDirty: () => _isDirty,
+      isSaving: () => _isSaving || _isUploadingImage,
+    );
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
+      _initSnapshot();
       return;
     }
     _bootstrap();
@@ -92,8 +128,29 @@ class _AnnouncementFormScreenState
           _scheduledEnd = existing.scheduledEnd?.toLocal();
           _imageUrl = existing.imageUrl;
           _selectedTemplateId = existing.templateId;
+          _styleConfig = existing.styleConfig ??
+              (existing.imageUrl != null && existing.imageUrl!.isNotEmpty
+                  ? BannerStyleConfig(
+                      backgroundType: 'image',
+                      image: ImageConfig(url: existing.imageUrl, zoom: 1.0),
+                      showDetail: true,
+                    )
+                  : BannerStyleConfig(
+                      backgroundType: 'color',
+                      backgroundColor: '#A970FF',
+                      gradient: computeNeonGradientConfig('#A970FF'),
+                      showDetail: true,
+                    ));
           _publishNow = false;
+        } else {
+          _styleConfig = BannerStyleConfig(
+            backgroundType: 'color',
+            backgroundColor: '#A970FF',
+            gradient: computeNeonGradientConfig('#A970FF'),
+            showDetail: true,
+          );
         }
+        _initSnapshot();
         _isLoading = false;
       });
     } catch (e) {
@@ -105,8 +162,20 @@ class _AnnouncementFormScreenState
     }
   }
 
+  Future<void> _handlePop() async {
+    await FormNavigationGuard.requestFormCancel(
+      context,
+      routePath: _routePath,
+      isDirtyOverride: () => _isDirty,
+      isSavingOverride: () => _isSaving || _isUploadingImage,
+      fallbackRoute: '/home/pengumuman',
+      result: false,
+    );
+  }
+
   @override
   void dispose() {
+    FormNavigationGuard.unregister(_routePath, registration: _guardReg);
     _titleCtrl.dispose();
     _bodyCtrl.dispose();
     _deepLinkCtrl.dispose();
@@ -233,16 +302,21 @@ class _AnnouncementFormScreenState
       _error = null;
     });
 
+    final effectiveImageUrl = _styleConfig?.backgroundType == 'image'
+        ? _styleConfig?.image?.url ?? _imageUrl
+        : null;
+
     final payload = <String, dynamic>{
       'title': title,
       'body': body,
-      'image_url': _imageUrl,
+      'image_url': effectiveImageUrl,
       'deep_link': deepLink.isEmpty ? null : deepLink,
       'template_id': _selectedTemplateId,
       'scheduled_start': _scheduledStart?.toUtc().toIso8601String(),
       'scheduled_end': _scheduledEnd?.toUtc().toIso8601String(),
       'priority': priority,
       'display_order': displayOrder,
+      'style_config': _styleConfig?.toJson(),
     };
 
     try {
@@ -250,12 +324,22 @@ class _AnnouncementFormScreenState
       if (_isEditing) {
         await repo.updateAnnouncement(widget.announcementId!, payload);
         if (!mounted) return;
-        context.pop(true);
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/pengumuman',
+          result: true,
+        );
       } else {
         payload['publish_now'] = _publishNow;
         await repo.createAnnouncement(payload);
         if (!mounted) return;
-        context.pop(true);
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/pengumuman',
+          result: true,
+        );
       }
     } catch (e) {
       if (!mounted) return;
@@ -302,13 +386,23 @@ class _AnnouncementFormScreenState
       ),
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        centerTitle: false,
-        title: MenuAppBarTitle(
-          title: _isEditing ? 'Ubah Pengumuman' : 'Tambah Pengumuman',
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        await _handlePop();
+      },
+      child: Scaffold(
+        appBar: AppBar(
+          centerTitle: false,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: _handlePop,
+          ),
+          title: MenuAppBarTitle(
+            title: _isEditing ? 'Ubah Pengumuman' : 'Tambah Pengumuman',
+          ),
         ),
-      ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator.adaptive())
           : ListView(
@@ -442,58 +536,28 @@ class _AnnouncementFormScreenState
                 const SizedBox(height: AppSpacing.base),
 
                 Text(
-                  'Gambar Banner (opsional)',
+                  'Desain & Background Banner',
                   style: theme.textTheme.titleSmall,
                 ),
-                const SizedBox(height: 6),
-                if (_imageUrl != null && _imageUrl!.isNotEmpty) ...[
-                  Stack(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(AppRadius.sm),
-                        child: CommunityImage(
-                          imageRef: _imageUrl!,
-                          height: 140,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      Positioned(
-                        top: 8,
-                        right: 8,
-                        child: Material(
-                          color: Colors.white,
-                          shape: const CircleBorder(),
-                          elevation: 1,
-                          child: IconButton(
-                            onPressed: () => setState(() => _imageUrl = null),
-                            icon: const Icon(Icons.delete_outline,
-                                color: Colors.red),
-                            tooltip: 'Hapus gambar',
-                            visualDensity: VisualDensity.compact,
-                            constraints: const BoxConstraints(
-                              minWidth: 36,
-                              minHeight: 36,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                OutlinedButton.icon(
-                  onPressed: _isUploadingImage ? null : _pickImage,
-                  icon: _isUploadingImage
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.image_outlined),
-                  label: Text(
-                    _isUploadingImage ? 'Mengunggah...' : 'Pilih Gambar',
-                  ),
+                const SizedBox(height: 8),
+                BannerStyleEditor(
+                  value: _styleConfig,
+                  titlePreview: _titleCtrl.text.isEmpty
+                      ? 'Judul Pengumuman'
+                      : _titleCtrl.text,
+                  bodyPreview: _bodyCtrl.text.isEmpty
+                      ? 'Isi pengumuman...'
+                      : _bodyCtrl.text,
+                  category: 'announcement',
+                  onChanged: (newConfig) {
+                    setState(() {
+                      _styleConfig = newConfig;
+                      if (newConfig.backgroundType == 'image' &&
+                          newConfig.image?.url != null) {
+                        _imageUrl = newConfig.image!.url;
+                      }
+                    });
+                  },
                 ),
                 const SizedBox(height: AppSpacing.base),
 
@@ -513,7 +577,7 @@ class _AnnouncementFormScreenState
                       child: SizedBox(
                         height: 48,
                         child: ElevatedButton(
-                          onPressed: _isSaving ? null : () => context.pop(false),
+                          onPressed: _isSaving ? null : _handlePop,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.danger,
                             foregroundColor: Colors.white,
@@ -550,6 +614,7 @@ class _AnnouncementFormScreenState
                 ),
               ],
             ),
+      ),
     );
   }
 

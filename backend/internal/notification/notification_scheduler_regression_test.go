@@ -108,6 +108,10 @@ func (r *schedulerRegressionRepo) GetRTBroadcastRecipients(ctx context.Context, 
 	return nil, nil
 }
 
+func (r *schedulerRegressionRepo) GetRTPerangkatBroadcastRecipients(ctx context.Context, rtID string) ([]notification.WasteTruckArrivalRecipient, error) {
+	return nil, nil
+}
+
 func (r *schedulerRegressionRepo) GetRecipientUserIDsForBill(ctx context.Context, rtID, billID string) ([]string, error) {
 	return nil, nil
 }

@@ -67,6 +67,7 @@ const TRIGGER_CATEGORY_TERJADWAL_EVENTS = [
 const TRIGGER_CATEGORY_MANUAL_EVENTS = [
   'waste_truck_arrival',
   'manual_push',
+  'manual_push_rt_perangkat',
   'rw_cash_in',
   'rw_cash_out',
   'correction_submitted',

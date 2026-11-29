@@ -5,7 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'package:social_finance/core/models/role.dart';
-import 'package:social_finance/core/navigators/kas_form_navigation_guard.dart';
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
+import 'package:social_finance/core/utils/permissions.dart';
 
 import 'theme/app_theme.dart';
 import 'navigation_shell.dart';
@@ -23,6 +24,7 @@ import '../features/dashboard/presentation/screens/dashboard_screen.dart';
 import '../features/keuangan/presentation/screens/keuangan_screen.dart';
 import '../features/kegiatan/presentation/screens/kegiatan_screen.dart';
 import '../features/kegiatan/presentation/screens/kegiatan_detail_screen.dart';
+import '../features/kegiatan/presentation/screens/kegiatan_form_screen.dart';
 import '../features/pengumuman/presentation/screens/pengumuman_screen.dart';
 import '../features/pengumuman/presentation/screens/announcement_detail_screen.dart';
 import '../features/pengumuman/presentation/screens/announcement_form_screen.dart';
@@ -117,6 +119,7 @@ String normalizeNotificationTarget(
 
   final isDetailNotificationType =
       type == 'manual_push' ||
+      type == 'manual_push_rt_perangkat' ||
       type == 'waste_truck_arrival' ||
       type == 'test_self';
 
@@ -483,7 +486,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
     }
 
     final jab = (user?['jabatan'] ?? '').toString().trim().toLowerCase();
-    if (jab == 'humas') {
+    if (isHumasUser(user)) {
       if (loc == '/home/keuangan') {
         final rwId = _getEffectiveRwIdFromUser(user);
         return rwId.isNotEmpty ? '/rw/$rwId/keuangan?tab=beranda' : '/home';
@@ -494,6 +497,57 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       }
       if (loc.startsWith('/home/lokasi-dana')) {
         return '/home';
+      }
+      if (loc == '/home/paket') {
+        return '/home';
+      }
+      if (loc == '/home/security-management') {
+        final tab = uri?.queryParameters['tab'];
+        if (tab == 'paket') {
+          return '/home/security-management';
+        }
+        if (tab == 'patrol') {
+          final params = <String, String>{};
+          final subtab = uri?.queryParameters['subtab'];
+          final bundleId = uri?.queryParameters['bundle_id'];
+          if (subtab != null && subtab.isNotEmpty) params['subtab'] = subtab;
+          if (bundleId != null && bundleId.isNotEmpty) {
+            params['bundle_id'] = bundleId;
+          }
+          return Uri(
+            path: '/home/patroli',
+            queryParameters: params.isEmpty ? null : params,
+          ).toString();
+        }
+      }
+    }
+    if (isKetuaRTUser(user) && loc == '/home/security-management') {
+      final tab = uri?.queryParameters['tab'];
+      if (tab == 'patrol') {
+        final params = <String, String>{};
+        final subtab = uri?.queryParameters['subtab'];
+        final bundleId = uri?.queryParameters['bundle_id'];
+        if (subtab != null && subtab.isNotEmpty) params['subtab'] = subtab;
+        if (bundleId != null && bundleId.isNotEmpty) {
+          params['bundle_id'] = bundleId;
+        }
+        return Uri(
+          path: '/home/patroli',
+          queryParameters: params.isEmpty ? null : params,
+        ).toString();
+      }
+      if (tab == 'paket') {
+        final params = <String, String>{};
+        final subtab = uri?.queryParameters['subtab'];
+        final reportId = uri?.queryParameters['report_id'];
+        if (subtab != null && subtab.isNotEmpty) params['subtab'] = subtab;
+        if (reportId != null && reportId.isNotEmpty) {
+          params['report_id'] = reportId;
+        }
+        return Uri(
+          path: '/home/paket',
+          queryParameters: params.isEmpty ? null : params,
+        ).toString();
       }
     }
     if ((jab == 'operasional' || jab == 'sosial') &&
@@ -1127,7 +1181,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
           if (isRTOperational && !isAllowedRT(user) && !isSecurityWargaPath) {
             return '/home';
           }
-          if (jabatan == 'humas') {
+          if (isHumasUser(user)) {
             if (loc == '/home/keuangan') {
               final rwId = _getEffectiveRwIdFromUser(user);
               return rwId.isNotEmpty ? '/rw/$rwId/keuangan?tab=beranda' : '/home';
@@ -1138,6 +1192,63 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             }
             if (loc.startsWith('/home/lokasi-dana')) {
               return '/home';
+            }
+            if (loc == '/home/paket') {
+              return '/home';
+            }
+            if (loc == '/home/security-management') {
+              final tab = state.uri.queryParameters['tab'];
+              if (tab == 'paket') {
+                return '/home/security-management';
+              }
+              if (tab == 'patrol') {
+                final params = <String, String>{};
+                final subtab = state.uri.queryParameters['subtab'];
+                final bundleId = state.uri.queryParameters['bundle_id'];
+                if (subtab != null && subtab.isNotEmpty) {
+                  params['subtab'] = subtab;
+                }
+                if (bundleId != null && bundleId.isNotEmpty) {
+                  params['bundle_id'] = bundleId;
+                }
+                return Uri(
+                  path: '/home/patroli',
+                  queryParameters: params.isEmpty ? null : params,
+                ).toString();
+              }
+            }
+          }
+          if (isKetuaRTUser(user) && loc == '/home/security-management') {
+            final tab = state.uri.queryParameters['tab'];
+            if (tab == 'patrol') {
+              final params = <String, String>{};
+              final subtab = state.uri.queryParameters['subtab'];
+              final bundleId = state.uri.queryParameters['bundle_id'];
+              if (subtab != null && subtab.isNotEmpty) {
+                params['subtab'] = subtab;
+              }
+              if (bundleId != null && bundleId.isNotEmpty) {
+                params['bundle_id'] = bundleId;
+              }
+              return Uri(
+                path: '/home/patroli',
+                queryParameters: params.isEmpty ? null : params,
+              ).toString();
+            }
+            if (tab == 'paket') {
+              final params = <String, String>{};
+              final subtab = state.uri.queryParameters['subtab'];
+              final reportId = state.uri.queryParameters['report_id'];
+              if (subtab != null && subtab.isNotEmpty) {
+                params['subtab'] = subtab;
+              }
+              if (reportId != null && reportId.isNotEmpty) {
+                params['report_id'] = reportId;
+              }
+              return Uri(
+                path: '/home/paket',
+                queryParameters: params.isEmpty ? null : params,
+              ).toString();
             }
           }
           if ((jabatan == 'operasional' || jabatan == 'sosial') &&
@@ -1231,6 +1342,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         GoRoute(
           path: '/pos/activate',
           name: 'pos_activate',
+          onExit: FormNavigationGuard.onRouteExit,
           builder: (context, state) => const PosActivationScreen(),
         ),
         GoRoute(
@@ -1289,11 +1401,27 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
               builder: (context, state) => const KegiatanScreen(),
               routes: [
                 GoRoute(
+                  path: 'create',
+                  name: 'kegiatan_create',
+                  onExit: FormNavigationGuard.onRouteExit,
+                  builder: (context, state) => const KegiatanFormScreen(),
+                ),
+                GoRoute(
                   path: ':id',
                   name: 'kegiatan_detail',
                   builder: (context, state) => KegiatanDetailScreen(
                     activityId: state.pathParameters['id']!,
                   ),
+                  routes: [
+                    GoRoute(
+                      path: 'edit',
+                      name: 'kegiatan_edit',
+                      onExit: FormNavigationGuard.onRouteExit,
+                      builder: (context, state) => KegiatanFormScreen(
+                        activityId: state.pathParameters['id'],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1305,6 +1433,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'create',
                   name: 'pengumuman_create',
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) => const AnnouncementFormScreen(),
                 ),
                 GoRoute(
@@ -1317,6 +1446,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                     GoRoute(
                       path: 'edit',
                       name: 'pengumuman_edit',
+                      onExit: FormNavigationGuard.onRouteExit,
                       builder: (context, state) => AnnouncementFormScreen(
                         announcementId: state.pathParameters['id'],
                       ),
@@ -1367,6 +1497,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             GoRoute(
               path: '/home/notifikasi/waste-truck',
               name: 'notifikasi_waste_truck',
+              onExit: FormNavigationGuard.onRouteExit,
               builder: (context, state) => const SecurityWasteTruckScreen(),
             ),
             GoRoute(
@@ -1384,6 +1515,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             GoRoute(
               path: '/home/security-management',
               name: 'security_management',
+              onExit: FormNavigationGuard.onRouteExit,
               builder: (context, state) {
                 final tab = state.uri.queryParameters['tab'];
                 final subtab = state.uri.queryParameters['subtab'];
@@ -1405,16 +1537,46 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             GoRoute(
               path: '/home/patroli',
               name: 'security_patroli',
-              builder: (context, state) => const SecurityManagementScreen(
-                mode: SecurityManagementMode.officerPatrol,
-              ),
+              onExit: FormNavigationGuard.onRouteExit,
+              builder: (context, state) {
+                final user = ref.read(authRepositoryProvider)?.valueOrNull;
+                final jabatan = (user?['jabatan'] ?? '')
+                    .toString()
+                    .trim()
+                    .toLowerCase();
+                final subtab = state.uri.queryParameters['subtab'];
+                final bundleId = state.uri.queryParameters['bundle_id'];
+                final useManagePatrol = jabatan != 'keamanan' &&
+                    (isKetuaRTUser(user) ||
+                        isHumasUser(user) ||
+                        (userHasPermission(user, 'patrol.template.manage') &&
+                            !userHasPermission(user, 'patrol.create')));
+                return SecurityManagementScreen(
+                  mode: useManagePatrol
+                      ? SecurityManagementMode.managePatrol
+                      : SecurityManagementMode.officerPatrol,
+                  initialSubTab: subtab,
+                  targetId: bundleId,
+                );
+              },
             ),
             GoRoute(
               path: '/home/paket',
               name: 'security_paket',
-              builder: (context, state) => const SecurityManagementScreen(
-                mode: SecurityManagementMode.officerPaket,
-              ),
+              onExit: FormNavigationGuard.onRouteExit,
+              builder: (context, state) {
+                final user = ref.read(authRepositoryProvider)?.valueOrNull;
+                final subtab = state.uri.queryParameters['subtab'];
+                final reportId = state.uri.queryParameters['report_id'];
+                final useManagePaket = isKetuaRTUser(user);
+                return SecurityManagementScreen(
+                  mode: useManagePaket
+                      ? SecurityManagementMode.managePaket
+                      : SecurityManagementMode.officerPaket,
+                  initialSubTab: subtab,
+                  targetId: reportId,
+                );
+              },
               routes: [
                 GoRoute(
                   path: 'detail/:id',
@@ -1470,7 +1632,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'pembayaran/:billId',
                   name: 'iuran_payment',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) {
                     final billId = state.pathParameters['billId']!;
                     return IuranPaymentScreen(billId: billId);
@@ -1484,7 +1646,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'form',
                   name: 'iuran_form',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) => const IuranFormScreen(),
                 ),
               ],
@@ -1497,13 +1659,13 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'masuk',
                   name: 'kas_masuk',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) => const KasMasukScreen(),
                 ),
                 GoRoute(
                   path: 'keluar',
                   name: 'kas_keluar',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) => const KasKeluarScreen(),
                 ),
                 GoRoute(
@@ -1542,7 +1704,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'baru',
                   name: 'warga_baru',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) {
                     final authState = ref.read(authRepositoryProvider);
                     final systemRole =
@@ -1555,7 +1717,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'edit/household/:householdId',
                   name: 'warga_edit',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) {
                     final householdId = state.pathParameters['householdId']!;
                     return HouseholdEditScreen(householdId: householdId);
@@ -1564,7 +1726,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'baru/petugas',
                   name: 'warga_petugas_baru',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) {
                     final authState = ref.read(authRepositoryProvider);
                     final systemRole =
@@ -1577,7 +1739,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                 GoRoute(
                   path: 'edit/petugas/:residentId',
                   name: 'warga_resident_edit',
-                  onExit: KasFormNavigationGuard.onRouteExit,
+                  onExit: FormNavigationGuard.onRouteExit,
                   builder: (context, state) {
                     final residentId = state.pathParameters['residentId']!;
                     return SpecialResidentEditScreen(residentId: residentId);
@@ -1643,10 +1805,17 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         ),
       ],
     );
+    _router.routerDelegate.addListener(_onRouterLocationChanged);
+  }
+
+  void _onRouterLocationChanged() {
+    final currentPath = _router.routeInformationProvider.value.uri.path;
+    FormNavigationGuard.clearStaleApprovedExits(activePath: currentPath);
   }
 
   @override
   void dispose() {
+    _router.routerDelegate.removeListener(_onRouterLocationChanged);
     WidgetsBinding.instance.removeObserver(this);
     _foregroundSub?.cancel();
     _messageOpenedSub?.cancel();

@@ -15,8 +15,11 @@ const (
 	EventBillCreated       = "iuran_bill_created"
 	EventPaymentSubmitted  = "iuran_payment_submitted"
 	EventPaymentVerified   = "iuran_payment_verified"
-	EventWasteTruckArrival = "waste_truck_arrival"
-	EventManualPush        = "manual_push"
+	EventWasteTruckArrival     = "waste_truck_arrival"
+	EventManualPush            = "manual_push"
+	// EventManualPushRTPerangkat is a manual broadcast to active RT management
+	// officers (jabatan resmi), excluding Petugas and ordinary residents.
+	EventManualPushRTPerangkat = "manual_push_rt_perangkat"
 	// EventPaymentReminder is the auto reminder for unpaid obligatory iuran bills.
 	EventPaymentReminder = "iuran_payment_reminder"
 	// EventUpcomingDue3Months is the auto reminder sent once when an obligatory bill enters 3 calendar months before due_date.
@@ -76,6 +79,7 @@ func TriggerCategoryForEvent(eventType string) string {
 		return TriggerCategoryTerjadwal
 	case EventWasteTruckArrival,
 		EventManualPush,
+		EventManualPushRTPerangkat,
 		EventActivityCreated,
 		EventActivityUpdated,
 		EventActivityCancelled,

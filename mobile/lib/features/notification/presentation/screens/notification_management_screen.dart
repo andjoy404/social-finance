@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:social_finance/app/app.dart';
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/notification/notification_url_helper.dart';
 import 'package:social_finance/core/notification/push_notification_service.dart';
 import 'package:social_finance/core/utils/jakarta_time_utils.dart';
@@ -22,6 +23,7 @@ import 'package:social_finance/core/widgets/error_state.dart';
 import 'package:social_finance/core/widgets/loading_indicator.dart';
 import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
+import 'package:social_finance/features/rw/data/rw_providers.dart';
 import '../../data/models/notification_models.dart';
 import '../../data/notification_repository.dart';
 import '../../data/notification_severity.dart';
@@ -45,6 +47,7 @@ class _NotificationManagementScreenState
 
   static const Map<String, String> _knownEventNames = {
     'manual_push': 'Pengumuman Pengurus',
+    'manual_push_rt_perangkat': 'Pengumuman Perangkat RT Manual',
     'waste_truck_arrival': 'Kedatangan Mobil Sampah',
     'iuran_bill_created': 'Penerbitan Tagihan Iuran',
     'iuran_payment_reminder': 'Pengingat Pembayaran Iuran',
@@ -275,6 +278,10 @@ class _NotificationManagementScreenState
       final repo = ref.read(notificationRepositoryProvider);
       await repo.markAllAsRead();
       ref.read(notificationUnreadCountProvider.notifier).clear();
+      invalidateUserRwUnreadCounts(
+        ref,
+        ref.read(authRepositoryProvider)?.valueOrNull,
+      );
       if (mounted) {
         setState(() {
           _logs = _logs
@@ -329,6 +336,12 @@ class _NotificationManagementScreenState
           });
           await _loadLogs(category: _historyCategory);
           await ref.read(notificationUnreadCountProvider.notifier).refresh();
+          if (mounted) {
+            invalidateUserRwUnreadCounts(
+              ref,
+              ref.read(authRepositoryProvider)?.valueOrNull,
+            );
+          }
         } catch (_) {
           // Jika request markAsRead gagal, jangan menampilkan status read permanen secara palsu
         }
@@ -605,9 +618,11 @@ class _NotificationManagementScreenState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Apakah Anda yakin ingin menyiarkan notifikasi ini ke SELURUH warga di RT Anda?',
-                style: TextStyle(fontSize: 14),
+              Text(
+                eventType == 'manual_push_rt_perangkat'
+                    ? 'Apakah Anda yakin ingin menyiarkan notifikasi ini ke perangkat RT aktif (Ketua, Wakil Ketua, Sekretaris, Bendahara, Keamanan, Sosial, Operasional, Kebersihan, Humas; tidak termasuk Petugas dan warga biasa)?'
+                    : 'Apakah Anda yakin ingin menyiarkan notifikasi ini ke SELURUH warga di RT Anda?',
+                style: const TextStyle(fontSize: 14),
               ),
               const SizedBox(height: 12),
               Container(
@@ -632,9 +647,11 @@ class _NotificationManagementScreenState
                 ),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat warga.',
-                style: TextStyle(fontSize: 11, color: AppColors.warning),
+              Text(
+                eventType == 'manual_push_rt_perangkat'
+                    ? 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif perangkat RT yang memenuhi kriteria.'
+                    : 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat warga.',
+                style: const TextStyle(fontSize: 11, color: AppColors.warning),
               ),
             ],
           ),
@@ -654,18 +671,33 @@ class _NotificationManagementScreenState
                 final messenger = ScaffoldMessenger.of(context);
                 try {
                   final repo = ref.read(notificationRepositoryProvider);
-                  await repo.sendManualPush(
-                    title: title,
-                    body: body,
-                    imageUrl: imageUrl,
-                  );
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Notifikasi berhasil disiarkan ke seluruh warga RT!',
+                  if (eventType == 'manual_push_rt_perangkat') {
+                    await repo.sendManualPushRTPerangkat(
+                      title: title,
+                      body: body,
+                      imageUrl: imageUrl,
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Notifikasi berhasil disiarkan ke perangkat RT!',
+                        ),
                       ),
-                    ),
-                  );
+                    );
+                  } else {
+                    await repo.sendManualPush(
+                      title: title,
+                      body: body,
+                      imageUrl: imageUrl,
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Notifikasi berhasil disiarkan ke seluruh warga RT!',
+                        ),
+                      ),
+                    );
+                  }
                 } catch (e) {
                   messenger.showSnackBar(
                     SnackBar(content: Text('Gagal menyiarkan: $e')),
@@ -817,9 +849,28 @@ class _NotificationManagementScreenState
       }
     }
 
+    final templateSnap = FormSnapshot({
+      'name': nameController.text,
+      'title': titleController.text,
+      'body': bodyController.text,
+      'image': imageController.text,
+      'event': selectedEvent,
+      'pickedBytes': pickedImageBytes,
+    });
+    bool isTemplateDirty() => templateSnap.isDirty({
+      'name': nameController.text,
+      'title': titleController.text,
+      'body': bodyController.text,
+      'image': imageController.text,
+      'event': selectedEvent,
+      'pickedBytes': pickedImageBytes,
+    });
+    bool isSavingTemplate = false;
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      enableDrag: false,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         return StatefulBuilder(
@@ -840,10 +891,13 @@ class _NotificationManagementScreenState
               ),
             );
 
-            return Padding(
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(ctx).viewInsets.bottom,
-              ),
+            return GuardedFormModalScope(
+              isDirty: isTemplateDirty,
+              isSaving: () => isSavingTemplate || isUploadingImage,
+              child: Padding(
+                padding: EdgeInsets.only(
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom,
+                ),
               child: Container(
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.of(ctx).size.height * 0.85,
@@ -1025,7 +1079,8 @@ class _NotificationManagementScreenState
                       const SizedBox(height: 10),
 
                       // Image input section for events supporting images
-                      if (selectedEvent == 'manual_push') ...[
+                      if (selectedEvent == 'manual_push' ||
+                          selectedEvent == 'manual_push_rt_perangkat') ...[
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -1494,7 +1549,13 @@ class _NotificationManagementScreenState
                             child: SizedBox(
                               height: 48,
                               child: ElevatedButton(
-                                onPressed: () => Navigator.of(ctx).pop(),
+                                onPressed: (isSavingTemplate || isUploadingImage)
+                                    ? null
+                                    : () => FormNavigationGuard.requestModalClose(
+                                        ctx,
+                                        isDirty: isTemplateDirty(),
+                                        isSaving: isSavingTemplate || isUploadingImage,
+                                      ),
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppColors.danger,
                                   foregroundColor: Colors.white,
@@ -1507,7 +1568,9 @@ class _NotificationManagementScreenState
                           const SizedBox(width: 12),
                           Expanded(
                             child: ElevatedButton(
-                              onPressed: () async {
+                              onPressed: (isSavingTemplate || isUploadingImage)
+                                  ? null
+                                  : () async {
                                 final name = nameController.text.trim();
                                 final title = titleController.text.trim();
                                 final body = bodyController.text.trim();
@@ -1525,13 +1588,15 @@ class _NotificationManagementScreenState
                                 final rawImg = imageController.text.trim();
                                 final supportsImg =
                                     selectedEvent == 'waste_truck_arrival' ||
-                                    selectedEvent == 'manual_push';
+                                    selectedEvent == 'manual_push' ||
+                                    selectedEvent == 'manual_push_rt_perangkat';
                                 final imgUrl =
                                     (supportsImg && rawImg.isNotEmpty)
                                     ? rawImg
                                     : null;
 
                                 final messenger = ScaffoldMessenger.of(context);
+                                setSheetState(() => isSavingTemplate = true);
                                 try {
                                   final repo = ref.read(
                                     notificationRepositoryProvider,
@@ -1568,6 +1633,9 @@ class _NotificationManagementScreenState
                                     ),
                                   );
                                 } catch (e) {
+                                  if (ctx.mounted) {
+                                    setSheetState(() => isSavingTemplate = false);
+                                  }
                                   if (!mounted) return;
                                   messenger.showSnackBar(
                                     SnackBar(content: Text(e.toString())),
@@ -1586,6 +1654,7 @@ class _NotificationManagementScreenState
                     ],
                   ),
                 ),
+              ),
               ),
             );
           },
@@ -1733,30 +1802,62 @@ class _NotificationManagementScreenState
           Column(
             children: [
               TabBar(
+                key: const Key('notifHistorySubTabBar'),
                 controller: _historyTabController,
                 onTap: _loadHistoryForTab,
                 tabAlignment: TabAlignment.fill,
                 labelPadding: EdgeInsets.zero,
-                labelStyle: const TextStyle(fontSize: 11),
+                labelStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+                unselectedLabelStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
                 labelColor: AppColors.accent,
                 unselectedLabelColor: isDark
                     ? AppColors.darkTextMuted
                     : AppColors.lightTextMuted,
                 indicatorColor: AppColors.accent,
+                indicatorWeight: 3,
                 tabs: systemTypesAsync.when(
                   data: (types) => [
-                    Tab(text: 'SISTEM (${types.length})'),
-                    Tab(text: 'RIWAYAT SAYA'),
+                    Tab(
+                      icon: const Icon(Icons.apps_rounded, size: 18),
+                      text: 'SISTEM (${types.length})',
+                    ),
+                    const Tab(
+                      icon: Icon(Icons.history_outlined, size: 18),
+                      text: 'RIWAYAT SAYA',
+                    ),
                   ],
                   loading: () => const [
-                    Tab(text: 'SISTEM'),
-                    Tab(text: 'RIWAYAT SAYA'),
+                    Tab(
+                      icon: Icon(Icons.apps_rounded, size: 18),
+                      text: 'SISTEM',
+                    ),
+                    Tab(
+                      icon: Icon(Icons.history_outlined, size: 18),
+                      text: 'RIWAYAT SAYA',
+                    ),
                   ],
                   error: (_, _) => const [
-                    Tab(text: 'SISTEM'),
-                    Tab(text: 'RIWAYAT SAYA'),
+                    Tab(
+                      icon: Icon(Icons.apps_rounded, size: 18),
+                      text: 'SISTEM',
+                    ),
+                    Tab(
+                      icon: Icon(Icons.history_outlined, size: 18),
+                      text: 'RIWAYAT SAYA',
+                    ),
                   ],
                 ),
+              ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                color: isDark ? AppColors.darkBorder : AppColors.lightBorder,
               ),
               Expanded(
                 child: TabBarView(
@@ -2418,6 +2519,8 @@ class _NotificationManagementScreenState
                                                     (tmpl.eventType ==
                                                             'manual_push' ||
                                                         tmpl.eventType ==
+                                                            'manual_push_rt_perangkat' ||
+                                                        tmpl.eventType ==
                                                             'waste_truck_arrival'))
                                                   IconButton(
                                                     icon: const Icon(
@@ -2438,7 +2541,9 @@ class _NotificationManagementScreenState
                                                         ),
                                                   ),
                                                 if (tmpl.eventType ==
-                                                    'manual_push')
+                                                        'manual_push' ||
+                                                    tmpl.eventType ==
+                                                        'manual_push_rt_perangkat')
                                                   IconButton(
                                                     icon: const Icon(
                                                       Icons.campaign_outlined,
@@ -3078,6 +3183,41 @@ class _NotificationManagementScreenState
 
     if (!mounted) return;
 
+    final activeTemplatesInitial = templates.where((t) => t.isActive).toList();
+    if (selectedTemplateId == null && activeTemplatesInitial.isNotEmpty) {
+      selectedTemplateId = activeTemplatesInitial.first.id;
+    } else if (selectedTemplateId != null &&
+        !activeTemplatesInitial.any((t) => t.id == selectedTemplateId)) {
+      selectedTemplateId = activeTemplatesInitial.isNotEmpty
+          ? activeTemplatesInitial.first.id
+          : null;
+    }
+
+    final scheduleSnap = FormSnapshot({
+      'name': nameCtrl.text,
+      'timezone': timezoneCtrl.text,
+      'selectedDays': selectedDays.toList()..sort(),
+      'sendHour': sendHour,
+      'sendMinute': sendMinute,
+      'isActive': isActive,
+      'activityId': selectedActivityId,
+      'executionAt': executionAt,
+      'eventType': selectedEventType,
+      'templateId': selectedTemplateId,
+    });
+    bool isScheduleDirty() => scheduleSnap.isDirty({
+      'name': nameCtrl.text,
+      'timezone': timezoneCtrl.text,
+      'selectedDays': selectedDays.toList()..sort(),
+      'sendHour': sendHour,
+      'sendMinute': sendMinute,
+      'isActive': isActive,
+      'activityId': selectedActivityId,
+      'executionAt': executionAt,
+      'eventType': selectedEventType,
+      'templateId': selectedTemplateId,
+    });
+
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) {
@@ -3093,8 +3233,12 @@ class _NotificationManagementScreenState
                   : null;
             }
 
-            return AlertDialog(
-              title: Text(isEdit ? 'Ubah Jadwal' : 'Buat Jadwal Baru'),
+            return GuardedFormModalScope(
+              isDirty: isScheduleDirty,
+              isSaving: () => _isSavingSchedule,
+              popResult: false,
+              child: AlertDialog(
+                title: Text(isEdit ? 'Ubah Jadwal' : 'Buat Jadwal Baru'),
               content: SizedBox(
                 width: 440,
                 child: SingleChildScrollView(
@@ -3382,7 +3526,14 @@ class _NotificationManagementScreenState
                     foregroundColor: Colors.white,
                     elevation: 0,
                   ),
-                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  onPressed: _isSavingSchedule
+                      ? null
+                      : () => FormNavigationGuard.requestModalClose(
+                          dialogContext,
+                          isDirty: isScheduleDirty(),
+                          isSaving: _isSavingSchedule,
+                          result: false,
+                        ),
                   child: const Text('Batal'),
                 ),
                 ElevatedButton(
@@ -3545,6 +3696,7 @@ class _NotificationManagementScreenState
                       : Text(isEdit ? 'Simpan Perubahan' : 'Buat Jadwal'),
                 ),
               ],
+            ),
             );
           },
         );

@@ -32,6 +32,7 @@ import {
   apiGetNotificationManagementHistory,
   apiUploadNotificationImage,
   apiTriggerManualPush,
+  apiTriggerManualPushRTPerangkat,
   apiTestPush,
   apiMarkNotificationAsRead,
   apiMarkAllNotificationsAsRead,
@@ -64,6 +65,7 @@ import {
 import { apiResetNotificationTemplate } from '@/app/api'
 import { SystemEventSelect } from './SystemEventSelect'
 import { TriggerCategoryBadge } from './TriggerCategoryBadge'
+import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 
 function getDeliveryStatusDisplay(status: string | null | undefined, isAdmin = false) {
   // Warga (non-admin): always hide internal delivery status, show TERKIRIM for everything.
@@ -211,6 +213,62 @@ export function NotificationScreen() {
   const [formError, setFormError] = useState<string | null>(null)
   const [fullImagePreviewSrc, setFullImagePreviewSrc] = useState<string | null>(null)
 
+  const createInitialRef = useRef({
+    name: '',
+    event_type: '',
+    title: '',
+    body: '',
+    image_url: '',
+  })
+  const editInitialRef = useRef({
+    name: '',
+    title: '',
+    body: '',
+    image_url: '',
+    is_active: true,
+  })
+  const scheduleInitialRef = useRef({
+    name: '',
+    event_type: '',
+    template_id: '',
+    send_days: [] as number[],
+    send_hour: 8,
+    send_minute: 0,
+    timezone: 'Asia/Jakarta',
+    is_active: true,
+    activity_id: '',
+    execution_at: '',
+  })
+
+  const createTemplateGuard = useUnsavedChangesGuard({
+    active: showCreateModal,
+    isDirty: showCreateModal && isSnapshotDirty(createForm, createInitialRef.current),
+    isSaving: formSubmitting || uploadingImage,
+  })
+  const editTemplateGuard = useUnsavedChangesGuard({
+    active: Boolean(editingTemplate),
+    isDirty: Boolean(editingTemplate) && isSnapshotDirty(editForm, editInitialRef.current),
+    isSaving: formSubmitting || uploadingImage,
+  })
+  const scheduleGuard = useUnsavedChangesGuard({
+    active: showScheduleModal,
+    isDirty: showScheduleModal && isSnapshotDirty(scheduleForm, scheduleInitialRef.current),
+    isSaving: scheduleFormSubmitting,
+  })
+
+  const closeCreateModal = () => {
+    void createTemplateGuard.guardedClose(() => setShowCreateModal(false))
+  }
+  const closeEditModal = () => {
+    void editTemplateGuard.guardedClose(() => setEditingTemplate(null))
+  }
+  const closeScheduleModal = () => {
+    void scheduleGuard.guardedClose(() => {
+      setShowScheduleModal(false)
+      setEditingSchedule(null)
+    })
+  }
+
   // Paket detail modal state
   const [paketDetailReportId, setPaketDetailReportId] = useState<string | null>(null)
   const [showPaketDetailModal, setShowPaketDetailModal] = useState(false)
@@ -257,6 +315,7 @@ const knownEventNames: Record<string, string> = {
     payment_verified: 'Pembayaran Diverifikasi',
     payment_rejected: 'Pembayaran Ditolak',
     manual_push: 'Pengumuman Pengurus',
+    manual_push_rt_perangkat: 'Pengumuman Perangkat RT Manual',
     rw_cash_in: 'Kas Masuk RW',
     rw_cash_out: 'Kas Keluar RW',
     waste_truck_arrival: 'Truk Sampah Tiba',
@@ -424,19 +483,21 @@ const knownEventNames: Record<string, string> = {
       } else {
         await apiCreateNotificationSchedule(token, body)
       }
-      setShowScheduleModal(false)
-      setEditingSchedule(null)
-      setScheduleForm({
-        name: '',
-        event_type: '',
-        template_id: '',
-        send_days: [],
-        send_hour: 8,
-        send_minute: 0,
-        timezone: 'Asia/Jakarta',
-        is_active: true,
-        activity_id: '',
-        execution_at: '',
+      scheduleGuard.exitAfterSave(() => {
+        setShowScheduleModal(false)
+        setEditingSchedule(null)
+        setScheduleForm({
+          name: '',
+          event_type: '',
+          template_id: '',
+          send_days: [],
+          send_hour: 8,
+          send_minute: 0,
+          timezone: 'Asia/Jakarta',
+          is_active: true,
+          activity_id: '',
+          execution_at: '',
+        })
       })
       await loadSchedules()
       setSuccessMsg(`Jadwal ${editingSchedule ? 'diperbarui' : 'dibuat'} berhasil`)
@@ -553,13 +614,15 @@ const knownEventNames: Record<string, string> = {
     setFormError(null)
     const ev = presetEventType || customizableSystemTypes[0]?.event_type || 'iuran_payment_reminder'
     const found = systemTypes.find((t) => t.event_type === ev)
-    setCreateForm({
+    const init = {
       name: found ? `Template ${found.name}` : '',
       event_type: ev,
       title: found?.default_title || '',
       body: found?.default_body || '',
       image_url: '',
-    })
+    }
+    createInitialRef.current = init
+    setCreateForm(init)
     setShowCreateModal(true)
   }
 
@@ -587,18 +650,20 @@ const knownEventNames: Record<string, string> = {
   const handleOpenScheduleCreate = () => {
     setEditingSchedule(null)
     const defaultEv = schedulableSystemTypes[0]?.event_type || 'iuran_payment_reminder'
-    setScheduleForm({
+    const init = {
       name: '',
       event_type: defaultEv,
       template_id: '',
-      send_days: [],
+      send_days: [] as number[],
       send_hour: 8,
       send_minute: 0,
       timezone: 'Asia/Jakarta',
       is_active: true,
       activity_id: '',
       execution_at: '',
-    })
+    }
+    scheduleInitialRef.current = init
+    setScheduleForm(init)
     setShowScheduleModal(true)
   }
 
@@ -633,7 +698,7 @@ const knownEventNames: Record<string, string> = {
         image_url: createForm.image_url ? createForm.image_url.trim() : undefined,
       })
       setTemplates((prev) => [created, ...prev])
-      setShowCreateModal(false)
+      createTemplateGuard.exitAfterSave(() => setShowCreateModal(false))
       setSuccessMsg(`Template "${created.name}" berhasil dibuat`)
     } catch (err: any) {
       setFormError(err?.message || 'Gagal membuat template notifikasi')
@@ -646,13 +711,15 @@ const knownEventNames: Record<string, string> = {
   const handleOpenEdit = (t: ApiNotificationTemplate) => {
     setFormError(null)
     setEditingTemplate(t)
-    setEditForm({
+    const init = {
       name: t.name,
       title: t.title,
       body: t.body,
       image_url: t.image_url || '',
       is_active: t.is_active,
-    })
+    }
+    editInitialRef.current = init
+    setEditForm(init)
   }
 
   // Handle Edit Submit
@@ -686,7 +753,7 @@ const knownEventNames: Record<string, string> = {
         is_active: editForm.is_active,
       })
       setTemplates((prev) => prev.map((item) => (item.id === updated.id ? updated : item)))
-      setEditingTemplate(null)
+      editTemplateGuard.exitAfterSave(() => setEditingTemplate(null))
       setSuccessMsg(`Template "${updated.name}" berhasil diperbarui`)
     } catch (err: any) {
       setFormError(err?.message || 'Gagal memperbarui template notifikasi')
@@ -759,12 +826,18 @@ const knownEventNames: Record<string, string> = {
     setError(null)
     setSuccessMsg(null)
     try {
-      await apiTriggerManualPush(token, {
+      const payload = {
         title: confirmBroadcastItem.title,
         body: confirmBroadcastItem.body,
         image_url: confirmBroadcastItem.image_url || undefined,
-      })
-      setSuccessMsg('Notifikasi berhasil disiarkan ke seluruh warga RT!')
+      }
+      if (confirmBroadcastItem.event_type === 'manual_push_rt_perangkat') {
+        await apiTriggerManualPushRTPerangkat(token, payload)
+        setSuccessMsg('Notifikasi berhasil disiarkan ke perangkat RT!')
+      } else {
+        await apiTriggerManualPush(token, payload)
+        setSuccessMsg('Notifikasi berhasil disiarkan ke seluruh warga RT!')
+      }
       setConfirmBroadcastItem(null)
       loadData()
     } catch (err: any) {
@@ -1200,7 +1273,7 @@ const knownEventNames: Record<string, string> = {
                               >
                                 <MobileOutlined />
                               </button>
-                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push') && isSuperAdmin && (
+                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push' || t.event_type === 'manual_push_rt_perangkat') && isSuperAdmin && (
                                 <button
                                   type="button"
                                   className="sf-btn-outline"
@@ -1212,7 +1285,7 @@ const knownEventNames: Record<string, string> = {
                                   <ExperimentOutlined />
                                 </button>
                               )}
-                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push') && (
+                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push' || t.event_type === 'manual_push_rt_perangkat') && (
                                 <button
                                   type="button"
                                   className="sf-btn-outline"
@@ -1314,18 +1387,20 @@ const knownEventNames: Record<string, string> = {
                     onClick={() => {
                       setEditingSchedule(null)
                       const defaultEv = schedulableSystemTypes[0]?.event_type || 'iuran_payment_reminder'
-                      setScheduleForm({
+                      const init = {
                         name: '',
                         event_type: defaultEv,
                         template_id: '',
-                        send_days: [],
+                        send_days: [] as number[],
                         send_hour: 8,
                         send_minute: 0,
                         timezone: 'Asia/Jakarta',
                         is_active: true,
                         activity_id: '',
                         execution_at: '',
-                      })
+                      }
+                      scheduleInitialRef.current = init
+                      setScheduleForm(init)
                       setShowScheduleModal(true)
                     }}
                   >
@@ -1486,7 +1561,7 @@ const knownEventNames: Record<string, string> = {
                                   style={{ padding: '4px 8px', fontSize: 12 }}
                                   onClick={() => {
                                     setEditingSchedule(s)
-                                    setScheduleForm({
+                                    const init = {
                                       name: s.name,
                                       event_type: s.event_type,
                                       template_id: s.template_id ?? '',
@@ -1497,7 +1572,9 @@ const knownEventNames: Record<string, string> = {
                                       is_active: s.is_active,
                                       activity_id: s.activity_id ?? '',
                                       execution_at: toLocalDateTimeInput(s.execution_at),
-                                    })
+                                    }
+                                    scheduleInitialRef.current = init
+                                    setScheduleForm(init)
                                     setShowScheduleModal(true)
                                   }}
                                   title="Edit jadwal"
@@ -1782,8 +1859,8 @@ const knownEventNames: Record<string, string> = {
 
       {/* MODAL: Tambah Template */}
       {showCreateModal && (
-        <Modal open={showCreateModal} onClose={() => setShowCreateModal(false)}>
-          <ModalHeader title="Tambah Template Notifikasi" onClose={() => setShowCreateModal(false)} />
+        <Modal open={showCreateModal} onClose={closeCreateModal}>
+          <ModalHeader title="Tambah Template Notifikasi" onClose={closeCreateModal} />
           <form onSubmit={handleCreateSubmit}>
             <ModalBody>
               {formError && (
@@ -1852,7 +1929,7 @@ const knownEventNames: Record<string, string> = {
                 />
               </div>
 
-              {(createForm.event_type === 'waste_truck_arrival' || createForm.event_type === 'manual_push') ? (
+              {(createForm.event_type === 'waste_truck_arrival' || createForm.event_type === 'manual_push' || createForm.event_type === 'manual_push_rt_perangkat') ? (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                     Gambar Notifikasi (Opsional - JPEG, PNG, WebP)
@@ -1964,7 +2041,7 @@ const knownEventNames: Record<string, string> = {
                 type="button"
                 className="sf-btn-primary"
                 style={{ background: '#ef4444', borderColor: '#ef4444' }}
-                onClick={() => setShowCreateModal(false)}
+                onClick={closeCreateModal}
                 disabled={formSubmitting}
               >
                 Batal
@@ -1983,8 +2060,8 @@ const knownEventNames: Record<string, string> = {
 
       {/* MODAL: Edit Template */}
       {editingTemplate && (
-        <Modal open={!!editingTemplate} onClose={() => setEditingTemplate(null)}>
-          <ModalHeader title={`Ubah Template: ${editingTemplate.name}`} onClose={() => setEditingTemplate(null)} />
+        <Modal open={!!editingTemplate} onClose={closeEditModal}>
+          <ModalHeader title={`Ubah Template: ${editingTemplate.name}`} onClose={closeEditModal} />
           <form onSubmit={handleEditSubmit}>
             <ModalBody>
               {formError && (
@@ -2029,7 +2106,7 @@ const knownEventNames: Record<string, string> = {
                 />
               </div>
 
-              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push') ? (
+              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push' || editingTemplate.event_type === 'manual_push_rt_perangkat') ? (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                     Gambar Notifikasi (Opsional - JPEG, PNG, WebP)
@@ -2127,12 +2204,12 @@ const knownEventNames: Record<string, string> = {
                 type="button"
                 className="sf-btn-primary"
                 style={{ background: '#ef4444', borderColor: '#ef4444' }}
-                onClick={() => setEditingTemplate(null)}
+                onClick={closeEditModal}
                 disabled={formSubmitting}
               >
                 Batal
               </button>
-              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push') && isSuperAdmin && (
+              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push' || editingTemplate.event_type === 'manual_push_rt_perangkat') && isSuperAdmin && (
                 <button
                   type="button"
                   className="sf-btn-outline"
@@ -2238,7 +2315,11 @@ const knownEventNames: Record<string, string> = {
           <ModalHeader title="Konfirmasi Kirim Notifikasi Siaran" onClose={() => setConfirmBroadcastItem(null)} />
           <ModalBody>
             <div style={{ fontSize: 14, color: 'var(--sf-text)', marginBottom: 12 }}>
-              Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>SELURUH</strong> warga terdaftar di RT Anda?
+              {confirmBroadcastItem.event_type === 'manual_push_rt_perangkat' ? (
+                <>Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>perangkat RT</strong> aktif (Ketua, Wakil Ketua, Sekretaris, Bendahara, Keamanan, Sosial, Operasional, Kebersihan, Humas; tidak termasuk Petugas dan warga biasa)?</>
+              ) : (
+                <>Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>SELURUH</strong> warga terdaftar di RT Anda?</>
+              )}
             </div>
             <div style={{ background: 'var(--sf-card-bg)', border: '1px solid var(--sf-border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
               <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{confirmBroadcastItem.title}</div>
@@ -2256,7 +2337,9 @@ const knownEventNames: Record<string, string> = {
               )}
             </div>
             <div style={{ fontSize: 12, color: 'var(--sf-warning)' }}>
-              Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif warga tanpa dapat dibatalkan.
+              {confirmBroadcastItem.event_type === 'manual_push_rt_perangkat'
+                ? 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif perangkat RT yang memenuhi kriteria tanpa dapat dibatalkan.'
+                : 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif warga tanpa dapat dibatalkan.'}
             </div>
           </ModalBody>
           <ModalFooter>
@@ -2514,10 +2597,10 @@ const knownEventNames: Record<string, string> = {
 
       {/* MODAL: Tambah/Edit Jadwal */}
       {showScheduleModal && (
-        <Modal open={showScheduleModal} onClose={() => setShowScheduleModal(false)}>
+        <Modal open={showScheduleModal} onClose={closeScheduleModal}>
           <ModalHeader
             title={editingSchedule ? `Edit Jadwal: ${editingSchedule.name}` : 'Buat Jadwal Baru'}
-            onClose={() => setShowScheduleModal(false)}
+            onClose={closeScheduleModal}
           />
           <form onSubmit={handleSaveSchedule}>
             <ModalBody>
@@ -2735,7 +2818,7 @@ const knownEventNames: Record<string, string> = {
                 type="button"
                 className="sf-btn-primary"
                 style={{ background: '#ef4444', borderColor: '#ef4444' }}
-                onClick={() => setShowScheduleModal(false)}
+                onClick={closeScheduleModal}
                 disabled={scheduleFormSubmitting}
               >
                 Batal
@@ -2775,6 +2858,9 @@ const knownEventNames: Record<string, string> = {
         canDecide={canAccessNotificationAdmin(user) || isKetuaRTUser(user)}
         currentUserId={user?.id}
       />
+      {createTemplateGuard.confirmModal}
+      {editTemplateGuard.confirmModal}
+      {scheduleGuard.confirmModal}
     </div>
   )
 }

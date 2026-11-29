@@ -84,6 +84,24 @@ class NotificationRepository {
     }
   }
 
+  Future<void> sendManualPushRTPerangkat({
+    required String title,
+    required String body,
+    String? imageUrl,
+    String? deepLink,
+  }) async {
+    try {
+      await apiClient.sendManualPushRTPerangkat(
+        title: title,
+        body: body,
+        imageUrl: imageUrl,
+        deepLink: deepLink,
+      );
+    } catch (e) {
+      throw _handleError(e);
+    }
+  }
+
   Future<int> sendTestPush({
     required String eventType,
     required String title,

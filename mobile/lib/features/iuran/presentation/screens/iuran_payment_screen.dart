@@ -3,10 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'package:social_finance/features/fund_location/data/fund_location_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 
-import 'package:social_finance/core/navigators/kas_form_navigation_guard.dart';
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
@@ -52,9 +51,73 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
   String? _error;
   bool _nominalPrefilled = false;
   List<BackendBill> _multiBills = [];
+  List<String> _selectedPeriods = [];
   bool _loadingMultiBills = false;
   int _selectedMonthCount = 1;
   bool _multiBillsLoaded = false;
+
+  late final FormSnapshot _snapshot;
+  FormGuardRegistration? _guardReg;
+
+  String get _routePath => '/home/iuran/pembayaran/${widget.billId}';
+
+  static int _parsePeriodSortKey(String period) {
+    final parts = period.split('-');
+    if (parts.length >= 2) {
+      final y = int.tryParse(parts[0]) ?? 0;
+      final m = int.tryParse(parts[1]) ?? 0;
+      return y * 100 + m;
+    }
+    return 0;
+  }
+
+  static int _comparePeriods(String a, String b) {
+    final keyA = _parsePeriodSortKey(a);
+    final keyB = _parsePeriodSortKey(b);
+    if (keyA != keyB) {
+      return keyA.compareTo(keyB);
+    }
+    return a.compareTo(b);
+  }
+
+  int _billPayableAmount(BackendBill b) {
+    final amount = moneyToDisplayRupiah(b.amount);
+    final paid = moneyToDisplayRupiah(b.paidAmount ?? '0');
+    final pending = moneyToDisplayRupiah(b.pendingAmount ?? '0');
+    final cap = amount - paid - pending;
+    return cap < 0 ? 0 : cap;
+  }
+
+  List<BackendBill> _getSelectedBills(List<BackendBill> bills, int count) {
+    if (bills.isEmpty || count <= 0) return <BackendBill>[];
+    if (_selectedPeriods.isNotEmpty) {
+      final periodSet = _selectedPeriods.toSet();
+      final matched = bills.where((b) => periodSet.contains(b.period)).toList();
+      if (matched.isNotEmpty) {
+        return matched.take(12).toList();
+      }
+    }
+    final maxMonths = bills.length > 12 ? 12 : bills.length;
+    final clamped = count.clamp(1, maxMonths > 0 ? maxMonths : 1);
+    return bills.take(clamped).toList();
+  }
+
+  Map<String, Object?> _currentValues() => {
+    'tanggal': _tanggalCtrl.text,
+    'nominal': _nominalCtrl.text,
+    'catatan': _catatanCtrl.text,
+    'method': _selectedMethod,
+    'proofBytes': _proofBytes,
+    'proofFileName': _proofFileName,
+    'selectedMonthCount': _selectedMonthCount,
+    'selectedPeriods': _selectedPeriods.join(','),
+  };
+
+  void _syncPrefillSnapshot(bool wasDirty) {
+    if (!wasDirty) {
+      _snapshot.reset(_currentValues());
+    }
+  }
 
   @override
   void initState() {
@@ -62,6 +125,12 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
     _proofBytes = widget.initialProofBytes;
     _proofFileName = widget.initialProofFileName;
     _tanggalCtrl.text = DateTime.now().toLocal().toString().split(' ')[0];
+    _snapshot = FormSnapshot(_currentValues());
+    _guardReg = FormNavigationGuard.register(
+      _routePath,
+      isDirty: () => _snapshot.isDirty(_currentValues()),
+      isSaving: () => _saving,
+    );
   }
 
   @override
@@ -78,6 +147,7 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
 
   @override
   void dispose() {
+    FormNavigationGuard.unregister(_routePath, registration: _guardReg);
     _tanggalCtrl.dispose();
     _nominalCtrl.dispose();
     _catatanCtrl.dispose();
@@ -92,30 +162,73 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
     });
     try {
       final repo = ref.read(iuranRepositoryProvider);
-      final res = await repo.apiClient.listBills(
-        dueId: bill.dueId,
-        status: 'unpaid',
-        pageSize: 100,
-      );
       final occId = bill.householdOccupancyId;
-      final payable = res.data.where((b) {
+      final allBills = <BackendBill>[];
+      int currentPage = 1;
+      int totalPages = 1;
+
+      do {
+        final res = await repo.apiClient.listBills(
+          dueId: bill.dueId,
+          householdOccupancyId:
+              (occId != null && occId.isNotEmpty) ? occId : null,
+          myBills: occId == null || occId.isEmpty,
+          page: currentPage,
+          pageSize: 100,
+        );
+        allBills.addAll(res.data);
+        totalPages =
+            res.pagination.totalPages > 0 ? res.pagination.totalPages : 1;
+        currentPage++;
+      } while (currentPage <= totalPages);
+
+      // Deduplicate by bill ID
+      final seenIds = <String>{};
+      final uniqueBills = <BackendBill>[];
+      for (final b in allBills) {
+        if (seenIds.add(b.id)) {
+          uniqueBills.add(b);
+        }
+      }
+
+      final payable = uniqueBills.where((b) {
         final matchesOcc =
             occId == null || occId.isEmpty || b.householdOccupancyId == occId;
+        final isPayableStatus =
+            b.status == BillStatus.unpaid || b.status == BillStatus.partial;
         return matchesOcc &&
-            b.status == BillStatus.unpaid &&
+            isPayableStatus &&
             b.dueIsActive != false &&
-            b.isObligatory != false;
+            b.isObligatory != false &&
+            _billPayableAmount(b) > 0;
       }).toList();
-      payable.sort((a, b) => a.period.compareTo(b.period));
+
+      // Sort strictly chronologically by year and month
+      payable.sort((a, b) => _comparePeriods(a.period, b.period));
 
       if (mounted) {
+        final wasDirty = _snapshot.isDirty(_currentValues());
+        // Preserve selected periods across refresh if they still exist in payable
+        final preservedPeriods = _selectedPeriods
+            .where((p) => payable.any((b) => b.period == p))
+            .toList();
+        final newCount = preservedPeriods.length;
+
         setState(() {
           _multiBills = payable;
-          _selectedMonthCount = 0;
+          _selectedPeriods = preservedPeriods;
+          _selectedMonthCount = newCount;
           _loadingMultiBills = false;
           _multiBillsLoaded = true;
-          _nominalCtrl.text = RupiahInputFormatter.formatForInput(0);
+
+          final selectedBills = _getSelectedBills(payable, newCount);
+          final tot = selectedBills.fold<int>(
+            0,
+            (sum, b) => sum + _billPayableAmount(b),
+          );
+          _nominalCtrl.text = RupiahInputFormatter.formatForInput(tot);
         });
+        _syncPrefillSnapshot(wasDirty);
       }
     } catch (e) {
       if (mounted) {
@@ -212,14 +325,10 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
           }
           return;
         }
-        final maxMonths = _multiBills.length > 12 ? 12 : _multiBills.length;
-        final selectedCount = _selectedMonthCount.clamp(
-          1,
-          maxMonths > 0 ? maxMonths : 1,
+        final selectedBills = _getSelectedBills(
+          _multiBills,
+          _selectedMonthCount,
         );
-        final selectedBills = _multiBills
-            .take(maxMonths > 0 ? selectedCount : 0)
-            .toList();
 
         if (selectedBills.isEmpty) {
           if (mounted) {
@@ -233,11 +342,14 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
 
         final billIds = selectedBills.map((b) => b.id).toList();
         final allocations = selectedBills
-            .map((b) => {'bill_id': b.id, 'amount': b.amount})
+            .map((b) => {
+                  'bill_id': b.id,
+                  'amount': '${_billPayableAmount(b)}.00',
+                })
             .toList();
         final totalAmount = selectedBills.fold<int>(
           0,
-          (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+          (sum, b) => sum + _billPayableAmount(b),
         );
 
         BackendPayment payment;
@@ -292,15 +404,12 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
             ),
           );
           if (Navigator.canPop(context)) {
-            // Multi-bill payment successful — allow the pop through the route guard.
-            final routePath = GoRouterState.of(context).uri.path;
-            KasFormNavigationGuard.allowExitFor(routePath);
-            try {
-              context.pop();
-            } catch (_) {
-              KasFormNavigationGuard.revokeExitFor(routePath);
-              rethrow;
-            }
+            // Multi-bill payment successful — exit via official guard path.
+            FormNavigationGuard.exitAfterSave(
+              context,
+              routePath: _routePath,
+              fallbackRoute: '/home/iuran',
+            );
           }
         }
         return;
@@ -352,15 +461,12 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
             ),
           ),
         );
-        // Single-bill payment successful — allow the pop through the route guard.
-        final routePath = GoRouterState.of(context).uri.path;
-        KasFormNavigationGuard.allowExitFor(routePath);
-        try {
-          context.pop();
-        } catch (_) {
-          KasFormNavigationGuard.revokeExitFor(routePath);
-          rethrow;
-        }
+        // Single-bill payment successful — exit via official guard path.
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/iuran',
+        );
       }
     } catch (e) {
       if (mounted) {
@@ -414,15 +520,13 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
           return false;
         }
         if (bill.isMultiMonthDues) {
-          final maxMonths = _multiBills.length > 12 ? 12 : _multiBills.length;
-          final count = _selectedMonthCount.clamp(
-            1,
-            maxMonths > 0 ? maxMonths : 1,
+          final selBills = _getSelectedBills(
+            _multiBills,
+            _selectedMonthCount,
           );
-          final selBills = _multiBills.take(count).toList();
           final expectedAmount = selBills.fold<int>(
             0,
-            (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+            (sum, b) => sum + _billPayableAmount(b),
           );
           if (amount != expectedAmount) {
             if (mounted) {
@@ -482,10 +586,12 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
         if (b.isRegularDues &&
             _nominalCtrl.text.isEmpty &&
             b.paymentCapacity > 0) {
+          final wasDirty = _snapshot.isDirty(_currentValues());
           _nominalPrefilled = true;
           _nominalCtrl.text = RupiahInputFormatter.formatForInput(
             b.paymentCapacity,
           );
+          _syncPrefillSnapshot(wasDirty);
         }
       }
       if (next is AsyncData<IuranBill?> && next.value != null) {
@@ -509,15 +615,14 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
 
     if (currentBill != null) {
       if (isMultiMonth) {
-        final selBills = _multiBills.isNotEmpty && _selectedMonthCount > 0
-            ? _multiBills
-                  .take(_selectedMonthCount.clamp(1, _multiBills.length))
-                  .toList()
-            : <BackendBill>[];
+        final selBills = _getSelectedBills(
+          _multiBills,
+          _selectedMonthCount,
+        );
         final targetAmount = selBills.isNotEmpty
             ? selBills.fold<int>(
                 0,
-                (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+                (sum, b) => sum + _billPayableAmount(b),
               )
             : 0;
         final formatted = RupiahInputFormatter.formatForInput(targetAmount);
@@ -531,17 +636,21 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
             : currentBill.nominal;
         final formattedFull = RupiahInputFormatter.formatForInput(targetAmount);
         if (_nominalCtrl.text != formattedFull) {
+          final wasDirty = _snapshot.isDirty(_currentValues());
           _nominalPrefilled = true;
           _nominalCtrl.text = formattedFull;
+          _syncPrefillSnapshot(wasDirty);
         }
       } else if (!_nominalPrefilled &&
           _nominalCtrl.text.isEmpty &&
           isRegularDues &&
           currentBill.paymentCapacity > 0) {
+        final wasDirty = _snapshot.isDirty(_currentValues());
         _nominalPrefilled = true;
         _nominalCtrl.text = RupiahInputFormatter.formatForInput(
           currentBill.paymentCapacity,
         );
+        _syncPrefillSnapshot(wasDirty);
       }
     }
 
@@ -549,9 +658,11 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        if (!_saving) {
-          await KasFormNavigationGuard.requestFormCancel(context);
-        }
+        await FormNavigationGuard.requestFormCancel(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/iuran',
+        );
       },
       child: Scaffold(
         appBar: AppBar(title: const Text('Pembayaran Iuran')),
@@ -693,7 +804,11 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
                       title: 'Tagihan Tidak Ditemukan',
                       description: 'Detail tagihan tidak tersedia.',
                       actionText: 'Kembali',
-                      onAction: () => context.pop(),
+                      onAction: () => FormNavigationGuard.requestFormCancel(
+                        context,
+                        routePath: _routePath,
+                        fallbackRoute: '/home/iuran',
+                      ),
                     ),
                   ),
                 ),
@@ -805,14 +920,13 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
                     if (bill.isRegularDues) {
                       if (_multiBills.isNotEmpty) {
                         // For regular dues with multi-bills loaded, the nominal is fixed to the selected bills sum
-                        final maxMonths = _multiBills.length > 12
-                            ? 12
-                            : _multiBills.length;
-                        final count = _selectedMonthCount.clamp(1, maxMonths);
-                        final selBills = _multiBills.take(count).toList();
+                        final selBills = _getSelectedBills(
+                          _multiBills,
+                          _selectedMonthCount,
+                        );
                         final expectedAmount = selBills.fold<int>(
                           0,
-                          (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+                          (sum, b) => sum + _billPayableAmount(b),
                         );
                         if (amount != expectedAmount) {
                           return 'Nominal harus sesuai dengan total tagihan yang dipilih (${formatRupiah(expectedAmount)}).';
@@ -1009,19 +1123,14 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
 
   Widget _buildBillSummary(ThemeData theme, bool isDark, IuranBill bill) {
     final maxMonths = _multiBills.length > 12 ? 12 : _multiBills.length;
-    final effectiveMax = maxMonths > 0 ? maxMonths : 1;
     final selectedBills = bill.isMultiMonthDues
-        ? (_selectedMonthCount > 0
-              ? _multiBills
-                    .take(_selectedMonthCount.clamp(1, effectiveMax))
-                    .toList()
-              : <BackendBill>[])
+        ? _getSelectedBills(_multiBills, _selectedMonthCount)
         : <BackendBill>[];
     final totalAmount = bill.isMultiMonthDues
         ? (_selectedMonthCount > 0
               ? selectedBills.fold<int>(
                   0,
-                  (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+                  (sum, b) => sum + _billPayableAmount(b),
                 )
               : 0)
         : bill.remainingAmount;
@@ -1221,10 +1330,21 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
                   if (val != null) {
                     setState(() {
                       _selectedMonthCount = val;
-                      final countBills = _multiBills.take(val).toList();
+                      if (val == 0) {
+                        _selectedPeriods = [];
+                      } else {
+                        final maxMonths =
+                            _multiBills.length > 12 ? 12 : _multiBills.length;
+                        final count = val.clamp(1, maxMonths);
+                        _selectedPeriods = _multiBills
+                            .take(count)
+                            .map((b) => b.period)
+                            .toList();
+                      }
+                      final countBills = _getSelectedBills(_multiBills, val);
                       final tot = countBills.fold<int>(
                         0,
-                        (sum, b) => sum + moneyToDisplayRupiah(b.amount),
+                        (sum, b) => sum + _billPayableAmount(b),
                       );
                       _nominalCtrl.text = RupiahInputFormatter.formatForInput(
                         tot,
@@ -1261,7 +1381,7 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
                         ),
                         Text(
                           RupiahFormatter.format(
-                            moneyToDisplayRupiah(b.amount),
+                            _billPayableAmount(b),
                           ),
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: isDark
@@ -1361,7 +1481,11 @@ class _IuranPaymentScreenState extends ConsumerState<IuranPaymentScreen> {
       key: const Key('btn_cancel'),
       onPressed: _saving
           ? null
-          : () => KasFormNavigationGuard.requestFormCancel(context),
+          : () => FormNavigationGuard.requestFormCancel(
+              context,
+              routePath: _routePath,
+              fallbackRoute: '/home/iuran',
+            ),
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.danger,
         foregroundColor: Colors.white,

@@ -1191,3 +1191,104 @@ func TestNotificationRepository_ReadReceiptsAndScoping(t *testing.T) {
 		t.Errorf("expected officer personal history to exclude other recipients and RT-wide parent logs, got total=%d len=%d", totalOff, len(officerLogs))
 	}
 }
+
+
+func TestGetRTPerangkatBroadcastRecipients_DB(t *testing.T) {
+	pool := notifTestPool(t)
+	ctx := context.Background()
+	repo := notification.NewRepository(pool)
+
+	rtID := notifTestRT(t, pool)
+	otherRTID := notifTestRT(t, pool)
+
+	jabatans := []string{"ketua", "wakil_ketua", "sekretaris", "bendahara", "keamanan", "sosial", "operasional", "kebersihan", "humas"}
+	usersByJabatan := map[string]string{}
+	for i, jab := range jabatans {
+		j := jab
+		u := notifTestUser(t, pool, fmt.Sprintf("perangkat-%d", i), true)
+		notifTestMembership(t, pool, u, rtID, "pengurus", &j, true)
+		notifTestDevice(t, pool, u, fmt.Sprintf("tok-%s-%d", jab, i), true)
+		usersByJabatan[jab] = u
+	}
+
+	// Petugas/anggota/warga biasa should be excluded (humas is now included as official perangkat).
+	anggota := "anggota"
+	anggotaUser := notifTestUser(t, pool, "anggota", true)
+	notifTestMembership(t, pool, anggotaUser, rtID, "warga", &anggota, true)
+	notifTestDevice(t, pool, anggotaUser, "tok-anggota", true)
+
+	wargaUser := notifTestUser(t, pool, "warga-biasa", true)
+	notifTestMembership(t, pool, wargaUser, rtID, "warga", nil, true)
+	notifTestDevice(t, pool, wargaUser, "tok-warga", true)
+
+	// Non-active user and non-active membership excluded
+	inactiveUserJab := "ketua"
+	inactiveUser := notifTestUser(t, pool, "inactive-user", false)
+	notifTestMembership(t, pool, inactiveUser, rtID, "pengurus", &inactiveUserJab, true)
+	notifTestDevice(t, pool, inactiveUser, "tok-inactive-user", true)
+
+	inactiveMembershipJab := "sekretaris"
+	inactiveMembershipUser := notifTestUser(t, pool, "inactive-membership", true)
+	notifTestMembership(t, pool, inactiveMembershipUser, rtID, "pengurus", &inactiveMembershipJab, false)
+	notifTestDevice(t, pool, inactiveMembershipUser, "tok-inactive-membership", true)
+
+	// Out-of-scope RT membership excluded
+	outOfScopeJab := "ketua"
+	outOfScopeUser := notifTestUser(t, pool, "out-scope", true)
+	notifTestMembership(t, pool, outOfScopeUser, otherRTID, "pengurus", &outOfScopeJab, true)
+	notifTestDevice(t, pool, outOfScopeUser, "tok-out-scope", true)
+
+	// Same user should not duplicate; multi-device tokens should be grouped per user.
+	multiJab1 := "sosial"
+	multiUser := notifTestUser(t, pool, "multi-member", true)
+	notifTestMembership(t, pool, multiUser, rtID, "pengurus", &multiJab1, true)
+	notifTestDevice(t, pool, multiUser, "tok-multi-1", true)
+	notifTestDevice(t, pool, multiUser, "tok-multi-2", true)
+
+	recipients, err := repo.GetRTPerangkatBroadcastRecipients(ctx, rtID)
+	if err != nil {
+		t.Fatalf("GetRTPerangkatBroadcastRecipients: %v", err)
+	}
+
+	gotUsers := map[string][]string{}
+	for _, r := range recipients {
+		gotUsers[r.UserID] = append(gotUsers[r.UserID], r.Tokens...)
+	}
+
+	for _, jab := range jabatans {
+		uid := usersByJabatan[jab]
+		if _, ok := gotUsers[uid]; !ok {
+			t.Fatalf("expected jabatan %s user %s to be included, got %+v", jab, uid, gotUsers)
+		}
+	}
+	for _, excluded := range []string{anggotaUser, wargaUser, inactiveUser, inactiveMembershipUser, outOfScopeUser} {
+		if _, ok := gotUsers[excluded]; ok {
+			t.Fatalf("expected user %s to be excluded, got %+v", excluded, gotUsers)
+		}
+	}
+	if tokens, ok := gotUsers[multiUser]; !ok {
+		t.Fatalf("expected multi-membership user included")
+	} else {
+		// user should appear once in recipient list; token dedupe is handled by scan/grouping and service-level seenTokens
+		seenTok := map[string]int{}
+		for _, tok := range tokens {
+			seenTok[tok]++
+		}
+		for tok, n := range seenTok {
+			if n > 1 {
+				t.Fatalf("duplicate token %s for multi-membership user: %+v", tok, tokens)
+			}
+		}
+	}
+
+	// ensure no duplicate user entries
+	seenUser := map[string]int{}
+	for _, r := range recipients {
+		seenUser[r.UserID]++
+	}
+	for uid, n := range seenUser {
+		if n > 1 {
+			t.Fatalf("duplicate recipient user %s: %+v", uid, recipients)
+		}
+	}
+}

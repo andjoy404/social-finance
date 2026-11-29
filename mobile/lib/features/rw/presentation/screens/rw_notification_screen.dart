@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:social_finance/core/api/client.dart';
 import 'package:social_finance/core/api/config.dart';
+import 'package:social_finance/core/api/models.dart';
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/notification/notification_url_helper.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
@@ -16,6 +18,7 @@ import 'package:social_finance/core/widgets/app_button.dart';
 import 'package:social_finance/core/widgets/app_card.dart';
 import 'package:social_finance/core/widgets/authenticated_network_image.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
+import 'package:social_finance/features/notification/data/notification_repository.dart';
 import 'package:social_finance/features/rw/data/rw_models.dart';
 import 'package:social_finance/features/rw/data/rw_providers.dart';
 
@@ -155,40 +158,65 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
     ref.invalidate(rwNotificationLogsProvider((rwId: widget.rwId, page: _page, eventType: null)));
     ref.invalidate(rwNotificationLogsMineProvider((rwId: widget.rwId, page: _minePage, eventType: null)));
     ref.invalidate(rwNotificationTemplatesProvider(widget.rwId));
+    ref.invalidate(rwUnreadCountProvider(widget.rwId));
+  }
+
+  Future<void> _markRwLogReadAndSync(RwNotificationLog n) async {
+    final id = n.id.trim();
+    if (id.isEmpty || n.isRead) return;
+    try {
+      await ref.read(notificationRepositoryProvider).markAsRead(id);
+      if (!mounted) return;
+      ref.invalidate(rwUnreadCountProvider(widget.rwId));
+      ref.read(notificationUnreadCountProvider.notifier).refresh();
+    } catch (_) {
+      // Follow existing rule: if markAsRead fails, do not falsely clear badge.
+    }
   }
 
   Future<void> _sendManualPush() async {
     final titleC = TextEditingController();
     final bodyC = TextEditingController();
+    bool isDirty() => titleC.text.isNotEmpty || bodyC.text.isNotEmpty;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Kirim Notifikasi Manual'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(controller: titleC, decoration: const InputDecoration(labelText: 'Judul')),
-            const SizedBox(height: 8),
-            TextField(controller: bodyC, decoration: const InputDecoration(labelText: 'Isi'), maxLines: 3),
-            const SizedBox(height: 8),
-            Text(
-              'Notifikasi akan dikirim ke pengurus RW dan RT di bawah RW ini.',
-              style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+      builder: (ctx) => GuardedFormModalScope(
+        isDirty: isDirty,
+        isSaving: () => false,
+        popResult: false,
+        child: AlertDialog(
+          title: const Text('Kirim Notifikasi Manual'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: titleC, decoration: const InputDecoration(labelText: 'Judul')),
+              const SizedBox(height: 8),
+              TextField(controller: bodyC, decoration: const InputDecoration(labelText: 'Isi'), maxLines: 3),
+              const SizedBox(height: 8),
+              Text(
+                'Notifikasi akan dikirim ke pengurus RW dan RT di bawah RW ini.',
+                style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+              ),
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: Colors.white,
+                elevation: 0,
+              ),
+              onPressed: () => FormNavigationGuard.requestModalClose(
+                ctx,
+                isDirty: isDirty(),
+                isSaving: false,
+                result: false,
+              ),
+              child: const Text('Batal'),
             ),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kirim')),
           ],
         ),
-        actions: [
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.danger,
-              foregroundColor: Colors.white,
-              elevation: 0,
-            ),
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Kirim')),
-        ],
       ),
     );
     if (ok != true) return;
@@ -241,9 +269,26 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
       eventOptions.add({'value': eventType, 'label': eventType});
     }
 
+    final templateSnapshot = FormSnapshot({
+      'name': nameC.text,
+      'title': titleC.text,
+      'body': bodyC.text,
+      'eventType': eventType,
+      'imageUrl': currentImageUrl,
+      'pickedBytes': pickedBytes,
+    });
+    bool isTemplateDirty() => templateSnapshot.isDirty({
+      'name': nameC.text,
+      'title': titleC.text,
+      'body': bodyC.text,
+      'eventType': eventType,
+      'imageUrl': currentImageUrl,
+      'pickedBytes': pickedBytes,
+    });
+
     final savedMessage = await showDialog<String>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) {
           final theme = Theme.of(ctx);
@@ -361,8 +406,11 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
             }
           }
 
-          return AlertDialog(
-            title: Text(isEditing ? 'Ubah Template' : 'Tambah Template'),
+          return GuardedFormModalScope(
+            isDirty: isTemplateDirty,
+            isSaving: () => isSubmitting,
+            child: AlertDialog(
+              title: Text(isEditing ? 'Ubah Template' : 'Tambah Template'),
             content: SizedBox(
               width: 420,
               child: SingleChildScrollView(
@@ -577,7 +625,13 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
               AppButton.danger(
                 text: 'Batal',
                 size: AppButtonSize.medium,
-                onPressed: isSubmitting ? null : () => Navigator.pop(ctx),
+                onPressed: isSubmitting
+                    ? null
+                    : () => FormNavigationGuard.requestModalClose(
+                        ctx,
+                        isDirty: isTemplateDirty(),
+                        isSaving: isSubmitting,
+                      ),
               ),
               AppButton.primary(
                 buttonKey: const Key('rwTemplateSaveBtn'),
@@ -587,6 +641,7 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
                 onPressed: isSubmitting ? null : handleSave,
               ),
             ],
+            ),
           );
         },
       ),
@@ -815,6 +870,8 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
 
   Future<void> _sendTemplate(RwNotificationTemplate t) async {
     String target = 'all_pengurus';
+    const initialTarget = 'all_pengurus';
+    bool isDirty() => target != initialTarget;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -822,8 +879,12 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
           final theme = Theme.of(ctx);
           final colorScheme = theme.colorScheme;
           final isDark = theme.brightness == Brightness.dark;
-          return AlertDialog(
-            title: Text('Kirim: ${t.name}'),
+          return GuardedFormModalScope(
+            isDirty: isDirty,
+            isSaving: () => false,
+            popResult: false,
+            child: AlertDialog(
+              title: Text('Kirim: ${t.name}'),
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -871,7 +932,12 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
                   foregroundColor: Colors.white,
                   elevation: 0,
                 ),
-                onPressed: () => Navigator.pop(ctx, false),
+                onPressed: () => FormNavigationGuard.requestModalClose(
+                  ctx,
+                  isDirty: isDirty(),
+                  isSaving: false,
+                  result: false,
+                ),
                 child: const Text('Batal'),
               ),
               FilledButton.icon(
@@ -880,6 +946,7 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
                 label: const Text('Kirim Sekarang'),
               ),
             ],
+            ),
           );
         },
       ),
@@ -907,6 +974,19 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
     final logsAsync = ref.watch(rwNotificationLogsProvider((rwId: widget.rwId, page: _page, eventType: null)));
     final templatesAsync = ref.watch(rwNotificationTemplatesProvider(widget.rwId));
     final templateCount = templatesAsync.valueOrNull?.length;
+    final rwMemberships = (user?['rw_memberships'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .map((e) => RWMembership.fromJson(e.cast<String, dynamic>()))
+            .toList() ??
+        const <RWMembership>[];
+    final isRwBadgeEligible = isRwUnreadBadgeEligible(
+      user,
+      rwMemberships: rwMemberships,
+      rwId: widget.rwId,
+    );
+    final hasRiwayatUnread = isRwBadgeEligible &&
+        widget.rwId.isNotEmpty &&
+        ref.watch(rwTabUnreadStateProvider(widget.rwId)).hasNotifikasiUnread;
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
 
@@ -960,8 +1040,32 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
                   ],
                 ),
               ),
-              const Tab(
-                icon: Icon(Icons.history_outlined, size: 18),
+              Tab(
+                icon: hasRiwayatUnread
+                    ? Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          const Icon(Icons.history_outlined, size: 18),
+                          Positioned(
+                            top: -2,
+                            right: -4,
+                            child: Container(
+                              key: const Key('rw-subtab-riwayat-unread-dot'),
+                              width: 8,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                color: AppColors.danger,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: theme.scaffoldBackgroundColor,
+                                  width: 1.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      )
+                    : const Icon(Icons.history_outlined, size: 18),
                 text: 'Riwayat Notifikasi Sistem',
               ),
             ],
@@ -1250,6 +1354,7 @@ class _RwNotificationScreenState extends ConsumerState<RwNotificationScreen>
   }
 
   void _showNotificationPreview(RwNotificationLog n) {
+    _markRwLogReadAndSync(n);
     final title = n.title?.isNotEmpty == true ? n.title! : n.eventType;
     final body = n.body ?? '';
     final dateStr = n.createdAt != null ? formatJakartaDetailDateTime(n.createdAt) : '-';

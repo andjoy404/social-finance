@@ -105,6 +105,24 @@ class NotificationApiClient {
     );
   }
 
+  /// POST /api/v1/notifications/manual/rt-perangkat
+  Future<void> sendManualPushRTPerangkat({
+    required String title,
+    required String body,
+    String? imageUrl,
+    String? deepLink,
+  }) async {
+    await dio.post(
+      '/api/v1/notifications/manual/rt-perangkat',
+      data: {
+        'title': title,
+        'body': body,
+        if (imageUrl != null && imageUrl.isNotEmpty) 'image_url': imageUrl,
+        if (deepLink != null && deepLink.isNotEmpty) 'deep_link': deepLink,
+      },
+    );
+  }
+
   /// POST /api/v1/notifications/test-push
   Future<int> sendTestPush({
     required String eventType,

@@ -2342,7 +2342,7 @@ func canViewNik(ac *auth.AuthContext, rtID string) bool {
 	}
 	// If rtID is provided, enforce RT isolation: ketua only in their own active RT.
 	if rtID != "" {
-		if ac.RTID == "" || ac.RTID != rtID {
+		if ac.RTID == "" || !strings.EqualFold(strings.TrimSpace(ac.RTID), strings.TrimSpace(rtID)) {
 			return false
 		}
 	}

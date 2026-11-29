@@ -41,6 +41,7 @@ NotificationSeverity getNotificationSeverity(String eventType) {
       return NotificationSeverity.normal;
     case 'iuran_bill_created':
     case 'manual_push':
+    case 'manual_push_rt_perangkat':
     case 'waste_truck_arrival':
     default:
       return NotificationSeverity.informational;
@@ -91,6 +92,7 @@ const List<String> kTerjadwalTriggerEvents = [
 const List<String> kManualTriggerEvents = [
   'waste_truck_arrival',
   'manual_push',
+  'manual_push_rt_perangkat',
   'rw_cash_in',
   'rw_cash_out',
 ];

@@ -1,6 +1,7 @@
-import { useState, useEffect, useCallback } from 'react'
-import { useAuth } from '@/app/AuthContext'
+import { useState, useEffect, useCallback, useRef } from 'react'
+import { useAuth, isKetuaRTUser, isSuperAdminUser } from '@/app/AuthContext'
 import { hasWargaWriteAccess } from '@/app/wargaAuth'
+import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import {
   getResident,
   updateResident,
@@ -54,10 +55,12 @@ export function ResidentDetail() {
 
   if (!user || !id) return null
 
+  const isSuperAdmin = isSuperAdminUser(user)
+  const isKetua = isKetuaRTUser(user)
   const isPengurus = user.role === 'pengurus'
-  const isSuperAdmin = user.systemRole === 'super_admin' || user.role === 'super_admin'
-  const isSecurity = (user.jabatan ?? '').trim().toLowerCase() === 'keamanan'
-  const showNik = (isPengurus || isSuperAdmin) && !isSecurity
+  // Strict privacy rule: NIK is viewable ONLY by Ketua RT in their active RT.
+  // Super Admin and other roles (Sekretaris, Bendahara, Keamanan, regular Warga, etc.) MUST NOT see NIK.
+  const showNik = isKetua && !isSuperAdmin
   const canWrite = hasWargaWriteAccess(user)
 
   const [loading, setLoading] = useState(true)
@@ -65,16 +68,16 @@ export function ResidentDetail() {
   const [resident, setResident] = useState<ApiResident | null>(null)
   const [notFound, setNotFound] = useState(false)
 
+  // Ketua RT, Pengurus, and Super Admin can see phone.
   // Warga can see phone only from residents whose jabatan is 'keamanan'.
-  // Pengurus/Bendahara/Super Admin can see all phones.
   const showPhone = (() => {
-    if (isPengurus || isSuperAdmin) return true
+    if (isKetua || isPengurus || isSuperAdmin) return true
     if (!resident?.jabatan) return false
     return resident.jabatan.trim().toLowerCase() === 'keamanan'
   })()
 
-  // Warga can NEVER see email — only pengurus/bendahara/super_admin.
-  const showEmail = isPengurus || isSuperAdmin
+  // Warga can NEVER see email — only Ketua RT / pengurus / super_admin.
+  const showEmail = isKetua || isPengurus || isSuperAdmin
 
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false)
@@ -101,6 +104,14 @@ export function ResidentDetail() {
     startDate: '',
     endDate: '',
   })
+  const editSnapshotRef = useRef(editForm)
+
+  const isEditDirty = isEditing && isSnapshotDirty(editForm, editSnapshotRef.current)
+  const { guardedClose, confirmModal } = useUnsavedChangesGuard({
+    isDirty: isEditDirty,
+    isSaving: saving,
+    active: isEditing,
+  })
 
   // Determine whether this record needs household fields.
   // Non-resident personnel (jabatan + no household_id) do not need these.
@@ -108,7 +119,7 @@ export function ResidentDetail() {
 
   const handleStartEdit = () => {
     if (!resident) return
-    setEditForm({
+    const loadedEdit = {
       fullName: resident.full_name || '',
       nik: resident.nik || '',
       phone: formatPhoneForInput(resident.phone),
@@ -118,19 +129,23 @@ export function ResidentDetail() {
       // Household-level fields
       houseNumber: resident.house_number ?? '',
       occupancyStatus: (resident.occupancy_status as OccupancyStatus) || 'OWNER',
-      address: '',
+      address: editForm.address || '',
       startDate: resident.start_date ? resident.start_date.slice(0, 10) : '',
       endDate: resident.end_date ? resident.end_date.slice(0, 10) : '',
-    })
+    }
+    setEditForm(loadedEdit)
+    editSnapshotRef.current = loadedEdit
     setValidationErrors([])
     setEditError(null)
     setIsEditing(true)
   }
 
   const handleCancelEdit = () => {
-    setIsEditing(false)
-    setValidationErrors([])
-    setEditError(null)
+    void guardedClose(() => {
+      setIsEditing(false)
+      setValidationErrors([])
+      setEditError(null)
+    })
   }
 
   const handleGenerateResetCode = async () => {
@@ -160,8 +175,8 @@ export function ResidentDetail() {
   }
 
   const handleClose = useCallback(() => {
-    navigate('/warga')
-  }, [navigate])
+    void guardedClose(() => navigate('/warga'))
+  }, [guardedClose, navigate])
 
   const fetchResident = useCallback(async () => {
     const pair = getSessionPair()
@@ -532,6 +547,7 @@ export function ResidentDetail() {
                 const householdBody: ApiUpdateHouseholdBody = {
                   house_number: editForm.houseNumber.trim(),
                   head_name: editForm.fullName.trim(),
+                  nik: editForm.nik.trim() || undefined,
                   phone: editForm.phone.trim() || undefined,
                   email: editForm.email.trim() || undefined,
                   address: editForm.address.trim() || null,
@@ -782,6 +798,7 @@ export function ResidentDetail() {
           </ModalFooter>
         </form>
       )}
+      {confirmModal}
     </Modal>
   )
 }
