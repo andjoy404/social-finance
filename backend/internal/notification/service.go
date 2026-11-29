@@ -26,6 +26,7 @@ type Service interface {
 	NotifyWasteTruckArrival(ctx context.Context, rtID, senderUserID, message string, imageURL *string, idempotencyKey ...string)
 	ListWasteTruckHistory(ctx context.Context, ac *auth.AuthContext, rtID string, page, pageSize int) ([]WasteTruckDispatchEntry, int, error)
 	SendManualPush(ctx context.Context, rtID, senderUserID string, in ManualPushInput) error
+	SendManualPushRTPerangkat(ctx context.Context, rtID, senderUserID string, in ManualPushInput) error
 	SendTestPush(ctx context.Context, rtID, superAdminUserID string, in TestPushInput) (int, error)
 	SendSelfTest(ctx context.Context, userID string) (int, error)
 
@@ -613,9 +614,144 @@ func (s *service) SendManualPush(ctx context.Context, rtID, senderUserID string,
 	return nil
 }
 
+// SendManualPushRTPerangkat dispatches manual broadcast notification to active
+// RT management officers (official jabatans only, excluding Petugas and ordinary residents).
+func (s *service) SendManualPushRTPerangkat(ctx context.Context, rtID, senderUserID string, in ManualPushInput) error {
+	title := strings.TrimSpace(in.Title)
+	body := strings.TrimSpace(in.Body)
+	var imgURL *string
+	if in.ImageURL != nil && strings.TrimSpace(*in.ImageURL) != "" {
+		trimmed := strings.TrimSpace(*in.ImageURL)
+		imgURL = &trimmed
+	}
+
+	if title == "" || body == "" {
+		if tmpl, err := s.repo.GetActiveTemplateForEvent(ctx, rtID, EventManualPushRTPerangkat); err == nil && tmpl != nil && tmpl.IsActive {
+			if title == "" {
+				title = tmpl.Title
+			}
+			if body == "" {
+				body = tmpl.Body
+			}
+			if imgURL == nil && tmpl.ImageURL != nil && strings.TrimSpace(*tmpl.ImageURL) != "" {
+				imgURL = tmpl.ImageURL
+			}
+		}
+	}
+
+	if title == "" {
+		return errors.New("judul notifikasi wajib diisi")
+	}
+	if body == "" {
+		return errors.New("isi pesan notifikasi wajib diisi")
+	}
+
+	deepLink := strings.TrimSpace(in.DeepLink)
+	if deepLink == "" || deepLink == "/notifications" {
+		deepLink = "/home/notifikasi/detail"
+	}
+
+	payload := NotificationPayload{
+		Type:     EventManualPushRTPerangkat,
+		RTID:     rtID,
+		Title:    title,
+		Body:     body,
+		DeepLink: deepLink,
+		ImageURL: imgURL,
+		SentAt:   time.Now().UTC().Format(time.RFC3339Nano),
+	}
+
+	dedupKey := fmt.Sprintf("manual_push_rt_perangkat:%s:%d:%s", rtID, time.Now().UnixNano(), title)
+	payloadMap := payload.ToMap()
+	ok, err := s.repo.CheckAndRecordDedup(ctx, rtID, senderUserID, EventManualPushRTPerangkat, dedupKey, title, body, payloadMap)
+	if err != nil {
+		slog.Warn("manual push rt perangkat dedup recording failed", "error", err)
+	}
+	if !ok {
+		return errors.New("notifikasi duplikat ditolak")
+	}
+	if notifID := payloadMap["notification_id"]; notifID != "" && payloadMap["deep_link"] == "/home/notifikasi/detail" {
+		payloadMap["deep_link"] = "/home/notifikasi/detail/" + notifID
+	}
+
+	recipients, err := s.repo.GetRTPerangkatBroadcastRecipients(ctx, rtID)
+	if err != nil {
+		return fmt.Errorf("gagal mendapatkan target perangkat RT: %w", err)
+	}
+
+	broadcastID := payloadMap["notification_id"]
+	dispatchCtx, dispatchCancel := context.WithTimeout(context.WithoutCancel(ctx), 25*time.Second)
+	defer dispatchCancel()
+
+	type preparedRecipient struct {
+		userID string
+		tokens []string
+	}
+	seenTokens := make(map[string]struct{})
+	prepared := make([]preparedRecipient, 0, len(recipients))
+	senderIncluded := false
+	senderTokenCount := 0
+	for _, recipient := range recipients {
+		uniqueTokens := filterUnseenTokens(recipient.Tokens, seenTokens)
+		if recipient.UserID == senderUserID {
+			senderIncluded = true
+			senderTokenCount = len(uniqueTokens)
+		}
+		prepared = append(prepared, preparedRecipient{
+			userID: recipient.UserID,
+			tokens: uniqueTokens,
+		})
+	}
+
+	const maxFanoutWorkers = 10
+	sem := make(chan struct{}, maxFanoutWorkers)
+	var fanoutWG sync.WaitGroup
+	var statsMu sync.Mutex
+	totalSent, totalFailed := 0, 0
+
+	for _, rec := range prepared {
+		rec := rec
+		fanoutWG.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer fanoutWG.Done()
+			defer func() { <-sem }()
+
+			recipientPayload := clonePayloadMap(payloadMap)
+			sent, failed := s.sendPushToTokens(dispatchCtx, rec.tokens, title, body, recipientPayload)
+			status := recipientDeliveryStatus(sent, failed, len(rec.tokens))
+
+			statsMu.Lock()
+			totalSent += sent
+			totalFailed += failed
+			statsMu.Unlock()
+
+			if err := s.repo.RecordBroadcastRecipientDelivery(
+				dispatchCtx, rtID, senderUserID, rec.userID, EventManualPushRTPerangkat,
+				broadcastID, title, body, recipientPayload, status,
+			); err != nil {
+				slog.Warn("failed to record manual push rt perangkat recipient history",
+					"rt_id", rtID, "error", err)
+			}
+		}()
+	}
+	fanoutWG.Wait()
+
+	slog.Info("manual push rt perangkat broadcast dispatched",
+		"rt_id", rtID,
+		"sender_user_id", senderUserID,
+		"recipient_count", len(prepared),
+		"sender_included", senderIncluded,
+		"sender_token_count", senderTokenCount,
+		"total_sent", totalSent,
+		"total_failed", totalFailed,
+	)
+	return nil
+}
+
 // SendTestPush sends an isolated test notification strictly to the authenticated superadmin's device tokens.
 func (s *service) SendTestPush(ctx context.Context, rtID, superAdminUserID string, in TestPushInput) (int, error) {
-	if in.EventType != EventWasteTruckArrival && in.EventType != EventManualPush {
+	if in.EventType != EventWasteTruckArrival && in.EventType != EventManualPush && in.EventType != EventManualPushRTPerangkat {
 		return 0, fmt.Errorf("event '%s' tidak mendukung pengujian notifikasi manual", in.EventType)
 	}
 
@@ -930,6 +1066,19 @@ var SystemNotificationTypes = []SystemNotificationType{
 		RecipientsRule:   "Seluruh warga terdaftar di RT pengirim",
 		DefaultTitle:     "Pengumuman Pengurus RT",
 		DefaultBody:      "Pemberitahuan penting untuk seluruh warga.",
+		AllowedVariables: []string{},
+		IsConfigurable:   true,
+		SupportsImage:    true,
+		SupportsTest:     true,
+	},
+	{
+		EventType:        EventManualPushRTPerangkat,
+		Name:             "Pengumuman Perangkat RT Manual",
+		Trigger:          "Pengiriman pesan siaran manual oleh Pengurus RT / Superadmin kepada perangkat RT",
+		Channel:          "push",
+		RecipientsRule:   "Perangkat RT aktif dengan jabatan resmi (Ketua, Wakil Ketua, Sekretaris, Bendahara, Keamanan, Sosial, Operasional, Kebersihan, Humas), tidak termasuk Petugas dan warga biasa",
+		DefaultTitle:     "Pengumuman untuk Perangkat RT",
+		DefaultBody:      "Pemberitahuan penting untuk perangkat RT.",
 		AllowedVariables: []string{},
 		IsConfigurable:   true,
 		SupportsImage:    true,

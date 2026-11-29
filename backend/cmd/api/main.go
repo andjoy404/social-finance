@@ -1117,6 +1117,7 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Post("/api/v1/notifications/waste-truck/upload-image", notifH.UploadImage)
 		r.Post("/api/v1/notifications/waste-truck", notifH.TriggerWasteTruckArrival)
 		r.Post("/api/v1/notifications/manual", notifH.TriggerManualPush)
+		r.Post("/api/v1/notifications/manual/rt-perangkat", notifH.TriggerManualPushRTPerangkat)
 	})
 
 	// Notification Management: SUPER_ADMIN and Ketua RT only

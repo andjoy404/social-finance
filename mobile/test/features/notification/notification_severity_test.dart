@@ -87,6 +87,7 @@ void main() {
     const manualTrigger = [
       'waste_truck_arrival',
       'manual_push',
+      'manual_push_rt_perangkat',
       'rw_cash_in',
       'rw_cash_out',
     ];

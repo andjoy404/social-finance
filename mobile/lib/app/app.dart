@@ -119,6 +119,7 @@ String normalizeNotificationTarget(
 
   final isDetailNotificationType =
       type == 'manual_push' ||
+      type == 'manual_push_rt_perangkat' ||
       type == 'waste_truck_arrival' ||
       type == 'test_self';
 

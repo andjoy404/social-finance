@@ -32,6 +32,7 @@ import {
   apiGetNotificationManagementHistory,
   apiUploadNotificationImage,
   apiTriggerManualPush,
+  apiTriggerManualPushRTPerangkat,
   apiTestPush,
   apiMarkNotificationAsRead,
   apiMarkAllNotificationsAsRead,
@@ -314,6 +315,7 @@ const knownEventNames: Record<string, string> = {
     payment_verified: 'Pembayaran Diverifikasi',
     payment_rejected: 'Pembayaran Ditolak',
     manual_push: 'Pengumuman Pengurus',
+    manual_push_rt_perangkat: 'Pengumuman Perangkat RT Manual',
     rw_cash_in: 'Kas Masuk RW',
     rw_cash_out: 'Kas Keluar RW',
     waste_truck_arrival: 'Truk Sampah Tiba',
@@ -824,12 +826,18 @@ const knownEventNames: Record<string, string> = {
     setError(null)
     setSuccessMsg(null)
     try {
-      await apiTriggerManualPush(token, {
+      const payload = {
         title: confirmBroadcastItem.title,
         body: confirmBroadcastItem.body,
         image_url: confirmBroadcastItem.image_url || undefined,
-      })
-      setSuccessMsg('Notifikasi berhasil disiarkan ke seluruh warga RT!')
+      }
+      if (confirmBroadcastItem.event_type === 'manual_push_rt_perangkat') {
+        await apiTriggerManualPushRTPerangkat(token, payload)
+        setSuccessMsg('Notifikasi berhasil disiarkan ke perangkat RT!')
+      } else {
+        await apiTriggerManualPush(token, payload)
+        setSuccessMsg('Notifikasi berhasil disiarkan ke seluruh warga RT!')
+      }
       setConfirmBroadcastItem(null)
       loadData()
     } catch (err: any) {
@@ -1265,7 +1273,7 @@ const knownEventNames: Record<string, string> = {
                               >
                                 <MobileOutlined />
                               </button>
-                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push') && isSuperAdmin && (
+                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push' || t.event_type === 'manual_push_rt_perangkat') && isSuperAdmin && (
                                 <button
                                   type="button"
                                   className="sf-btn-outline"
@@ -1277,7 +1285,7 @@ const knownEventNames: Record<string, string> = {
                                   <ExperimentOutlined />
                                 </button>
                               )}
-                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push') && (
+                              {(t.event_type === 'waste_truck_arrival' || t.event_type === 'manual_push' || t.event_type === 'manual_push_rt_perangkat') && (
                                 <button
                                   type="button"
                                   className="sf-btn-outline"
@@ -1921,7 +1929,7 @@ const knownEventNames: Record<string, string> = {
                 />
               </div>
 
-              {(createForm.event_type === 'waste_truck_arrival' || createForm.event_type === 'manual_push') ? (
+              {(createForm.event_type === 'waste_truck_arrival' || createForm.event_type === 'manual_push' || createForm.event_type === 'manual_push_rt_perangkat') ? (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                     Gambar Notifikasi (Opsional - JPEG, PNG, WebP)
@@ -2098,7 +2106,7 @@ const knownEventNames: Record<string, string> = {
                 />
               </div>
 
-              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push') ? (
+              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push' || editingTemplate.event_type === 'manual_push_rt_perangkat') ? (
                 <div style={{ marginBottom: 14 }}>
                   <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 4 }}>
                     Gambar Notifikasi (Opsional - JPEG, PNG, WebP)
@@ -2201,7 +2209,7 @@ const knownEventNames: Record<string, string> = {
               >
                 Batal
               </button>
-              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push') && isSuperAdmin && (
+              {(editingTemplate.event_type === 'waste_truck_arrival' || editingTemplate.event_type === 'manual_push' || editingTemplate.event_type === 'manual_push_rt_perangkat') && isSuperAdmin && (
                 <button
                   type="button"
                   className="sf-btn-outline"
@@ -2307,7 +2315,11 @@ const knownEventNames: Record<string, string> = {
           <ModalHeader title="Konfirmasi Kirim Notifikasi Siaran" onClose={() => setConfirmBroadcastItem(null)} />
           <ModalBody>
             <div style={{ fontSize: 14, color: 'var(--sf-text)', marginBottom: 12 }}>
-              Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>SELURUH</strong> warga terdaftar di RT Anda?
+              {confirmBroadcastItem.event_type === 'manual_push_rt_perangkat' ? (
+                <>Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>perangkat RT</strong> aktif (Ketua, Wakil Ketua, Sekretaris, Bendahara, Keamanan, Sosial, Operasional, Kebersihan, Humas; tidak termasuk Petugas dan warga biasa)?</>
+              ) : (
+                <>Apakah Anda yakin ingin menyiarkan notifikasi ini ke <strong>SELURUH</strong> warga terdaftar di RT Anda?</>
+              )}
             </div>
             <div style={{ background: 'var(--sf-card-bg)', border: '1px solid var(--sf-border)', borderRadius: 8, padding: 12, marginBottom: 12 }}>
               <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 4 }}>{confirmBroadcastItem.title}</div>
@@ -2325,7 +2337,9 @@ const knownEventNames: Record<string, string> = {
               )}
             </div>
             <div style={{ fontSize: 12, color: 'var(--sf-warning)' }}>
-              Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif warga tanpa dapat dibatalkan.
+              {confirmBroadcastItem.event_type === 'manual_push_rt_perangkat'
+                ? 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif perangkat RT yang memenuhi kriteria tanpa dapat dibatalkan.'
+                : 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif warga tanpa dapat dibatalkan.'}
             </div>
           </ModalBody>
           <ModalFooter>

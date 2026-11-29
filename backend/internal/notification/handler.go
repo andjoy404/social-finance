@@ -285,6 +285,48 @@ func (h *Handler) TriggerManualPush(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// TriggerManualPushRTPerangkat allows authorized admins to dispatch manual broadcast notifications
+// to RT management officers (official jabatans) only, excluding Petugas and ordinary residents.
+func (h *Handler) TriggerManualPushRTPerangkat(w http.ResponseWriter, r *http.Request) {
+	ac := auth.GetAuthContext(r)
+	if ac == nil || ac.UserID == "" {
+		httpx.WriteError(w, http.StatusUnauthorized, "unauthorized", "missing auth context")
+		return
+	}
+	allowed, authErr := h.canDispatchNotificationEvent(r.Context(), ac, EventManualPushRTPerangkat)
+	if authErr != nil {
+		httpx.WriteInternalServerError(w, "failed to check notification permission")
+		return
+	}
+	if !allowed {
+		httpx.WriteError(w, http.StatusForbidden, "forbidden", "hanya officer RT yang berwenang mengirim notifikasi manual perangkat RT")
+		return
+	}
+	rtID, err := h.resolveTenantRT(r, ac)
+	if err != nil || rtID == "" {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid_tenant_context", err.Error())
+		return
+	}
+
+	var in ManualPushInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		httpx.WriteValidationError(w, "invalid request body", nil)
+		return
+	}
+
+	if err := h.svc.SendManualPushRTPerangkat(r.Context(), rtID, ac.UserID, in); err != nil {
+		httpx.WriteValidationError(w, err.Error(), nil)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"status":  "accepted",
+		"message": "Manual push notification dispatched to RT perangkat",
+	})
+}
+
 // TestPush dispatches an isolated test push notification exclusively to the caller Super Admin's devices.
 func (h *Handler) TestPush(w http.ResponseWriter, r *http.Request) {
 	ac := auth.GetAuthContext(r)

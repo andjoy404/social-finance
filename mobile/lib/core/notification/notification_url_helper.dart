@@ -16,9 +16,9 @@ class NotificationTextSegment {
   }) : isLink = true;
 }
 
-/// Menentukan apakah suatu notifikasi merupakan Notifikasi Manual (`manual_push`)
-/// berdasarkan sumber data tepercaya (`eventType` dan `dedupKey`),
-/// bukan sekadar karena teks mengandung URL.
+/// Menentukan apakah suatu notifikasi merupakan Notifikasi Manual (`manual_push`
+/// atau `manual_push_rt_perangkat`) berdasarkan sumber data tepercaya (`eventType`
+/// dan `dedupKey`), bukan sekadar karena teks mengandung URL.
 /// Notifikasi dari Scheduler (`dedupKey` diawali `schedule:`) atau notifikasi sistem
 /// lainnya tidak termasuk Notifikasi Manual.
 bool isManualPushNotification({
@@ -26,7 +26,8 @@ bool isManualPushNotification({
   String? dedupKey,
 }) {
   final normalizedType = (eventType ?? '').trim();
-  if (normalizedType != 'manual_push') {
+  if (normalizedType != 'manual_push' &&
+      normalizedType != 'manual_push_rt_perangkat') {
     return false;
   }
   final normalizedDedup = (dedupKey ?? '').trim();

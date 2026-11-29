@@ -199,6 +199,7 @@ class _NotificationDetailScreenState
   String _formatCategoryLabel(String? eventType) {
     switch ((eventType ?? '').trim()) {
       case 'manual_push':
+      case 'manual_push_rt_perangkat':
         return 'Pengumuman';
       case 'rw_cash_in':
         return 'Kas Masuk RW';

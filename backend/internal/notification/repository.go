@@ -26,6 +26,7 @@ type Repository interface {
 	GetTokensForWasteTruckArrival(ctx context.Context, rtID string) ([]string, error)
 	GetWasteTruckArrivalRecipients(ctx context.Context, rtID string) ([]WasteTruckArrivalRecipient, error)
 	GetRTBroadcastRecipients(ctx context.Context, rtID string) ([]WasteTruckArrivalRecipient, error)
+	GetRTPerangkatBroadcastRecipients(ctx context.Context, rtID string) ([]WasteTruckArrivalRecipient, error)
 	GetRecipientUserIDsForBill(ctx context.Context, rtID, billID string) ([]string, error)
 	CheckAndRecordDedup(ctx context.Context, rtID, userID, eventType, dedupKey, title, body string, payload map[string]string) (bool, error)
 	RecordWasteTruckDispatch(ctx context.Context, rtID, senderUserID, dedupKey, title, body string, payload map[string]string) (string, bool, error)
@@ -431,6 +432,30 @@ func (r *pgRepository) GetRTBroadcastRecipients(ctx context.Context, rtID string
 		JOIN users u ON u.id = urm.user_id AND u.is_active = true
 		LEFT JOIN user_devices ud ON ud.user_id = u.id AND ud.is_active = true
 		WHERE urm.rt_id = $1 AND urm.is_active = true
+		ORDER BY u.id::text, ud.fcm_token
+	`, rtID)
+	if err != nil {
+		if isTableMissingErr(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	return scanNotificationRecipients(rows)
+}
+
+func (r *pgRepository) GetRTPerangkatBroadcastRecipients(ctx context.Context, rtID string) ([]WasteTruckArrivalRecipient, error) {
+	rows, err := r.pool.Raw().QueryContext(ctx, `
+		SELECT DISTINCT u.id::text, COALESCE(u.full_name, ''), ud.fcm_token
+		FROM user_rt_memberships urm
+		JOIN users u ON u.id = urm.user_id AND u.is_active = true
+		LEFT JOIN user_devices ud ON ud.user_id = u.id AND ud.is_active = true
+		WHERE urm.rt_id = $1
+		  AND urm.is_active = true
+		  AND LOWER(urm.jabatan) IN (
+		    'ketua', 'wakil_ketua', 'sekretaris', 'bendahara',
+		    'keamanan', 'sosial', 'operasional', 'kebersihan', 'humas'
+		  )
 		ORDER BY u.id::text, ud.fcm_token
 	`, rtID)
 	if err != nil {
@@ -2275,7 +2300,7 @@ func (r *pgRepository) ListLogs(ctx context.Context, rtID, userID, eventType, st
 	args = append(args, userID, rtID)
 	argIdx := 3
 
-	personalScope := ` AND nl.user_id = $1 AND nl.user_id IS NOT NULL AND (nl.event_type NOT IN ('manual_push', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%') AND nl.dedup_key NOT LIKE 'manual_push:%' AND nl.dedup_key NOT LIKE 'waste_truck:%'`
+	personalScope := ` AND nl.user_id = $1 AND nl.user_id IS NOT NULL AND (nl.event_type NOT IN ('manual_push', 'manual_push_rt_perangkat', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%') AND nl.dedup_key NOT LIKE 'manual_push:%' AND nl.dedup_key NOT LIKE 'manual_push_rt_perangkat:%' AND nl.dedup_key NOT LIKE 'waste_truck:%'`
 	countQuery.WriteString(personalScope)
 	query.WriteString(personalScope)
 
@@ -2417,8 +2442,8 @@ func (r *pgRepository) ListManagementHistory(
 				LEFT JOIN notification_reads nr ON nr.notification_id = nl.id AND nr.user_id = $2
 				WHERE nl.rt_id = $1
 				  AND nl.user_id = $2
-				  AND nl.event_type = 'manual_push'
-				  AND nl.dedup_key LIKE 'manual_push:%'
+				  AND nl.event_type IN ('manual_push', 'manual_push_rt_perangkat')
+				  AND (nl.dedup_key LIKE 'manual_push:%' OR nl.dedup_key LIKE 'manual_push_rt_perangkat:%')
 			),
 			waste_truck_sent AS (
 				SELECT
@@ -2455,7 +2480,7 @@ func (r *pgRepository) ListManagementHistory(
 				  AND nl.user_id = $2
 				  AND (
 				    (
-				      nl.event_type IN ('manual_push', 'waste_truck_arrival')
+				      nl.event_type IN ('manual_push', 'manual_push_rt_perangkat', 'waste_truck_arrival')
 				      AND (
 				          (left(nl.dedup_key, length('recipient:' || nl.event_type || ':')) =
 				              'recipient:' || nl.event_type || ':'
@@ -2464,8 +2489,9 @@ func (r *pgRepository) ListManagementHistory(
 				      )
 				    )
 				    OR (
-				      nl.event_type NOT IN ('manual_push', 'waste_truck_arrival')
+				      nl.event_type NOT IN ('manual_push', 'manual_push_rt_perangkat', 'waste_truck_arrival')
 				      AND nl.dedup_key NOT LIKE 'manual_push:%'
+				      AND nl.dedup_key NOT LIKE 'manual_push_rt_perangkat:%'
 				      AND nl.dedup_key NOT LIKE 'waste_truck:%'
 				    )
 				  )
@@ -2674,8 +2700,9 @@ func (r *pgRepository) MarkAllAsRead(ctx context.Context, rtID, userID string, i
 			  )
 			  AND nl.user_id = $1
 			  AND nl.dedup_key NOT LIKE 'manual_push:%'
+			  AND nl.dedup_key NOT LIKE 'manual_push_rt_perangkat:%'
 			  AND nl.dedup_key NOT LIKE 'waste_truck:%'
-			  AND (nl.event_type NOT IN ('manual_push', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%')
+			  AND (nl.event_type NOT IN ('manual_push', 'manual_push_rt_perangkat', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%')
 			  AND nr.read_at IS NULL
 			ON CONFLICT (notification_id, user_id) DO NOTHING;
 		`
@@ -2724,8 +2751,9 @@ func (r *pgRepository) GetUnreadCount(ctx context.Context, rtID, userID string, 
 			    ))
 			  )
 			  AND nl.dedup_key NOT LIKE 'manual_push:%'
+			  AND nl.dedup_key NOT LIKE 'manual_push_rt_perangkat:%'
 			  AND nl.dedup_key NOT LIKE 'waste_truck:%'
-			  AND (nl.event_type NOT IN ('manual_push', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%')
+			  AND (nl.event_type NOT IN ('manual_push', 'manual_push_rt_perangkat', 'waste_truck_arrival') OR nl.dedup_key LIKE 'recipient:%' OR nl.dedup_key LIKE 'rw_manual:%')
 			  AND nr.read_at IS NULL
 		`
 	} else {

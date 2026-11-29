@@ -19,24 +19,25 @@ import (
 
 // inMemoryRepo is a mock repository implementing notification.Repository for isolated unit testing.
 type inMemoryRepo struct {
-	mu                  sync.Mutex
-	devices             map[string]map[string]bool // userID -> token -> isActive
-	verifiers           map[string][]string        // rtID -> []userIDs authorized to verify payments
-	rtUsers             map[string][]string        // rtID -> []userIDs
-	billUsers           map[string][]string        // billID -> []userIDs
-	dedupRecords        map[string]bool            // dedupKey:userID -> exists
-	dedupForceError     bool                       // when true, CheckAndRecordDedup returns an error
-	dedupForceErrorOnce bool                       // when true, error is returned only once
-	schedules           map[string]*notification.NotificationSchedule
-	scheduleLogs        map[string]bool // schedule dedupKey -> exists
-	scheduleStatuses    map[string]string
-	scheduleFailures    map[string]string
-	reminderTemplate    *notification.NotificationTemplate
-	dispatchLogs        map[string]inMemoryDispatch
-	recipientDeliveries []notification.NotificationLogEntry
-	dispatchCounter     int
-	dispatchUpdates     chan string
-	executions          map[string]struct {
+	mu                    sync.Mutex
+	devices               map[string]map[string]bool // userID -> token -> isActive
+	verifiers             map[string][]string        // rtID -> []userIDs authorized to verify payments
+	rtUsers               map[string][]string        // rtID -> []userIDs
+	rtPerangkatRecipients map[string][]notification.WasteTruckArrivalRecipient
+	billUsers             map[string][]string // billID -> []userIDs
+	dedupRecords          map[string]bool     // dedupKey:userID -> exists
+	dedupForceError       bool                // when true, CheckAndRecordDedup returns an error
+	dedupForceErrorOnce   bool                // when true, error is returned only once
+	schedules             map[string]*notification.NotificationSchedule
+	scheduleLogs          map[string]bool // schedule dedupKey -> exists
+	scheduleStatuses      map[string]string
+	scheduleFailures      map[string]string
+	reminderTemplate      *notification.NotificationTemplate
+	dispatchLogs          map[string]inMemoryDispatch
+	recipientDeliveries   []notification.NotificationLogEntry
+	dispatchCounter       int
+	dispatchUpdates       chan string
+	executions            map[string]struct {
 		at          time.Time
 		status      string
 		errorDetail *string
@@ -52,16 +53,17 @@ type inMemoryDispatch struct {
 
 func newInMemoryRepo() *inMemoryRepo {
 	return &inMemoryRepo{
-		devices:          make(map[string]map[string]bool),
-		verifiers:        make(map[string][]string),
-		rtUsers:          make(map[string][]string),
-		billUsers:        make(map[string][]string),
-		dedupRecords:     make(map[string]bool),
-		schedules:        make(map[string]*notification.NotificationSchedule),
-		scheduleLogs:     make(map[string]bool),
-		scheduleStatuses: make(map[string]string),
-		scheduleFailures: make(map[string]string),
-		dispatchLogs:     make(map[string]inMemoryDispatch),
+		devices:               make(map[string]map[string]bool),
+		verifiers:             make(map[string][]string),
+		rtUsers:               make(map[string][]string),
+		rtPerangkatRecipients: make(map[string][]notification.WasteTruckArrivalRecipient),
+		billUsers:             make(map[string][]string),
+		dedupRecords:          make(map[string]bool),
+		schedules:             make(map[string]*notification.NotificationSchedule),
+		scheduleLogs:          make(map[string]bool),
+		scheduleStatuses:      make(map[string]string),
+		scheduleFailures:      make(map[string]string),
+		dispatchLogs:          make(map[string]inMemoryDispatch),
 		executions: make(map[string]struct {
 			at          time.Time
 			status      string
@@ -195,6 +197,17 @@ func (r *inMemoryRepo) GetWasteTruckArrivalRecipients(ctx context.Context, rtID 
 
 func (r *inMemoryRepo) GetRTBroadcastRecipients(ctx context.Context, rtID string) ([]notification.WasteTruckArrivalRecipient, error) {
 	return r.GetWasteTruckArrivalRecipients(ctx, rtID)
+}
+
+func (r *inMemoryRepo) GetRTPerangkatBroadcastRecipients(ctx context.Context, rtID string) ([]notification.WasteTruckArrivalRecipient, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if recipients, ok := r.rtPerangkatRecipients[rtID]; ok {
+		out := make([]notification.WasteTruckArrivalRecipient, len(recipients))
+		copy(out, recipients)
+		return out, nil
+	}
+	return nil, nil
 }
 
 func (r *inMemoryRepo) GetRecipientUserIDsForBill(ctx context.Context, rtID, billID string) ([]string, error) {
@@ -2836,4 +2849,67 @@ func (r *inMemoryRepo) ActivityInfoFetch(ctx context.Context, rtID, activityID s
 
 func (r *inMemoryRepo) ListActivityStateCandidates(ctx context.Context, now time.Time) ([]notification.ActivityPayload, error) {
 	return nil, nil
+}
+
+func TestSendManualPushRTPerangkat_RecordsRecipientHistoryAndDedup(t *testing.T) {
+	repo := newInMemoryRepo()
+	svc := notification.NewService(repo, notification.NewMockPushProvider())
+	rtID := "rt-perangkat-01"
+	repo.rtPerangkatRecipients[rtID] = []notification.WasteTruckArrivalRecipient{
+		{UserID: "ketua-1", Tokens: []string{"tok-ketua-a", "tok-ketua-b"}},
+		{UserID: "sekretaris-1", Tokens: []string{"tok-sekretaris"}},
+		{UserID: "sender-1", Tokens: []string{"tok-sender"}},
+	}
+
+	if err := svc.SendManualPushRTPerangkat(context.Background(), rtID, "sender-1", notification.ManualPushInput{
+		Title: "Pengumuman Perangkat",
+		Body:  "Rapat perangkat RT",
+	}); err != nil {
+		t.Fatalf("SendManualPushRTPerangkat: %v", err)
+	}
+
+	if len(repo.recipientDeliveries) != 3 {
+		t.Fatalf("expected 3 recipient history records, got %d: %+v", len(repo.recipientDeliveries), repo.recipientDeliveries)
+	}
+	seen := map[string]bool{}
+	for _, entry := range repo.recipientDeliveries {
+		if entry.EventType != notification.EventManualPushRTPerangkat {
+			t.Fatalf("unexpected event type: %+v", entry)
+		}
+		if entry.UserID == nil {
+			t.Fatalf("recipient entry missing user id: %+v", entry)
+		}
+		if seen[*entry.UserID] {
+			t.Fatalf("duplicate recipient history for user %s: %+v", *entry.UserID, repo.recipientDeliveries)
+		}
+		seen[*entry.UserID] = true
+		if entry.Status != "SENT" {
+			t.Fatalf("expected SENT status, got %+v", entry)
+		}
+	}
+	for _, userID := range []string{"ketua-1", "sekretaris-1", "sender-1"} {
+		if !seen[userID] {
+			t.Fatalf("missing recipient history for %s", userID)
+		}
+	}
+}
+
+func TestSendManualPushRTPerangkat_ValidationAndNoRecipients(t *testing.T) {
+	repo := newInMemoryRepo()
+	svc := notification.NewService(repo, notification.NewMockPushProvider())
+	rtID := "rt-perangkat-02"
+
+	if err := svc.SendManualPushRTPerangkat(context.Background(), rtID, "sender-1", notification.ManualPushInput{Title: "", Body: "x"}); err == nil {
+		t.Fatal("expected title validation error")
+	}
+	if err := svc.SendManualPushRTPerangkat(context.Background(), rtID, "sender-1", notification.ManualPushInput{Title: "x", Body: ""}); err == nil {
+		t.Fatal("expected body validation error")
+	}
+
+	if err := svc.SendManualPushRTPerangkat(context.Background(), rtID, "sender-1", notification.ManualPushInput{Title: "Judul", Body: "Isi"}); err != nil {
+		t.Fatalf("expected no error when no eligible recipients, got %v", err)
+	}
+	if len(repo.recipientDeliveries) != 0 {
+		t.Fatalf("expected no recipient deliveries, got %+v", repo.recipientDeliveries)
+	}
 }

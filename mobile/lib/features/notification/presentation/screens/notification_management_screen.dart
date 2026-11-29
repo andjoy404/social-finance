@@ -47,6 +47,7 @@ class _NotificationManagementScreenState
 
   static const Map<String, String> _knownEventNames = {
     'manual_push': 'Pengumuman Pengurus',
+    'manual_push_rt_perangkat': 'Pengumuman Perangkat RT Manual',
     'waste_truck_arrival': 'Kedatangan Mobil Sampah',
     'iuran_bill_created': 'Penerbitan Tagihan Iuran',
     'iuran_payment_reminder': 'Pengingat Pembayaran Iuran',
@@ -617,9 +618,11 @@ class _NotificationManagementScreenState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Apakah Anda yakin ingin menyiarkan notifikasi ini ke SELURUH warga di RT Anda?',
-                style: TextStyle(fontSize: 14),
+              Text(
+                eventType == 'manual_push_rt_perangkat'
+                    ? 'Apakah Anda yakin ingin menyiarkan notifikasi ini ke perangkat RT aktif (Ketua, Wakil Ketua, Sekretaris, Bendahara, Keamanan, Sosial, Operasional, Kebersihan, Humas; tidak termasuk Petugas dan warga biasa)?'
+                    : 'Apakah Anda yakin ingin menyiarkan notifikasi ini ke SELURUH warga di RT Anda?',
+                style: const TextStyle(fontSize: 14),
               ),
               const SizedBox(height: 12),
               Container(
@@ -644,9 +647,11 @@ class _NotificationManagementScreenState
                 ),
               ),
               const SizedBox(height: 10),
-              const Text(
-                'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat warga.',
-                style: TextStyle(fontSize: 11, color: AppColors.warning),
+              Text(
+                eventType == 'manual_push_rt_perangkat'
+                    ? 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat aktif perangkat RT yang memenuhi kriteria.'
+                    : 'Peringatan: Pesan ini akan langsung dikirimkan ke perangkat warga.',
+                style: const TextStyle(fontSize: 11, color: AppColors.warning),
               ),
             ],
           ),
@@ -666,18 +671,33 @@ class _NotificationManagementScreenState
                 final messenger = ScaffoldMessenger.of(context);
                 try {
                   final repo = ref.read(notificationRepositoryProvider);
-                  await repo.sendManualPush(
-                    title: title,
-                    body: body,
-                    imageUrl: imageUrl,
-                  );
-                  messenger.showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Notifikasi berhasil disiarkan ke seluruh warga RT!',
+                  if (eventType == 'manual_push_rt_perangkat') {
+                    await repo.sendManualPushRTPerangkat(
+                      title: title,
+                      body: body,
+                      imageUrl: imageUrl,
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Notifikasi berhasil disiarkan ke perangkat RT!',
+                        ),
                       ),
-                    ),
-                  );
+                    );
+                  } else {
+                    await repo.sendManualPush(
+                      title: title,
+                      body: body,
+                      imageUrl: imageUrl,
+                    );
+                    messenger.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Notifikasi berhasil disiarkan ke seluruh warga RT!',
+                        ),
+                      ),
+                    );
+                  }
                 } catch (e) {
                   messenger.showSnackBar(
                     SnackBar(content: Text('Gagal menyiarkan: $e')),
@@ -1059,7 +1079,8 @@ class _NotificationManagementScreenState
                       const SizedBox(height: 10),
 
                       // Image input section for events supporting images
-                      if (selectedEvent == 'manual_push') ...[
+                      if (selectedEvent == 'manual_push' ||
+                          selectedEvent == 'manual_push_rt_perangkat') ...[
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
@@ -1567,7 +1588,8 @@ class _NotificationManagementScreenState
                                 final rawImg = imageController.text.trim();
                                 final supportsImg =
                                     selectedEvent == 'waste_truck_arrival' ||
-                                    selectedEvent == 'manual_push';
+                                    selectedEvent == 'manual_push' ||
+                                    selectedEvent == 'manual_push_rt_perangkat';
                                 final imgUrl =
                                     (supportsImg && rawImg.isNotEmpty)
                                     ? rawImg
@@ -2497,6 +2519,8 @@ class _NotificationManagementScreenState
                                                     (tmpl.eventType ==
                                                             'manual_push' ||
                                                         tmpl.eventType ==
+                                                            'manual_push_rt_perangkat' ||
+                                                        tmpl.eventType ==
                                                             'waste_truck_arrival'))
                                                   IconButton(
                                                     icon: const Icon(
@@ -2517,7 +2541,9 @@ class _NotificationManagementScreenState
                                                         ),
                                                   ),
                                                 if (tmpl.eventType ==
-                                                    'manual_push')
+                                                        'manual_push' ||
+                                                    tmpl.eventType ==
+                                                        'manual_push_rt_perangkat')
                                                   IconButton(
                                                     icon: const Icon(
                                                       Icons.campaign_outlined,

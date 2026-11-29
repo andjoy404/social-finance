@@ -2352,6 +2352,27 @@ export async function apiTriggerManualPush(
   return body
 }
 
+export async function apiTriggerManualPushRTPerangkat(
+  token: string,
+  input: { title: string; body: string; image_url?: string; deep_link?: string },
+): Promise<{ status: string; message: string }> {
+  const res = await authenticatedApiRequest(BASE + '/notifications/manual/rt-perangkat', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(input),
+    ...(typeof AbortSignal !== 'undefined' ? { signal: AbortSignal.timeout(TIMEOUT_MS) } : {}),
+  })
+  const body = await json<{ status: string; message: string }>(res)
+  if (!res.ok || !body) {
+    const err = await json<ApiError>(res).catch(() => null)
+    throw new ApiError(err?.code ?? 'unexpected', err?.message ?? 'Gagal mengirim notifikasi perangkat RT')
+  }
+  return body
+}
+
 export async function apiTestPush(
   token: string,
   input: { event_type: string; title: string; body: string; image_url?: string },
