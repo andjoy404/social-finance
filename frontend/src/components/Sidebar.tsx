@@ -154,32 +154,25 @@ export function Sidebar() {
     // Anggota RT & Anggota RW: simplified sidebar — only Data RW and Notifikasi.
     // Kas RT, Iuran, Keamanan, and other RT features are hidden.
   } else if (allowedRT) {
-    const isRestrictedFinance = jabatan === 'sosial' || jabatan === 'operasional'
     const isHumas = jabatan === 'humas'
-    if (!isRestrictedFinance) {
-      items.push({
-        to: isHumas && userRwId ? `/rw-view/${userRwId}/dashboard` : '/keuangan',
-        label: 'Keuangan',
-        icon: <DashboardOutlined />,
-        id: 'keuangan',
-      })
-    }
+    items.push({
+      to: isHumas && userRwId ? `/rw-view/${userRwId}/dashboard` : '/keuangan',
+      label: 'Keuangan',
+      icon: <DashboardOutlined />,
+      id: 'keuangan',
+    })
     const canAccessLokasiDana =
         (user?.role !== 'warga' || (user?.jabatan?.trim() ?? '') !== '') &&
-        !isRestrictedFinance &&
         !isHumas
     // Sekretaris RT can access Kas (transactions) AND Iuran personal view (own bills/payments).
     // Admin Iuran operations (Kelola Iuran, Iuran Warga) are blocked by the backend.
-    // Sosial and Operasional can access Iuran (own bills/payments) but NOT Kas.
     // Humas accesses Kas RW (read-only) via /rw-view/${userRwId}/kas.
-    if (!isRestrictedFinance) {
-      items.push({
-        to: isHumas && userRwId ? `/rw-view/${userRwId}/kas` : '/kas',
-        label: 'Kas',
-        icon: <DollarOutlined />,
-        id: 'kas',
-      })
-    }
+    items.push({
+      to: isHumas && userRwId ? `/rw-view/${userRwId}/kas` : '/kas',
+      label: 'Kas',
+      icon: <DollarOutlined />,
+      id: 'kas',
+    })
     items.push({ to: '/iuran', label: 'Iuran', icon: <AccountBookOutlined />, id: 'iuran' })
     if (canAccessLokasiDana) {
         items.push({

@@ -879,10 +879,11 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 
 	// Kas (transactions, reports, balance, dashboard) — readable by all finance.read users.
 	// Sekretaris RT retains Kas READ access.
+	// Jabatan Sosial and Operasional can read Kas (same access as warga biasa).
 	r.Group(func(r chi.Router) {
 		r.Use(auth.RequireAuth)
 		r.Use(auth.RequireAllowedRT(pool, *scopingCfg))
-		r.Use(auth.RequirePermission(pool, "finance.read"))
+		r.Use(auth.RequirePermissionOrJabatan(pool, "finance.read", auth.JabatanSosial, auth.JabatanOperasional))
 		r.Use(auth.RequireRole(auth.RoleWarga, auth.RoleBendahara, auth.RolePengurus))
 		r.Get("/api/v1/categories", finH.ListCategories)
 		r.Get("/api/v1/transactions", finH.ListTransactions)

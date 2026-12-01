@@ -209,9 +209,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
     if (jabatan == 'humas') return true;
     if (jabatan == 'keamanan' ||
-        jabatan == 'kebersihan' ||
-        jabatan == 'sosial' ||
-        jabatan == 'operasional') {
+        jabatan == 'kebersihan') {
       return false;
     }
     final role = (user['role'] ?? '')
@@ -240,8 +238,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     if (isSuperAdminUser(user)) return true;
     final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
     if (jabatan == 'sekretaris' ||
-        jabatan == 'sosial' ||
-        jabatan == 'operasional' ||
         jabatan == 'humas' ||
         jabatan == 'anggota' ||
         jabatan == 'anggota_rt' ||
@@ -421,9 +417,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final canPaket = _canAccessPaket(user);
     final canNotifikasi = _canAccessNotifikasi(user);
     final rwMemberships = _getValidRWMemberships(user);
-    final isRestrictedFinance =
-        jabatan == 'sosial' || jabatan == 'operasional';
-    final canKas = !isRestrictedFinance;
+    final canKas = true;
 
     if (isAllowedRT(user)) {
       final canLokasiDana = _canAccessLokasiDana(user);

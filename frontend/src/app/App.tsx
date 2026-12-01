@@ -90,7 +90,7 @@ function KasAccessRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to={rwId ? `/rw-view/${rwId}/kas` : '/'} replace />
   }
   if (jabatan === 'sosial' || jabatan === 'operasional') {
-    return <Navigate to="/" replace />
+    return <AllowedRTRoute>{children}</AllowedRTRoute>
   }
   if (!isAllowedRT(user)) {
     return <Navigate to="/" replace />
@@ -139,18 +139,14 @@ export function getOfficerRouteDestination(
     }
   }
 
-  // Operasional: hide/block Kas, allow Iuran (personal household bills)
+  // Operasional: allow Kas, allow Iuran (personal household bills)
   if (normalized === 'operasional') {
-    if (pathname.startsWith('/kas')) {
-      return '/'
-    }
+    // no restriction
   }
 
-  // Sosial: hide/block Kas, allow Iuran (personal household bills)
+  // Sosial: allow Kas, allow Iuran (personal household bills)
   if (normalized === 'sosial') {
-    if (pathname.startsWith('/kas')) {
-      return '/'
-    }
+    // no restriction
   }
 
   // Anggota RT / Anggota RW: redirect to RW Dashboard, not Beranda.
