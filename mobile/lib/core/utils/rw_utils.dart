@@ -303,3 +303,44 @@ bool rwMembershipHasFeatureAccess(
   }
   return source == 'explicit';
 }
+
+/// Lokasi Dana access for RW context.
+/// Humas/operasional/sosial/keamanan/kebersihan and anggota* are read-blocked
+/// from Lokasi Dana even if they have explicit RW membership; only explicit
+/// RW memberships with allowed jabatans (or super admin) can access.
+bool rwMembershipHasLokasiDanaAccess(
+  Map<String, dynamic>? user,
+  String rwId, {
+  List<Map<String, dynamic>>? rwMemberships,
+}) {
+  if (user == null) return false;
+  if (user['role'] == 'super_admin' || user['system_role'] == 'super_admin') {
+    return true;
+  }
+  const blocked = {
+    'anggota',
+    'anggota_rt',
+    'anggota_rw',
+    'operasional',
+    'humas',
+    'sosial',
+    'keamanan',
+    'kebersihan',
+  };
+  final userJab = (user['jabatan'] ?? '').toString().trim().toLowerCase();
+  if (blocked.contains(userJab)) return false;
+
+  final memberships = rwMemberships ??
+      ((user['rw_memberships'] as List?)
+          ?.whereType<Map<String, dynamic>>()
+          .toList() ??
+          const <Map<String, dynamic>>[]);
+  final currentMembership =
+      memberships.where((m) => m['rw_id'] == rwId).firstOrNull;
+  if (currentMembership == null) return false;
+  if (currentMembership['source'] != 'explicit') return false;
+  final memJab =
+      (currentMembership['jabatan'] ?? '').toString().trim().toLowerCase();
+  if (blocked.contains(memJab)) return false;
+  return true;
+}

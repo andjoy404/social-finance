@@ -81,6 +81,15 @@ func validateMembershipJabatan(ctx context.Context, tx *sql.Tx, userID, rtID str
 // hasPermissionForPosition checks whether the given position has the specified permission code.
 // Queries: position_permissions.position → permission_types.id = permission_types.code.
 func hasPermissionForPosition(ctx context.Context, tx *sql.Tx, position string, permissionCode string) (bool, error) {
+	// Baseline additive grant: RT committee positions Sosial and Operasional
+	// always receive read-only finance access (finance.read) even on existing
+	// databases whose position_permissions rows predate this policy.
+	// This never grants write/create/update/delete/approve permissions.
+	if permissionCode == "finance.read" &&
+		(position == string(JabatanSosial) || position == string(JabatanOperasional)) {
+		return true, nil
+	}
+
 	var count int
 	err := tx.QueryRowContext(ctx, `
 		SELECT COUNT(*)
@@ -92,4 +101,47 @@ func hasPermissionForPosition(ctx context.Context, tx *sql.Tx, position string, 
 		return false, fmt.Errorf("check permission for position %s / %s: %w", position, permissionCode, err)
 	}
 	return count > 0, nil
+}
+
+// SyncBaselinePositionPermissions idempotently ensures required additive
+// baseline position_permissions exist on existing databases without removing
+// or overwriting any existing permissions.
+func SyncBaselinePositionPermissions(ctx context.Context, pool *database.Pool) error {
+	if pool == nil {
+		return nil
+	}
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx for baseline position_permissions sync: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := SyncBaselinePositionPermissionsTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SyncBaselinePositionPermissionsTx runs the idempotent additive sync inside an
+// existing transaction.
+func SyncBaselinePositionPermissionsTx(ctx context.Context, tx *sql.Tx) error {
+	baselineGrants := []struct {
+		position string
+		code     string
+	}{
+		{position: string(JabatanSosial), code: "finance.read"},
+		{position: string(JabatanOperasional), code: "finance.read"},
+	}
+
+	for _, grant := range baselineGrants {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO position_permissions (position, permission_id)
+			SELECT $1, id FROM permission_types WHERE code = $2
+			ON CONFLICT (position, permission_id) DO NOTHING
+		`, grant.position, grant.code)
+		if err != nil {
+			return fmt.Errorf("sync baseline position_permission %s -> %s: %w", grant.position, grant.code, err)
+		}
+	}
+	return nil
 }

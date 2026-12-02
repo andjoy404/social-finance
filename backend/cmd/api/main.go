@@ -159,6 +159,11 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Ensure additive baseline position_permissions are present on existing databases.
+	if err := auth.SyncBaselinePositionPermissions(ctx, pool); err != nil {
+		slog.Warn("baseline position_permissions sync failed", "error", err)
+	}
+
 	s3Storage, err := storage.NewS3Storage(storage.S3Config{
 		Endpoint:        cfg.RustFSEndpoint,
 		AccessKeyID:     cfg.RustFSAccessKey,

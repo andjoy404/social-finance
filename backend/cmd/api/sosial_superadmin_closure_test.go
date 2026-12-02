@@ -143,15 +143,21 @@ func TestSosialJabatan_IuranAccessAndKasRestriction(t *testing.T) {
 		t.Fatalf("expected 403 Forbidden for create bill, got %d", recCreateBill.Code)
 	}
 
-	// 6. Sosial user cannot access Kas transactions or categories -> 403
+	// 6. Sosial user can read Kas transactions/categories via finance.read (200 OK),
+	//    but CANNOT create/modify transactions (403 Forbidden).
 	recTx := doReq(t, router, http.MethodGet, "/api/v1/transactions", sosialToken, nil, "")
-	if recTx.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden for transactions, got %d", recTx.Code)
+	if recTx.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for read transactions, got %d", recTx.Code)
 	}
 
 	recCat := doReq(t, router, http.MethodGet, "/api/v1/categories", sosialToken, nil, "")
-	if recCat.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 Forbidden for categories, got %d", recCat.Code)
+	if recCat.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for read categories, got %d", recCat.Code)
+	}
+
+	recCreateTx := doReq(t, router, http.MethodPost, "/api/v1/transactions", sosialToken, []byte(`{"type":"income","amount":"10000"}`), "application/json")
+	if recCreateTx.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 Forbidden for create transaction, got %d", recCreateTx.Code)
 	}
 }
 

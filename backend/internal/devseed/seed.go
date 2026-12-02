@@ -751,8 +751,8 @@ func RunTx(ctx context.Context, tx *sql.Tx, appEnv string) (*SeedSummary, error)
 			"activities.read", "announcements.read", "banner_templates.read", "organization.read",
 		},
 		"keamanan":    {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "security.attendance", "security.schedule.read"},
-		"sosial":      {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
-		"operasional": {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
+		"sosial":      {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "finance.read"},
+		"operasional": {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "finance.read"},
 		"kebersihan":  {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
 		"anggota":     {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
 	}

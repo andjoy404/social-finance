@@ -346,3 +346,133 @@ func TestMeKetuaWithWargaRoleGetsEffectiveFinancePermissions(t *testing.T) {
 		t.Fatalf("effective_permissions = %v, want %v", profile.EffectivePermissions, want)
 	}
 }
+
+func TestSosialAndOperasionalFinanceReadRegression(t *testing.T) {
+	handler, pool := setupEffectivePermissionTest(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	// Verify SyncBaselinePositionPermissions is additive and idempotent.
+	if err := auth.SyncBaselinePositionPermissions(ctx, pool); err != nil {
+		t.Fatalf("SyncBaselinePositionPermissions first run: %v", err)
+	}
+	if err := auth.SyncBaselinePositionPermissions(ctx, pool); err != nil {
+		t.Fatalf("SyncBaselinePositionPermissions second run (idempotent): %v", err)
+	}
+
+	var rtID string
+	if err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE is_active = true LIMIT 1`).Scan(&rtID); err != nil {
+		t.Fatalf("get active rt: %v", err)
+	}
+
+	passHash, err := auth.Hash("TestPass123!")
+	if err != nil {
+		t.Fatalf("hash password: %v", err)
+	}
+
+	hasPerm := func(perms []string, target string) bool {
+		for _, p := range perms {
+			if p == target {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, tc := range []struct {
+		name           string
+		jabatan        string
+		wantFinance    bool
+		forbidWrite    bool
+	}{
+		{name: "sosial", jabatan: "sosial", wantFinance: true, forbidWrite: true},
+		{name: "operasional", jabatan: "operasional", wantFinance: true, forbidWrite: true},
+		{name: "keamanan_no_privilege_expansion", jabatan: "keamanan", wantFinance: false, forbidWrite: true},
+		{name: "kebersihan_no_privilege_expansion", jabatan: "kebersihan", wantFinance: false, forbidWrite: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			email := fmt.Sprintf("perm-regression-%s-%d@local.test", tc.jabatan, time.Now().UnixNano())
+			var userID string
+			if err := pool.Raw().QueryRowContext(ctx, `
+				INSERT INTO users (id, email, full_name, password_hash, is_active)
+				VALUES (gen_random_uuid(), $1, $2, $3, true)
+				RETURNING id
+			`, email, "Regression "+tc.jabatan, passHash).Scan(&userID); err != nil {
+				t.Fatalf("insert user: %v", err)
+			}
+			t.Cleanup(func() {
+				_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM refresh_tokens WHERE user_id = $1`, userID)
+				_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM user_rt_memberships WHERE user_id = $1`, userID)
+				_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM users WHERE id = $1`, userID)
+			})
+
+			if _, err := pool.Raw().ExecContext(ctx, `
+				INSERT INTO user_rt_memberships (id, user_id, rt_id, role, jabatan, is_active)
+				VALUES (gen_random_uuid(), $1, $2, 'warga', $3, true)
+			`, userID, rtID, tc.jabatan); err != nil {
+				t.Fatalf("insert membership: %v", err)
+			}
+
+			// 1. Login response must include consistent effective_permissions.
+			loginBody, _ := json.Marshal(map[string]string{
+				"email":    email,
+				"password": "TestPass123!",
+			})
+			loginRec := httptest.NewRecorder()
+			handler.Login().ServeHTTP(loginRec, httptest.NewRequest(
+				http.MethodPost,
+				"/api/v1/auth/login",
+				bytes.NewReader(loginBody),
+			))
+			if loginRec.Code != http.StatusOK {
+				t.Fatalf("login status = %d, body = %s", loginRec.Code, loginRec.Body.String())
+			}
+
+			var loginResp struct {
+				AccessToken string `json:"access_token"`
+				User        struct {
+					EffectivePermissions []string `json:"effective_permissions"`
+				} `json:"user"`
+			}
+			if err := json.Unmarshal(loginRec.Body.Bytes(), &loginResp); err != nil {
+				t.Fatalf("decode login: %v", err)
+			}
+
+			// 2. /auth/me response must match login effective_permissions.
+			meRec := httptest.NewRecorder()
+			meReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/me", nil)
+			meReq.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+			auth.RequireAuth(handler.Me()).ServeHTTP(meRec, meReq)
+			if meRec.Code != http.StatusOK {
+				t.Fatalf("/auth/me status = %d, body = %s", meRec.Code, meRec.Body.String())
+			}
+
+			var meResp struct {
+				EffectivePermissions []string `json:"effective_permissions"`
+			}
+			if err := json.Unmarshal(meRec.Body.Bytes(), &meResp); err != nil {
+				t.Fatalf("decode /auth/me: %v", err)
+			}
+
+			if !reflect.DeepEqual(loginResp.User.EffectivePermissions, meResp.EffectivePermissions) {
+				t.Errorf("login effective_permissions %v != /auth/me effective_permissions %v",
+					loginResp.User.EffectivePermissions, meResp.EffectivePermissions)
+			}
+
+			if got := hasPerm(meResp.EffectivePermissions, "finance.read"); got != tc.wantFinance {
+				t.Errorf("%s finance.read = %v, want %v (perms=%v)",
+					tc.jabatan, got, tc.wantFinance, meResp.EffectivePermissions)
+			}
+
+			if tc.forbidWrite {
+				for _, forbidden := range []string{"finance.create", "finance.update", "finance.approve"} {
+					if hasPerm(meResp.EffectivePermissions, forbidden) {
+						t.Errorf("%s must NOT have %s (perms=%v)",
+							tc.jabatan, forbidden, meResp.EffectivePermissions)
+					}
+				}
+			}
+		})
+	}
+}

@@ -207,7 +207,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final systemRole = (user['system_role'] ?? '').toString().toLowerCase();
     if (systemRole == 'super_admin') return true;
     final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
-    if (jabatan == 'humas') return true;
+    if (isHumasUser(user)) {
+      // Humas can access RW Keuangan read-only when they have RW scope.
+      return _getEffectiveRwId(user).isNotEmpty;
+    }
     if (jabatan == 'keamanan' ||
         jabatan == 'kebersihan') {
       return false;
@@ -238,7 +241,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     if (isSuperAdminUser(user)) return true;
     final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
     if (jabatan == 'sekretaris' ||
-        jabatan == 'humas' ||
+        isHumasUser(user) ||
         jabatan == 'anggota' ||
         jabatan == 'anggota_rt' ||
         jabatan == 'anggota_rw') {
@@ -315,6 +318,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
                     'anggota_rw',
                     'operasional',
                     'humas',
+                    'humas_rt',
+                    'seksi_humas',
+                    'seksi_humas_rt',
                     'sosial',
                   ].contains(m.jabatan!.toLowerCase())),
         )
@@ -335,6 +341,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           'anggota_rw',
           'operasional',
           'humas',
+          'humas_rt',
+          'seksi_humas',
+          'seksi_humas_rt',
           'sosial',
         ].contains(jab) ||
         (jab == 'anggota' && role == 'pengurus');
@@ -417,7 +426,9 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final canPaket = _canAccessPaket(user);
     final canNotifikasi = _canAccessNotifikasi(user);
     final rwMemberships = _getValidRWMemberships(user);
-    final canKas = true;
+    final canKas = isHumasUser(user)
+        ? _getEffectiveRwId(user).isNotEmpty
+        : true;
 
     if (isAllowedRT(user)) {
       final canLokasiDana = _canAccessLokasiDana(user);
@@ -512,14 +523,14 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       final tabPath = collapsedTabs[i].path;
       final cleanTabPath = tabPath.split('?').first;
       if (cleanTabPath == '/home/kas' &&
-          jabatan == 'humas' &&
+          isHumasUser(user) &&
           location.startsWith('/rw/') &&
           location.contains('tab=kas')) {
         return i;
       }
       if (cleanTabPath == '/home/rw-data' &&
           (location.startsWith('/rw/') || cleanLocation == '/home/rw-data')) {
-        if (jabatan == 'humas' && (location.contains('tab=beranda') || !location.contains('tab='))) {
+        if (isHumasUser(user) && (location.contains('tab=beranda') || !location.contains('tab='))) {
           continue;
         }
         return i;
@@ -543,7 +554,7 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
   ]) {
     final jabatan = (user?['jabatan'] ?? '').toString().trim().toLowerCase();
     final cleanLocation = location.split('?').first;
-    if (jabatan == 'humas') {
+    if (isHumasUser(user)) {
       final keuanganIdx = bottomTabs.indexWhere((t) => t.path == '/home/keuangan');
       if (keuanganIdx >= 0 &&
           location.startsWith('/rw/') &&
@@ -928,15 +939,17 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       final user = authState?.valueOrNull;
       final jabatan = (user?['jabatan'] ?? '').toString().trim().toLowerCase();
 
-      // Humas redirects Keuangan and Kas to RW views
-      if (tab.path == '/home/keuangan' && jabatan == 'humas') {
+      // Humas redirects Keuangan and Kas to RW views.
+      // Sosial and Operasional use the standard RT Keuangan (/home/keuangan)
+      // and Kas (/home/kas) screens, identical to Warga biasa (read-only RBAC).
+      if (tab.path == '/home/keuangan' && isHumasUser(user)) {
         final rwId = _getEffectiveRwId(user);
         final destination =
             rwId.isNotEmpty ? '/rw/$rwId/keuangan?tab=beranda' : '/home';
         await _confirmAndGo(tapContext, currentLocation, destination);
         return;
       }
-      if (tab.path == '/home/kas' && jabatan == 'humas') {
+      if (tab.path == '/home/kas' && isHumasUser(user)) {
         final rwId = _getEffectiveRwId(user);
         final destination =
             rwId.isNotEmpty ? '/rw/$rwId/keuangan?tab=kas' : '/home';

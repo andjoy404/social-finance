@@ -567,6 +567,12 @@ func (h *Handler) hasStaffFinancePermission(ctx context.Context, tx *sql.Tx, ac 
 // hasStaffFinanceRead determines whether the authenticated user has staff-level
 // authorization to read all RT financial data (e.g. List Iuran Warga).
 func (h *Handler) hasStaffFinanceRead(ctx context.Context, tx *sql.Tx, ac *auth.AuthContext) (bool, error) {
+	// Sosial and Operasional receive finance.read for Keuangan menu visibility,
+	// but their Iuran/bills access remains strictly personal (own household only),
+	// never staff-level access to other households' bills.
+	if ac != nil && (ac.Jabatan == auth.JabatanSosial || ac.Jabatan == auth.JabatanOperasional) {
+		return false, nil
+	}
 	return h.hasStaffFinancePermission(ctx, tx, ac, "finance.read")
 }
 

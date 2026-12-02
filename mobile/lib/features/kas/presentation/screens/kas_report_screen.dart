@@ -52,7 +52,7 @@ class KasReportAccess {
     final j = (jabatan ?? '').toLowerCase().trim();
     final r = (role ?? '').toLowerCase().trim();
     final isSuperAdmin = systemRole == 'super_admin';
-    final blocked = j == 'keamanan' || j == 'operasional';
+    final blocked = j == 'keamanan' || j == 'kebersihan';
     final canView = isSuperAdmin || !blocked;
 
     final isPrivileged = canView &&

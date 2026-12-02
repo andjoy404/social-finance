@@ -448,6 +448,48 @@ describe('Sidebar — navigation items', () => {
     expect(screen.queryByText('Kelola RT')).not.toBeInTheDocument()
   })
 
+  it('shows Keuangan menu for operasional when effectivePermissions includes finance.read', () => {
+    const mockOperasionalUser: AuthUser = {
+      id: 'user-operasional-002',
+      name: 'Position Operasional RT 002',
+      email: 'operasional-002@local.com',
+      systemRole: null,
+      role: 'warga',
+      jabatan: 'operasional',
+      rt: { id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b', name: 'Urena' },
+      rtCode: '002',
+      rtId: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+      rwId: 'rw-002',
+      effectivePermissions: ['finance.read', 'activities.read', 'announcements.read'],
+    }
+    renderSidebar(mockOperasionalUser)
+    expect(screen.getByText('Keuangan')).toBeInTheDocument()
+    expect(screen.getByText('Iuran')).toBeInTheDocument()
+    expect(screen.getByText('Data RW')).toBeInTheDocument()
+    expect(document.querySelector('a[href="/lokasi-dana"]')).not.toBeInTheDocument()
+  })
+
+  it('shows Keuangan menu for sosial when effectivePermissions includes finance.read', () => {
+    const mockSosialUser: AuthUser = {
+      id: 'user-sosial-002',
+      name: 'Position Sosial RT 002',
+      email: 'sosial-002@local.com',
+      systemRole: null,
+      role: 'warga',
+      jabatan: 'sosial',
+      rt: { id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b', name: 'Urena' },
+      rtCode: '002',
+      rtId: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+      rwId: 'rw-002',
+      effectivePermissions: ['finance.read', 'activities.read', 'announcements.read'],
+    }
+    renderSidebar(mockSosialUser)
+    expect(screen.getByText('Keuangan')).toBeInTheDocument()
+    expect(screen.getByText('Iuran')).toBeInTheDocument()
+    expect(screen.getByText('Data RW')).toBeInTheDocument()
+    expect(document.querySelector('a[href="/lokasi-dana"]')).not.toBeInTheDocument()
+  })
+
   it('contains nav entry for /iuran (active route)', () => {
     renderSidebar()
     expect(screen.getByText(/Iuran/i)).toBeInTheDocument()

@@ -551,7 +551,10 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
       }
     }
     if ((jab == 'operasional' || jab == 'sosial') &&
-        (loc.startsWith('/home/kas') || loc.startsWith('/home/lokasi-dana'))) {
+        (loc.startsWith('/home/lokasi-dana') ||
+            loc.startsWith('/home/kas/masuk') ||
+            loc.startsWith('/home/kas/keluar') ||
+            loc.startsWith('/home/kas/edit'))) {
       return '/home';
     }
 
@@ -600,7 +603,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             ?.whereType<Map<String, dynamic>>()
             .toList() ??
         <Map<String, dynamic>>[];
-    // Include anggota and anggota_rt so Anggota RT can access RW Dashboard and RW Kas READ.
+    // Include anggota/anggota_rt/anggota_rw/operasional/humas/sosial so
+    // RT/RW officials with RW read scope can access RW Dashboard and RW Kas.
     final validMemberships = rawMemberships.where((m) {
       if (isSuperAdmin) return true;
       final jabatan = (m['jabatan'] ?? '').toString().toLowerCase();
@@ -612,6 +616,12 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
         'anggota',
         'anggota_rt',
         'anggota_rw',
+        'operasional',
+        'humas',
+        'humas_rt',
+        'seksi_humas',
+        'seksi_humas_rt',
+        'sosial',
       ].contains(jabatan);
     }).toList();
 
@@ -1252,7 +1262,10 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             }
           }
           if ((jabatan == 'operasional' || jabatan == 'sosial') &&
-              (loc.startsWith('/home/kas') || loc.startsWith('/home/lokasi-dana'))) {
+              (loc.startsWith('/home/lokasi-dana') ||
+                  loc.startsWith('/home/kas/masuk') ||
+                  loc.startsWith('/home/kas/keluar') ||
+                  loc.startsWith('/home/kas/edit'))) {
             return '/home';
           }
           if (loc.startsWith('/home/lokasi-dana')) {

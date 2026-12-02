@@ -155,24 +155,39 @@ export function Sidebar() {
     // Kas RT, Iuran, Keamanan, and other RT features are hidden.
   } else if (allowedRT) {
     const isHumas = jabatan === 'humas'
-    items.push({
-      to: isHumas && userRwId ? `/rw-view/${userRwId}/dashboard` : '/keuangan',
-      label: 'Keuangan',
-      icon: <DashboardOutlined />,
-      id: 'keuangan',
-    })
+    const isOperasional = jabatan === 'operasional'
+    const isSosial = jabatan === 'sosial'
+    const hasPermsList = Array.isArray(user?.effectivePermissions)
+    const hasFinanceRead = hasPermsList
+      ? user!.effectivePermissions!.includes('finance.read')
+      : (isSuperAdmin || (!isOperasional && !isSosial && !isHumas))
+    // Show Keuangan menu if user has finance.read permission,
+    // or is SuperAdmin, or is Humas with RW scope (read-only access)
+    const showKeuangan = isSuperAdmin || hasFinanceRead || (isHumas && Boolean(userRwId))
+    if (showKeuangan) {
+      items.push({
+        to: isHumas && userRwId ? `/rw-view/${userRwId}/dashboard` : '/keuangan',
+        label: 'Keuangan',
+        icon: <DashboardOutlined />,
+        id: 'keuangan',
+      })
+    }
     const canAccessLokasiDana =
         (user?.role !== 'warga' || (user?.jabatan?.trim() ?? '') !== '') &&
-        !isHumas
+        !isHumas &&
+        !isOperasional &&
+        !isSosial
     // Sekretaris RT can access Kas (transactions) AND Iuran personal view (own bills/payments).
     // Admin Iuran operations (Kelola Iuran, Iuran Warga) are blocked by the backend.
     // Humas accesses Kas RW (read-only) via /rw-view/${userRwId}/kas.
-    items.push({
-      to: isHumas && userRwId ? `/rw-view/${userRwId}/kas` : '/kas',
-      label: 'Kas',
-      icon: <DollarOutlined />,
-      id: 'kas',
-    })
+    if (!isOperasional) {
+      items.push({
+        to: isHumas && userRwId ? `/rw-view/${userRwId}/kas` : '/kas',
+        label: 'Kas',
+        icon: <DollarOutlined />,
+        id: 'kas',
+      })
+    }
     items.push({ to: '/iuran', label: 'Iuran', icon: <AccountBookOutlined />, id: 'iuran' })
     if (canAccessLokasiDana) {
         items.push({
