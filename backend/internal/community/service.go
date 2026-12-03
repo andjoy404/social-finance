@@ -380,7 +380,8 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 	existing.UpdatedBy = &userID
 
 	if req.StyleConfig != nil {
-		normStyle, err := ValidateAndNormalizeStyleConfig(req.StyleConfig)
+		preparedStyle := preserveOrResetImageTransform(existing.StyleConfig, req.StyleConfig)
+		normStyle, err := ValidateAndNormalizeStyleConfig(preparedStyle)
 		if err != nil {
 			return nil, err
 		}
@@ -877,7 +878,8 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	existing.UpdatedBy = &userID
 
 	if req.StyleConfig != nil {
-		normStyle, err := ValidateAndNormalizeStyleConfig(req.StyleConfig)
+		preparedStyle := preserveOrResetImageTransform(existing.StyleConfig, req.StyleConfig)
+		normStyle, err := ValidateAndNormalizeStyleConfig(preparedStyle)
 		if err != nil {
 			return nil, err
 		}

@@ -4,6 +4,7 @@ import {
   apiGetWasteTruckTemplate,
   apiLogin,
   apiTriggerWasteTruckArrival,
+  apiUploadNotificationImage,
   apiUploadWasteTruckImage,
   ApiError,
 } from '@/app/api'
@@ -458,5 +459,66 @@ describe('Security waste-truck APIs', () => {
     expect(dispatchBody).not.toHaveProperty('sender_user_id')
     expect(dispatchBody).not.toHaveProperty('rt_id')
     expect(calls[2][0]).toContain('/notifications/waste-truck/history?page=1&per_page=20')
+  })
+})
+
+describe('apiUploadNotificationImage', () => {
+  const originalFetch = win.fetch
+
+  afterEach(() => {
+    win.fetch = originalFetch
+  })
+
+  it('uploads image for manual_push_rt_perangkat as multipart FormData without manual Content-Type', async () => {
+    win.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'uploaded',
+          image_url: '/api/v1/notifications/images/notifications/manual/rt-002/123_abc.png',
+          key: 'notifications/manual/rt-002/123_abc.png',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const file = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'perangkat.png', { type: 'image/png' })
+    const result = await apiUploadNotificationImage('ketua-token', 'manual_push_rt_perangkat', file)
+
+    expect(result.status).toBe('uploaded')
+    expect(result.image_url).toBe('/api/v1/notifications/images/notifications/manual/rt-002/123_abc.png')
+    expect(result.key).toBe('notifications/manual/rt-002/123_abc.png')
+
+    const [url, init] = (win.fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit]
+    expect(url).toContain('/notifications/upload-image')
+    expect(init.method).toBe('POST')
+    const headers = init.headers as Record<string, string>
+    expect(headers.Authorization).toBe('Bearer ketua-token')
+    expect(headers['Content-Type']).toBeUndefined()
+    expect(headers['content-type']).toBeUndefined()
+    expect(init.body).toBeInstanceOf(FormData)
+    expect((init.body as FormData).get('event_type')).toBe('manual_push_rt_perangkat')
+    expect((init.body as FormData).get('file')).toBe(file)
+  })
+
+  it('propagates backend validation error message on HTTP 400 without double-reading response body', async () => {
+    win.fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 'validation_error',
+            message: 'file too large (max 5 MB)',
+          },
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const file = new File(['x'], 'big.png', { type: 'image/png' })
+    await expect(
+      apiUploadNotificationImage('ketua-token', 'manual_push_rt_perangkat', file),
+    ).rejects.toMatchObject({
+      code: 'validation_error',
+      message: 'file too large (max 5 MB)',
+    })
   })
 })

@@ -29,7 +29,9 @@ class CommunityImage extends ConsumerStatefulWidget {
   final double? width;
   final double? height;
   final BoxFit fit;
+  final AlignmentGeometry alignment;
   final String? alt;
+  final ValueChanged<Size>? onImageSizeResolved;
 
   const CommunityImage({
     super.key,
@@ -38,7 +40,9 @@ class CommunityImage extends ConsumerStatefulWidget {
     this.width,
     this.height,
     this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
     this.alt,
+    this.onImageSizeResolved,
   });
 
   @override
@@ -209,11 +213,29 @@ class _CommunityImageState extends ConsumerState<CommunityImage> {
     }
 
     final provider = _result!.provider!;
+    if (widget.onImageSizeResolved != null) {
+      final stream = provider.resolve(ImageConfiguration.empty);
+      late final ImageStreamListener listener;
+      listener = ImageStreamListener((info, _) {
+        final sz = Size(
+          info.image.width.toDouble(),
+          info.image.height.toDouble(),
+        );
+        stream.removeListener(listener);
+        if (mounted) {
+          widget.onImageSizeResolved?.call(sz);
+        }
+      }, onError: (_, _) {
+        stream.removeListener(listener);
+      });
+      stream.addListener(listener);
+    }
     return Image(
       image: provider,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
+      alignment: widget.alignment,
       semanticLabel: widget.alt,
       errorBuilder: (_, _, _) => placeholder,
     );

@@ -151,8 +151,8 @@ func (m *MockStorage) UploadNotificationImage(ctx context.Context, rtID, eventTy
 	if m.UploadErr != nil {
 		return nil, m.UploadErr
 	}
-	if eventType != "waste_truck_arrival" && eventType != "manual_push" && eventType != "rw_cash_in" && eventType != "rw_cash_out" && eventType != "rw_manual" {
-		return nil, errors.New("storage: images only allowed for waste_truck_arrival, manual_push, rw_cash_in, rw_cash_out, or rw_manual")
+	if eventType != "waste_truck_arrival" && eventType != "manual_push" && eventType != "manual_push_rt_perangkat" && eventType != "rw_cash_in" && eventType != "rw_cash_out" && eventType != "rw_manual" {
+		return nil, errors.New("storage: images only allowed for waste_truck_arrival, manual_push, manual_push_rt_perangkat, rw_cash_in, rw_cash_out, or rw_manual")
 	}
 	if size <= 0 {
 		return nil, ErrEmptyFile

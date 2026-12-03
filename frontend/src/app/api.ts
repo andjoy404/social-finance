@@ -2170,10 +2170,13 @@ export async function apiUploadNotificationImage(
     body: formData,
     ...(typeof AbortSignal !== 'undefined' ? { signal: AbortSignal.timeout(TIMEOUT_MS * 2) } : {}),
   })
-  const body = await json<{ status: string; image_url: string; key: string }>(res)
-  if (!res.ok || !body) {
+  if (!res.ok) {
     const err = await json<ApiError>(res).catch(() => null)
     throw new ApiError(err?.code ?? 'unexpected', err?.message ?? 'Gagal mengunggah gambar notifikasi')
+  }
+  const body = await json<{ status: string; image_url: string; key: string }>(res)
+  if (!body) {
+    throw new ApiError('unexpected', 'Gagal mengunggah gambar notifikasi')
   }
   return body
 }
@@ -3506,11 +3509,18 @@ export interface FocalPoint {
   y: number
 }
 
+export interface ImageTransform {
+  scale: number
+  position_x: number
+  position_y: number
+}
+
 export interface ImageConfig {
   url?: string | null
   crop?: CropRect | null
   focal_point?: FocalPoint | null
   zoom?: number
+  transform?: ImageTransform | null
 }
 
 export interface GradientConfig {

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
+import 'package:social_finance/core/widgets/app_button.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 import 'package:social_finance/features/dashboard/presentation/widgets/banner_crop_image.dart';
@@ -156,28 +157,60 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
   late double _overlayOpacity;
   String? _imageUrl;
   File? _localFile;
-  double _panX = 0.0;
-  double _panY = 0.0;
+  Size? _imageNaturalSize;
+  double _panX = 50.0; // Normalized 0.0 to 100.0 (50 = center)
+  double _panY = 50.0; // Normalized 0.0 to 100.0 (50 = center)
   bool _isUploading = false;
 
   Offset _startFocal = Offset.zero;
-  double _startPanX = 0.0;
-  double _startPanY = 0.0;
+  double _startPanX = 50.0;
+  double _startPanY = 50.0;
   double _startZoom = 1.0;
 
   @override
   void initState() {
     super.initState();
-    _backgroundType = widget.value?.backgroundType ?? 'color';
-    _currentColor = widget.value?.backgroundColor ?? '#A970FF';
+    _syncFromValue(widget.value);
+  }
+
+  void _syncFromValue(BannerStyleConfig? val) {
+    _backgroundType = val?.backgroundType ?? 'color';
+    _currentColor = val?.backgroundColor ?? '#A970FF';
     _hexController.text = _currentColor;
-    _imageUrl = widget.value?.image?.url;
-    _zoom = widget.value?.image?.zoom ?? 1.0;
-    _showDetail = widget.value?.showDetail ?? true;
-    _overlayOpacity = widget.value?.overlayOpacity ?? 0.35;
-    if (widget.value?.image?.crop != null) {
-      _panX = widget.value!.image!.crop!.x;
-      _panY = widget.value!.image!.crop!.y;
+    _imageUrl = val?.image?.url;
+    _showDetail = val?.showDetail ?? true;
+    _overlayOpacity = val?.overlayOpacity ?? 0.35;
+    final tr = val?.image?.resolvedTransform ?? ImageTransform.defaults;
+    _zoom = tr.scale;
+    _panX = tr.positionX;
+    _panY = tr.positionY;
+  }
+
+  @override
+  void didUpdateWidget(covariant BannerStyleEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value != widget.value && widget.value != null) {
+      final incoming = widget.value!;
+      final incomingTr = incoming.image?.resolvedTransform;
+      final urlChanged = incoming.image?.url != _imageUrl;
+      final typeChanged = incoming.backgroundType != _backgroundType;
+      if (typeChanged || urlChanged) {
+        setState(() {
+          _syncFromValue(incoming);
+          if (urlChanged && incoming.image?.url != null) {
+            _localFile = null;
+          }
+        });
+      } else if (incomingTr != null &&
+          ((incomingTr.scale - _zoom).abs() > 0.01 ||
+              (incomingTr.positionX - _panX).abs() > 0.2 ||
+              (incomingTr.positionY - _panY).abs() > 0.2)) {
+        setState(() {
+          _zoom = incomingTr.scale;
+          _panX = incomingTr.positionX;
+          _panY = incomingTr.positionY;
+        });
+      }
     }
   }
 
@@ -187,18 +220,34 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
     super.dispose();
   }
 
-  CropRect get _currentCrop {
-    final cropW = (1.0 / _zoom).clamp(0.01, 1.0);
-    final cropH = (1.0 / _zoom).clamp(0.01, 1.0);
-    final clampedX = _panX.clamp(0.0, 1.0 - cropW);
-    final clampedY = _panY.clamp(0.0, 1.0 - cropH);
-    return CropRect(
-      x: clampedX,
-      y: clampedY,
-      width: cropW,
-      height: cropH,
-    );
+  double get _dynamicMaxScale => ImageTransform.computeDynamicMaxScale(
+    imageWidth: _imageNaturalSize?.width,
+    imageHeight: _imageNaturalSize?.height,
+  );
+
+  double get _effectiveMaxScale =>
+      _zoom > _dynamicMaxScale ? _zoom.clamp(ImageTransform.minScale, ImageTransform.maxScale) : _dynamicMaxScale;
+
+  void _onImageSizeResolved(Size size) {
+    if (size.width <= 0 || size.height <= 0) return;
+    if (_imageNaturalSize != null &&
+        (_imageNaturalSize!.width - size.width).abs() < 0.5 &&
+        (_imageNaturalSize!.height - size.height).abs() < 0.5) {
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        _imageNaturalSize = size;
+      });
+    });
   }
+
+  ImageTransform get _currentTransform => ImageTransform(
+    scale: _zoom.clamp(ImageTransform.minScale, _effectiveMaxScale),
+    positionX: _panX.clamp(0.0, 100.0),
+    positionY: _panY.clamp(0.0, 100.0),
+  );
 
   void _notifyChange() {
     if (_backgroundType == 'color') {
@@ -215,7 +264,7 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
         ),
       );
     } else {
-      final crop = _currentCrop;
+      final tr = _currentTransform;
       widget.onChanged(
         BannerStyleConfig(
           version: 1,
@@ -229,12 +278,13 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
           ),
           image: ImageConfig(
             url: _imageUrl,
-            crop: crop,
+            crop: const CropRect(x: 0, y: 0, width: 1, height: 1),
             focalPoint: FocalPoint(
-              x: crop.x + crop.width / 2,
-              y: crop.y + crop.height / 2,
+              x: tr.positionX / 100.0,
+              y: tr.positionY / 100.0,
             ),
-            zoom: _zoom,
+            zoom: tr.scale,
+            transform: tr,
           ),
           overlayOpacity: _overlayOpacity,
           showDetail: _showDetail,
@@ -262,8 +312,8 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
     setState(() {
       _localFile = file;
       _zoom = 1.0;
-      _panX = 0.0;
-      _panY = 0.0;
+      _panX = 50.0;
+      _panY = 50.0;
       _isUploading = true;
     });
     _notifyChange();
@@ -301,35 +351,38 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
   void _resetCrop() {
     setState(() {
       _zoom = 1.0;
-      _panX = 0.0;
-      _panY = 0.0;
+      _panX = 50.0;
+      _panY = 50.0;
     });
     _notifyChange();
   }
 
-  void _nudge(double dx, double dy) {
-    final cropW = (1.0 / _zoom).clamp(0.01, 1.0);
-    final cropH = (1.0 / _zoom).clamp(0.01, 1.0);
+  void _nudge(double dxPercent, double dyPercent) {
+    final bounds = ImageTransform.computePanBounds(
+      scale: _zoom,
+      imageWidth: _imageNaturalSize?.width,
+      imageHeight: _imageNaturalSize?.height,
+    );
     setState(() {
-      _panX = (_panX + dx).clamp(0.0, 1.0 - cropW);
-      _panY = (_panY + dy).clamp(0.0, 1.0 - cropH);
+      _panX = (_panX + dxPercent).clamp(bounds.minX, bounds.maxX);
+      _panY = (_panY + dyPercent).clamp(bounds.minY, bounds.maxY);
     });
     _notifyChange();
   }
 
   void _setZoom(double newZoom) {
-    final clampedZoom = newZoom.clamp(1.0, 3.0);
-    final oldCrop = _currentCrop;
-    final focalX = oldCrop.x + oldCrop.width / 2;
-    final focalY = oldCrop.y + oldCrop.height / 2;
-
-    final newCropW = (1.0 / clampedZoom).clamp(0.01, 1.0);
-    final newCropH = (1.0 / clampedZoom).clamp(0.01, 1.0);
-
+    final nextZoom = double.parse(
+      newZoom.clamp(ImageTransform.minScale, _effectiveMaxScale).toStringAsFixed(2),
+    );
+    final bounds = ImageTransform.computePanBounds(
+      scale: nextZoom,
+      imageWidth: _imageNaturalSize?.width,
+      imageHeight: _imageNaturalSize?.height,
+    );
     setState(() {
-      _zoom = clampedZoom;
-      _panX = (focalX - newCropW / 2).clamp(0.0, 1.0 - newCropW);
-      _panY = (focalY - newCropH / 2).clamp(0.0, 1.0 - newCropH);
+      _zoom = nextZoom;
+      _panX = _panX.clamp(bounds.minX, bounds.maxX);
+      _panY = _panY.clamp(bounds.minY, bounds.maxY);
     });
     _notifyChange();
   }
@@ -589,24 +642,13 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    ElevatedButton.icon(
+                    AppButton.accentSoft(
+                      buttonKey: const Key('banner_pick_gallery_button'),
+                      text: hasImage ? 'Ganti Gambar' : 'Pilih Gambar (Galeri)',
+                      icon: Icons.upload_file,
+                      size: AppButtonSize.small,
+                      isLoading: _isUploading,
                       onPressed: _isUploading ? null : _pickAndUploadImage,
-                      icon: _isUploading
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                            )
-                          : const Icon(Icons.upload_file, size: 16),
-                      label: Text(
-                        hasImage ? 'Ganti Gambar' : 'Pilih Gambar (Galeri)',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: theme.colorScheme.primary,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      ),
                     ),
                     if (hasImage) ...[
                       Row(
@@ -661,14 +703,15 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
                             ),
                           ),
 
-                          // Crop image rendered with exact math
+                          // Aspect-ratio-preserving image rendered with unified Web/Mobile transform math
                           Positioned.fill(
                             child: BannerCropImage(
                               localFile: _localFile,
                               imageUrl: _imageUrl,
-                              crop: _currentCrop,
+                              transform: _currentTransform,
                               zoom: _zoom,
-                              alt: 'Banner Cropper Workspace',
+                              alt: 'Banner Transform Workspace',
+                              onImageSizeResolved: _onImageSizeResolved,
                             ),
                           ),
 
@@ -709,20 +752,35 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
 
                                 double nextZoom = _zoom;
                                 if (details.scale != 1.0) {
-                                  nextZoom = (_startZoom * details.scale).clamp(1.0, 3.0);
+                                  nextZoom = (_startZoom * details.scale).clamp(
+                                    ImageTransform.minScale,
+                                    _effectiveMaxScale,
+                                  );
                                 }
 
-                                final nextCropW = (1.0 / nextZoom).clamp(0.01, 1.0);
-                                final nextCropH = (1.0 / nextZoom).clamp(0.01, 1.0);
+                                final halfExcess = (nextZoom - 1.0) / 2.0;
+                                double nextPanX = _panX;
+                                double nextPanY = _panY;
+                                if (halfExcess > 0.0001) {
+                                  final delta = details.localFocalPoint - _startFocal;
+                                  // Direct drag: finger right (+dx) -> image moves right (+posX);
+                                  // finger down (+dy) -> image moves down (+posY).
+                                  final dPosX = (delta.dx / (size.width * halfExcess)) * 50.0;
+                                  final dPosY = (delta.dy / (size.height * halfExcess)) * 50.0;
+                                  nextPanX = _startPanX + dPosX;
+                                  nextPanY = _startPanY + dPosY;
+                                }
 
-                                final delta = details.localFocalPoint - _startFocal;
-                                final normDeltaX = -delta.dx / (size.width / nextCropW);
-                                final normDeltaY = -delta.dy / (size.height / nextCropH);
+                                final bounds = ImageTransform.computePanBounds(
+                                  scale: nextZoom,
+                                  imageWidth: _imageNaturalSize?.width,
+                                  imageHeight: _imageNaturalSize?.height,
+                                );
 
                                 setState(() {
-                                  _zoom = nextZoom;
-                                  _panX = (_startPanX + normDeltaX).clamp(0.0, 1.0 - nextCropW);
-                                  _panY = (_startPanY + normDeltaY).clamp(0.0, 1.0 - nextCropH);
+                                  _zoom = double.parse(nextZoom.toStringAsFixed(2));
+                                  _panX = nextPanX.clamp(bounds.minX, bounds.maxX);
+                                  _panY = nextPanY.clamp(bounds.minY, bounds.maxY);
                                 });
                                 _notifyChange();
                               },
@@ -755,31 +813,40 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
                   const SizedBox(height: 10),
 
                   // Quick Zoom buttons & Nudge Arrows
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      // Zoom chips
-                      Row(
-                        children: [1.0, 1.5, 2.0, 3.0].map((z) {
-                          final active = (_zoom - z).abs() < 0.05;
-                          return Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: InkWell(
-                              onTap: () => _setZoom(z),
-                              borderRadius: BorderRadius.circular(4),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: active ? theme.colorScheme.primary : (isDark ? Colors.white12 : Colors.black12),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Text(
-                                  '${z.toStringAsFixed(1)}x',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.bold,
-                                    color: active ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
-                                  ),
+                      // Zoom chips (1.0x .. 5.0x + dynamic max if > 5.0x)
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          1.0,
+                          1.5,
+                          2.0,
+                          3.0,
+                          5.0,
+                          if (_effectiveMaxScale > 5.0) _effectiveMaxScale,
+                        ].map((z) {
+                          final active = (_zoom - z).abs() < 0.04;
+                          return InkWell(
+                            onTap: () => _setZoom(z),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: active ? theme.colorScheme.primary : (isDark ? Colors.white12 : Colors.black12),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '${z.toStringAsFixed(1)}x',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: active ? Colors.white : (isDark ? Colors.white70 : Colors.black87),
                                 ),
                               ),
                             ),
@@ -789,29 +856,30 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
 
                       // Nudge buttons for micro-adjustments
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.arrow_left, size: 20),
-                            onPressed: () => _nudge(-0.03, 0),
+                            onPressed: () => _nudge(-5.0, 0),
                             tooltip: 'Geser Kiri',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.arrow_upward, size: 16),
-                            onPressed: () => _nudge(0, -0.03),
+                            onPressed: () => _nudge(0, -5.0),
                             tooltip: 'Geser Atas',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.arrow_downward, size: 16),
-                            onPressed: () => _nudge(0, 0.03),
+                            onPressed: () => _nudge(0, 5.0),
                             tooltip: 'Geser Bawah',
                           ),
                           IconButton(
                             visualDensity: VisualDensity.compact,
                             icon: const Icon(Icons.arrow_right, size: 20),
-                            onPressed: () => _nudge(0.03, 0),
+                            onPressed: () => _nudge(5.0, 0),
                             tooltip: 'Geser Kanan',
                           ),
                         ],
@@ -819,19 +887,33 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
                     ],
                   ),
 
-                  // Zoom Slider
+                  // Zoom Controls (Zoom Out, Slider, Zoom In)
                   Row(
                     children: [
-                      const Text('Zoom: ', style: TextStyle(fontSize: 12)),
+                      IconButton(
+                        key: const Key('banner_zoom_out_button'),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.zoom_out, size: 18),
+                        tooltip: 'Zoom Out',
+                        onPressed: _zoom <= ImageTransform.minScale ? null : () => _setZoom(_zoom - 0.1),
+                      ),
                       Expanded(
                         child: Slider(
-                          value: _zoom,
-                          min: 1.0,
-                          max: 3.0,
-                          divisions: 20,
+                          key: const Key('banner_zoom_slider'),
+                          value: _zoom.clamp(ImageTransform.minScale, _effectiveMaxScale),
+                          min: ImageTransform.minScale,
+                          max: _effectiveMaxScale,
+                          divisions: ((_effectiveMaxScale - ImageTransform.minScale) * 10).round().clamp(1, 110),
                           label: '${_zoom.toStringAsFixed(1)}x',
                           onChanged: (val) => _setZoom(val),
                         ),
+                      ),
+                      IconButton(
+                        key: const Key('banner_zoom_in_button'),
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.zoom_in, size: 18),
+                        tooltip: 'Zoom In',
+                        onPressed: _zoom >= _effectiveMaxScale ? null : () => _setZoom(_zoom + 0.1),
                       ),
                       Text(
                         '${_zoom.toStringAsFixed(1)}x',
@@ -928,7 +1010,7 @@ class _BannerStyleEditorState extends ConsumerState<BannerStyleEditor> {
                       child: BannerCropImage(
                         localFile: _localFile,
                         imageUrl: _imageUrl,
-                        crop: _currentCrop,
+                        transform: _currentTransform,
                         zoom: _zoom,
                         alt: 'Banner Preview',
                       ),

@@ -396,7 +396,7 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteValidationError(w, "event_type is required", nil)
 		return
 	}
-	if eventType != EventWasteTruckArrival && eventType != EventManualPush {
+	if eventType != EventWasteTruckArrival && eventType != EventManualPush && eventType != EventManualPushRTPerangkat {
 		httpx.WriteValidationError(w, fmt.Sprintf("upload gambar tidak diizinkan untuk event '%s'", eventType), nil)
 		return
 	}
@@ -420,9 +420,24 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	if h.storage == nil {
+		httpx.WriteInternalServerError(w, "layanan penyimpanan gambar tidak tersedia")
+		return
+	}
+
 	meta, err := h.storage.UploadNotificationImage(r.Context(), rtID, eventType, fileHeader.Filename, file, fileHeader.Size)
 	if err != nil {
-		httpx.WriteValidationError(w, err.Error(), nil)
+		errMsg := strings.ToLower(err.Error())
+		if errors.Is(err, storage.ErrEmptyFile) ||
+			errors.Is(err, storage.ErrFileTooLarge) ||
+			errors.Is(err, storage.ErrInvalidFormat) ||
+			strings.Contains(errMsg, "unsupported file format") ||
+			strings.Contains(errMsg, "file is empty") ||
+			strings.Contains(errMsg, "exceeds maximum") {
+			httpx.WriteValidationError(w, err.Error(), nil)
+			return
+		}
+		httpx.WriteInternalServerError(w, "gagal menyimpan gambar notifikasi ke penyimpanan")
 		return
 	}
 

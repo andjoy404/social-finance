@@ -3,26 +3,64 @@ import 'package:flutter/material.dart';
 import 'package:social_finance/core/widgets/community_image.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 
-/// Renders a banner image with normalized 16:9 crop geometry matching Web CSS:
-///   width:  (1 / crop.width) * 100%
-///   height: (1 / crop.height) * 100%
-///   left:   -(crop.x / crop.width) * 100%
-///   top:    -(crop.y / crop.height) * 100%
+/// Renders a banner image while strictly preserving its natural aspect ratio
+/// (NEVER stretches / NEVER uses BoxFit.fill).
+///
+/// Uses full-image contain base + direct center-anchored translation & uniform
+/// scale (1.0x to dynamic max) matching Web CSS 1:1:
+///   normX = (positionX - 50) / 50   (in [-1, +1])
+///   normY = (positionY - 50) / 50   (in [-1, +1])
+///   txFrac = normX * ((scale - 1.0) / 2.0)
+///   tyFrac = normY * ((scale - 1.0) / 2.0)
+///
+///   Web:    object-fit: contain; object-position: center center;
+///           transform: translate(${txFrac * 100}%, ${tyFrac * 100}%) scale(${scale});
+///           transform-origin: center center;
+///   Mobile: BoxFit.contain + Alignment.center wrapped in ClipRect +
+///           Transform(alignment: Alignment.center,
+///                     transform: Matrix4.identity()
+///                       ..translateByDouble(txFrac * w, tyFrac * h, 0, 1)
+///                       ..scaleByDouble(scale, scale, 1, 1))
+///
+/// Increasing positionX ALWAYS moves the image RIGHT; increasing positionY
+/// ALWAYS moves the image DOWN — matching direct finger drag direction.
 class BannerCropImage extends StatelessWidget {
   final String? imageUrl;
   final File? localFile;
   final CropRect? crop;
+  final ImageTransform? transform;
   final double zoom;
   final String alt;
+  final ValueChanged<Size>? onImageSizeResolved;
 
   const BannerCropImage({
     super.key,
     this.imageUrl,
     this.localFile,
     this.crop,
+    this.transform,
     this.zoom = 1.0,
     this.alt = 'Banner image',
+    this.onImageSizeResolved,
   });
+
+  ImageTransform _resolveTransform() {
+    if (transform != null) return transform!.clamped();
+    if (crop != null) {
+      final centerX = ((crop!.x + crop!.width / 2) * 100.0).clamp(0.0, 100.0);
+      final centerY = ((crop!.y + crop!.height / 2) * 100.0).clamp(0.0, 100.0);
+      return ImageTransform(
+        scale: zoom.clamp(ImageTransform.minScale, ImageTransform.maxScale),
+        positionX: centerX,
+        positionY: centerY,
+      );
+    }
+    return ImageTransform(
+      scale: zoom.clamp(ImageTransform.minScale, ImageTransform.maxScale),
+      positionX: 50.0,
+      positionY: 50.0,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -33,11 +71,35 @@ class BannerCropImage extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    Widget buildRawImage(BoxFit fit) {
+    final tr = _resolveTransform();
+    final normX = ((tr.positionX - 50.0) / 50.0).clamp(-1.0, 1.0);
+    final normY = ((tr.positionY - 50.0) / 50.0).clamp(-1.0, 1.0);
+    final halfExcess = (tr.scale - 1.0) / 2.0;
+    final txFrac = normX * halfExcess;
+    final tyFrac = normY * halfExcess;
+
+    Widget buildImage() {
       if (hasLocal) {
-        return Image.file(
-          localFile!,
-          fit: fit,
+        final fileProvider = FileImage(localFile!);
+        if (onImageSizeResolved != null) {
+          final stream = fileProvider.resolve(ImageConfiguration.empty);
+          late final ImageStreamListener listener;
+          listener = ImageStreamListener((info, _) {
+            final sz = Size(
+              info.image.width.toDouble(),
+              info.image.height.toDouble(),
+            );
+            stream.removeListener(listener);
+            onImageSizeResolved?.call(sz);
+          }, onError: (_, _) {
+            stream.removeListener(listener);
+          });
+          stream.addListener(listener);
+        }
+        return Image(
+          image: fileProvider,
+          fit: BoxFit.contain,
+          alignment: Alignment.center,
           errorBuilder: (context, error, stackTrace) => const Center(
             child: Icon(Icons.broken_image, color: Colors.white54, size: 32),
           ),
@@ -45,49 +107,28 @@ class BannerCropImage extends StatelessWidget {
       }
       return CommunityImage(
         imageRef: imageUrl!,
-        fit: fit,
+        fit: BoxFit.contain,
+        alignment: Alignment.center,
         alt: alt,
+        onImageSizeResolved: onImageSizeResolved,
       );
     }
 
-    if (crop == null) {
-      // Legacy fallback when no explicit crop rect is stored
-      return Transform.scale(
-        scale: zoom.clamp(1.0, 3.0),
-        child: buildRawImage(BoxFit.cover),
-      );
-    }
-
-    final cropW = crop!.width.clamp(0.01, 1.0);
-    final cropH = crop!.height.clamp(0.01, 1.0);
-    final cropX = crop!.x.clamp(0.0, 1.0 - cropW);
-    final cropY = crop!.y.clamp(0.0, 1.0 - cropH);
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final cw = constraints.maxWidth;
-        final ch = constraints.maxHeight;
-
-        final imgW = cw / cropW;
-        final imgH = ch / cropH;
-        final left = -cropX * imgW;
-        final top = -cropY * imgH;
-
-        return ClipRect(
-          child: Stack(
-            clipBehavior: Clip.hardEdge,
-            children: [
-              Positioned(
-                left: left,
-                top: top,
-                width: imgW,
-                height: imgH,
-                child: buildRawImage(BoxFit.fill),
-              ),
-            ],
-          ),
-        );
-      },
+    return ClipRect(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final dx = txFrac * constraints.maxWidth;
+          final dy = tyFrac * constraints.maxHeight;
+          final matrix = Matrix4.identity()
+            ..translateByDouble(dx, dy, 0.0, 1.0)
+            ..scaleByDouble(tr.scale, tr.scale, 1.0, 1.0);
+          return Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: SizedBox.expand(child: buildImage()),
+          );
+        },
+      ),
     );
   }
 }

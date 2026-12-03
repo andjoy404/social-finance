@@ -802,13 +802,26 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final showOfflineSyncBanner =
         profileStatus == 'stale' || profileStatus == 'error';
 
+    final isActiveFormRoute = FormNavigationGuard.isFormPath(location);
     return DoubleBackExitScope(
-      allowPop: !_isDirectlyOnTopLevelTab(location, allTabs),
+      allowPop: !isActiveFormRoute && !_isDirectlyOnTopLevelTab(location, allTabs),
       onBeforeExit: () async {
         if (!FormNavigationGuard.isFormPath(location)) return true;
-        if (FormNavigationGuard.isSaving(location)) return false;
-        if (!FormNavigationGuard.isDirty(location)) return true;
-        return FormNavigationGuard.confirm(context);
+        // Never allow DoubleBackExitScope to exit the app while on a form route
+        // (e.g. /home/pengumuman/create or /home/pengumuman/:id/edit).
+        // Always delegate back handling to FormNavigationGuard.requestFormCancel.
+        String? fallback;
+        if (location.startsWith('/home/pengumuman')) {
+          fallback = '/home/pengumuman';
+        } else if (location.startsWith('/home/kegiatan')) {
+          fallback = '/home/kegiatan';
+        }
+        await FormNavigationGuard.requestFormCancel(
+          context,
+          routePath: location,
+          fallbackRoute: fallback,
+        );
+        return false;
       },
       child: Scaffold(
         key: _scaffoldKey,

@@ -49,18 +49,143 @@ class FocalPoint {
 }
 
 @immutable
+class ImageTransform {
+  static const double minScale = 1.0;
+  static const double defaultScale = 1.0;
+  static const double baseMaxScale = 5.0;
+  static const double maxScale = 12.0;
+
+  final double scale; // 1.0 to dynamic max (up to 12.0)
+  final double positionX; // 0.0 to 100.0 (50 = center)
+  final double positionY; // 0.0 to 100.0 (50 = center)
+
+  const ImageTransform({
+    this.scale = defaultScale,
+    this.positionX = 50.0,
+    this.positionY = 50.0,
+  });
+
+  static const ImageTransform defaults = ImageTransform(
+    scale: defaultScale,
+    positionX: 50.0,
+    positionY: 50.0,
+  );
+
+  /// Computes the dynamic maximum zoom needed so that at max zoom the image
+  /// covers 100% of the banner viewport width (no left/right whitespace),
+  /// while guaranteeing at least [baseMaxScale] (5.0x) and capping at [maxScale] (12.0x).
+  static double computeDynamicMaxScale({
+    double? imageWidth,
+    double? imageHeight,
+    double viewportAspectRatio = 16.0 / 9.0,
+  }) {
+    if (imageWidth == null ||
+        imageHeight == null ||
+        imageWidth <= 0 ||
+        imageHeight <= 0 ||
+        viewportAspectRatio <= 0) {
+      return baseMaxScale;
+    }
+    final imgAspect = imageWidth / imageHeight;
+    final widthFillScale = imgAspect < viewportAspectRatio
+        ? (viewportAspectRatio / imgAspect)
+        : 1.0;
+    final needed = ((widthFillScale * 1.25) * 10.0).ceilToDouble() / 10.0;
+    return needed.clamp(baseMaxScale, maxScale);
+  }
+
+  /// Computes allowed normalized pan bounds [minPos, maxPos] around 50.0 so
+  /// dragging cannot expose empty left/right or top/bottom whitespace once the
+  /// image covers that axis.
+  static ({double minX, double maxX, double minY, double maxY}) computePanBounds({
+    required double scale,
+    double? imageWidth,
+    double? imageHeight,
+    double viewportAspectRatio = 16.0 / 9.0,
+  }) {
+    if (scale <= 1.0001) {
+      return (minX: 50.0, maxX: 50.0, minY: 50.0, maxY: 50.0);
+    }
+    final halfExcess = (scale - 1.0) / 2.0;
+    if (imageWidth == null ||
+        imageHeight == null ||
+        imageWidth <= 0 ||
+        imageHeight <= 0 ||
+        viewportAspectRatio <= 0) {
+      return (minX: 0.0, maxX: 100.0, minY: 0.0, maxY: 100.0);
+    }
+    final imgAspect = imageWidth / imageHeight;
+    final baseWFrac = imgAspect < viewportAspectRatio
+        ? (imgAspect / viewportAspectRatio)
+        : 1.0;
+    final baseHFrac = imgAspect > viewportAspectRatio
+        ? (viewportAspectRatio / imgAspect)
+        : 1.0;
+
+    final scaledWFrac = baseWFrac * scale;
+    final scaledHFrac = baseHFrac * scale;
+
+    final maxAllowedTxFrac = scaledWFrac > 1.0 ? (scaledWFrac - 1.0) / 2.0 : 0.0;
+    final maxAllowedTyFrac = scaledHFrac > 1.0 ? (scaledHFrac - 1.0) / 2.0 : 0.0;
+
+    final maxNormX = (maxAllowedTxFrac / halfExcess).clamp(0.0, 1.0);
+    final maxNormY = (maxAllowedTyFrac / halfExcess).clamp(0.0, 1.0);
+
+    return (
+      minX: 50.0 - 50.0 * maxNormX,
+      maxX: 50.0 + 50.0 * maxNormX,
+      minY: 50.0 - 50.0 * maxNormY,
+      maxY: 50.0 + 50.0 * maxNormY,
+    );
+  }
+
+  ImageTransform clamped({double maxAllowedScale = maxScale}) => ImageTransform(
+    scale: scale.clamp(minScale, maxAllowedScale),
+    positionX: positionX.clamp(0.0, 100.0),
+    positionY: positionY.clamp(0.0, 100.0),
+  );
+
+  factory ImageTransform.fromJson(Map<String, dynamic> json) {
+    // Legacy values < 1.0 are safely normalized to 1.0
+    final rawScale = (json['scale'] as num?)?.toDouble() ?? defaultScale;
+    return ImageTransform(
+      scale: rawScale.clamp(minScale, maxScale),
+      positionX: ((json['position_x'] as num?)?.toDouble() ?? 50.0).clamp(0.0, 100.0),
+      positionY: ((json['position_y'] as num?)?.toDouble() ?? 50.0).clamp(0.0, 100.0),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'scale': double.parse(scale.clamp(minScale, maxScale).toStringAsFixed(2)),
+    'position_x': double.parse(positionX.clamp(0.0, 100.0).toStringAsFixed(1)),
+    'position_y': double.parse(positionY.clamp(0.0, 100.0).toStringAsFixed(1)),
+  };
+}
+
+@immutable
 class ImageConfig {
   final String? url;
   final CropRect? crop;
   final FocalPoint? focalPoint;
   final double zoom;
+  final ImageTransform? transform;
 
   const ImageConfig({
     this.url,
     this.crop,
     this.focalPoint,
     this.zoom = 1.0,
+    this.transform,
   });
+
+  ImageTransform get resolvedTransform {
+    if (transform != null) return transform!.clamped();
+    return ImageTransform(
+      scale: zoom.clamp(ImageTransform.minScale, ImageTransform.maxScale),
+      positionX: ((focalPoint?.x ?? 0.5) * 100.0).clamp(0.0, 100.0),
+      positionY: ((focalPoint?.y ?? 0.5) * 100.0).clamp(0.0, 100.0),
+    );
+  }
 
   factory ImageConfig.fromJson(Map<String, dynamic> json) {
     return ImageConfig(
@@ -72,6 +197,9 @@ class ImageConfig {
           ? FocalPoint.fromJson(json['focal_point'] as Map<String, dynamic>)
           : null,
       zoom: (json['zoom'] as num?)?.toDouble() ?? 1.0,
+      transform: json['transform'] is Map<String, dynamic>
+          ? ImageTransform.fromJson(json['transform'] as Map<String, dynamic>)
+          : null,
     );
   }
 
@@ -80,6 +208,7 @@ class ImageConfig {
     if (crop != null) 'crop': crop!.toJson(),
     if (focalPoint != null) 'focal_point': focalPoint!.toJson(),
     'zoom': zoom,
+    if (transform != null) 'transform': transform!.toJson(),
   };
 }
 

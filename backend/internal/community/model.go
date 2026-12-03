@@ -28,12 +28,31 @@ type FocalPoint struct {
 	Y float64 `json:"y"`
 }
 
-// ImageConfig defines image background properties and crop transformations.
+// ImageTransform defines aspect-ratio-preserving zoom & normalized focal position
+// shared identically between Web (CSS object-fit: cover + object-position + scale)
+// and Mobile (Flutter BoxFit.cover + Alignment + Transform.scale).
+type ImageTransform struct {
+	Scale     float64 `json:"scale"`      // 1.0 to 3.0
+	PositionX float64 `json:"position_x"` // 0.0 to 100.0 (50.0 = center)
+	PositionY float64 `json:"position_y"` // 0.0 to 100.0 (50.0 = center)
+}
+
+// DefaultImageTransform returns the safe default transform (1.0x, centered).
+func DefaultImageTransform() *ImageTransform {
+	return &ImageTransform{
+		Scale:     1.0,
+		PositionX: 50.0,
+		PositionY: 50.0,
+	}
+}
+
+// ImageConfig defines image background properties and crop/transform metadata.
 type ImageConfig struct {
-	URL        *string     `json:"url,omitempty"`
-	Crop       *CropRect   `json:"crop,omitempty"`
-	FocalPoint *FocalPoint `json:"focal_point,omitempty"`
-	Zoom       float64     `json:"zoom"`
+	URL        *string         `json:"url,omitempty"`
+	Crop       *CropRect       `json:"crop,omitempty"`
+	FocalPoint *FocalPoint     `json:"focal_point,omitempty"`
+	Zoom       float64         `json:"zoom"`
+	Transform  *ImageTransform `json:"transform,omitempty"`
 }
 
 // GradientConfig defines the smooth neon gradient properties.
@@ -172,13 +191,46 @@ func ValidateAndNormalizeStyleConfig(cfg *BannerStyleConfig) (*BannerStyleConfig
 		if norm.Image == nil || norm.Image.URL == nil || strings.TrimSpace(*norm.Image.URL) == "" {
 			return nil, fmt.Errorf("%w: image url is required for image background", ErrValidation)
 		}
+		imgCopy := *norm.Image
+		norm.Image = &imgCopy
 		cleanURL := strings.TrimSpace(*norm.Image.URL)
 		norm.Image.URL = &cleanURL
 
-		if norm.Image.Zoom < 1.0 {
-			norm.Image.Zoom = 1.0
-		} else if norm.Image.Zoom > 3.0 {
-			norm.Image.Zoom = 3.0
+		if norm.Image.Transform != nil {
+			tr := *norm.Image.Transform
+			if tr.Scale < 1.0 || tr.Scale > 12.0 {
+				return nil, fmt.Errorf("%w: image transform scale must be between 1.0 and 12.0", ErrValidation)
+			}
+			if tr.PositionX < 0 || tr.PositionX > 100 || tr.PositionY < 0 || tr.PositionY > 100 {
+				return nil, fmt.Errorf("%w: image transform position_x and position_y must be between 0 and 100", ErrValidation)
+			}
+			norm.Image.Transform = &tr
+			norm.Image.Zoom = tr.Scale
+			norm.Image.FocalPoint = &FocalPoint{
+				X: tr.PositionX / 100.0,
+				Y: tr.PositionY / 100.0,
+			}
+		} else {
+			if norm.Image.Zoom < 1.0 {
+				norm.Image.Zoom = 1.0
+			} else if norm.Image.Zoom > 12.0 {
+				norm.Image.Zoom = 12.0
+			}
+
+			if norm.Image.FocalPoint == nil {
+				norm.Image.FocalPoint = &FocalPoint{X: 0.5, Y: 0.5}
+			} else {
+				fp := norm.Image.FocalPoint
+				if fp.X < 0 || fp.X > 1 || fp.Y < 0 || fp.Y > 1 {
+					return nil, fmt.Errorf("%w: focal point coordinates must be normalized within [0, 1]", ErrValidation)
+				}
+			}
+
+			norm.Image.Transform = &ImageTransform{
+				Scale:     norm.Image.Zoom,
+				PositionX: norm.Image.FocalPoint.X * 100.0,
+				PositionY: norm.Image.FocalPoint.Y * 100.0,
+			}
 		}
 
 		if norm.Image.Crop == nil {
@@ -190,21 +242,48 @@ func ValidateAndNormalizeStyleConfig(cfg *BannerStyleConfig) (*BannerStyleConfig
 			}
 		}
 
-		if norm.Image.FocalPoint == nil {
-			norm.Image.FocalPoint = &FocalPoint{X: 0.5, Y: 0.5}
-		} else {
-			fp := norm.Image.FocalPoint
-			if fp.X < 0 || fp.X > 1 || fp.Y < 0 || fp.Y > 1 {
-				return nil, fmt.Errorf("%w: focal point coordinates must be normalized within [0, 1]", ErrValidation)
-			}
-		}
-
 		// Under transparent PNG/WebP, show smooth violet gradient
 		grad := VioletTransparencyGradient()
 		norm.Gradient = &grad
 	}
 
 	return &norm, nil
+}
+
+// preserveOrResetImageTransform preserves the existing saved ImageTransform when
+// updating an entity whose image URL has not changed and no explicit transform
+// was supplied. If the image URL changed and no explicit transform was supplied,
+// it resets to the safe default transform (scale 1.0, centered 50/50).
+func preserveOrResetImageTransform(existingRaw json.RawMessage, incoming *BannerStyleConfig) *BannerStyleConfig {
+	if incoming == nil || incoming.BackgroundType != "image" || incoming.Image == nil || incoming.Image.URL == nil {
+		return incoming
+	}
+	if incoming.Image.Transform != nil {
+		return incoming
+	}
+	clone := *incoming
+	imgClone := *incoming.Image
+	clone.Image = &imgClone
+
+	if len(existingRaw) > 0 {
+		var prev BannerStyleConfig
+		if err := json.Unmarshal(existingRaw, &prev); err == nil &&
+			prev.BackgroundType == "image" &&
+			prev.Image != nil &&
+			prev.Image.URL != nil &&
+			strings.TrimSpace(*prev.Image.URL) == strings.TrimSpace(*incoming.Image.URL) {
+			if prev.Image.Transform != nil {
+				tr := *prev.Image.Transform
+				clone.Image.Transform = &tr
+				return &clone
+			}
+		}
+	}
+	// Image changed or no prior transform: default transform if caller also didn't send legacy zoom/focal_point
+	if clone.Image.Zoom == 0 && clone.Image.FocalPoint == nil {
+		clone.Image.Transform = DefaultImageTransform()
+	}
+	return &clone
 }
 
 func ValidCode(code string) bool {
