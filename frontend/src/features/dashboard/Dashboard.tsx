@@ -422,10 +422,9 @@ export function Dashboard() {
                           color: 'rgba(255, 255, 255, 0.9)',
                           lineHeight: 1.45,
                           textShadow: '0 1px 3px rgba(0,0,0,0.85)',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
+                          whiteSpace: 'nowrap',
                           overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
                         {banner.body}

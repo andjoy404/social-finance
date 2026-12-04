@@ -566,7 +566,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                           ),
                                         ],
                                       ),
-                                      maxLines: 2,
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ],
