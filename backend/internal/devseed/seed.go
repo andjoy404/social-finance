@@ -186,6 +186,13 @@ func RunTx(ctx context.Context, tx *sql.Tx, appEnv string) (*SeedSummary, error)
 		if _, err := tx.ExecContext(ctx, q, rt.ID, rt.Name, rt.RW, rt.RT, rt.Address, rt.HeadName, rt.IsActive); err != nil {
 			return nil, fmt.Errorf("upsert rt %s: %w", rt.ID, err)
 		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO attendance_method_configs (rt_id, active_method, max_gps_accuracy_meters)
+			VALUES ($1, 'qr_code', 10)
+			ON CONFLICT (rt_id) DO NOTHING
+		`, rt.ID); err != nil {
+			return nil, fmt.Errorf("provision attendance_method_configs for rt %s: %w", rt.ID, err)
+		}
 		summary.RTsCount++
 	}
 

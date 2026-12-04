@@ -25,6 +25,7 @@ import '../../data/security_api_client.dart';
 import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
+import '../widgets/attendance_method_settings_section.dart';
 import '../widgets/attendance_status_badge.dart';
 import '../widgets/guest_visit_status_badge.dart';
 import '../widgets/security_photo_viewer.dart';
@@ -4662,30 +4663,30 @@ class _SecurityManagementScreenState
 
   Widget _deviceTab() => RefreshIndicator(
     onRefresh: () => _guardedRefresh(_reloadDevices),
-    child: _devices.isEmpty
-        ? ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: const [
-              SizedBox(height: 220),
-              Center(child: Text('Belum ada perangkat pos.')),
-            ],
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(12),
+      children: [
+        if (_canManageDevices) const AttendanceMethodSettingsSection(),
+        if (_devices.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 120),
+            child: Center(child: Text('Belum ada perangkat pos.')),
           )
-        : ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: _devices
-                .map(
-                  (d) => Card(
-                    child: ListTile(
-                      title: Text(d.deviceName),
-                      subtitle: Text(
-                        '${d.locationLabel} · ${d.isActive ? 'Aktif' : 'Nonaktif'} · ${d.isPaired ? 'Terpasang' : 'Belum dipasangkan'}',
-                      ),
-                      trailing: _canManageDevices && d.isActive
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.vpn_key_outlined),
+        else
+          ..._devices.map(
+            (d) => Card(
+              child: ListTile(
+                title: Text(d.deviceName),
+                subtitle: Text(
+                  '${d.locationLabel} · ${d.isActive ? 'Aktif' : 'Nonaktif'} · ${d.isPaired ? 'Terpasang' : 'Belum dipasangkan'}',
+                ),
+                trailing: _canManageDevices && d.isActive
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.vpn_key_outlined),
                                   color: AppColors.accent,
                                   tooltip: 'Token Baru',
                                   onPressed: () => _rotatePairingToken(d),
@@ -4700,9 +4701,9 @@ class _SecurityManagementScreenState
                           : null,
                     ),
                   ),
-                )
-                .toList(),
-          ),
+                ),
+      ],
+    ),
   );
 
   void _ensureGuestTicker() {

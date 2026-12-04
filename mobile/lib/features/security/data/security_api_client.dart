@@ -1136,4 +1136,156 @@ class SecurityApiClient {
       throw _extractDioError(e, 'Gagal memuat daftar sampah belum diangkut');
     }
   }
+
+  // ── Attendance Method Settings & GPS Attendance ───────────────────────────
+
+  Future<AttendanceMethodConfig> fetchAttendanceSettings() async {
+    try {
+      final res = await apiClient.dio.get<Map<String, dynamic>>(
+        '/api/v1/security/settings',
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat konfigurasi metode absensi');
+    }
+  }
+
+  Future<AttendanceMethodConfig> switchAttendanceMethod(
+    String activeMethod,
+  ) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/settings/method',
+        data: {'active_method': activeMethod},
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mengubah metode absensi');
+    }
+  }
+
+  Future<AttendanceMethodConfig> updateGpsAccuracy(
+    int maxGpsAccuracyMeters,
+  ) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/settings/gps-accuracy',
+        data: {'max_gps_accuracy_meters': maxGpsAccuracyMeters},
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mengubah batas akurasi GPS');
+    }
+  }
+
+  Future<List<SecurityGpsLocation>> listGpsLocations({
+    bool activeOnly = false,
+  }) async {
+    try {
+      final res = await apiClient.dio.get<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations',
+        queryParameters: activeOnly ? {'active_only': 'true'} : null,
+      );
+      final list = res.data?['data'] as List? ?? [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SecurityGpsLocation.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat daftar lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> createGpsLocation({
+    required String name,
+    required double latitude,
+    required double longitude,
+    required int radiusMeters,
+    bool isActive = true,
+  }) async {
+    try {
+      final res = await apiClient.dio.post<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations',
+        data: {
+          'name': name,
+          'latitude': latitude,
+          'longitude': longitude,
+          'radius_meters': radiusMeters,
+          'is_active': isActive,
+        },
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal menambahkan lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> updateGpsLocation(
+    String id, {
+    String? name,
+    double? latitude,
+    double? longitude,
+    int? radiusMeters,
+    bool? isActive,
+  }) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations/$id',
+        data: {
+          if (name != null) 'name': name,
+          if (latitude != null) 'latitude': latitude,
+          if (longitude != null) 'longitude': longitude,
+          if (radiusMeters != null) 'radius_meters': radiusMeters,
+          if (isActive != null) 'is_active': isActive,
+        },
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memperbarui lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> deleteGpsLocation(String id) async {
+    try {
+      final res = await apiClient.dio.delete<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations/$id',
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal menonaktifkan lokasi GPS');
+    }
+  }
+
+  Future<GpsAttendanceResult> submitGpsAttendance({
+    required String action,
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required DateTime capturedAt,
+    String? shiftConfigId,
+    bool isMockLocation = false,
+    String? idempotencyKey,
+  }) async {
+    try {
+      final res = await apiClient.dio.post<Map<String, dynamic>>(
+        '/api/v1/security/attendance/gps',
+        data: {
+          'action': action,
+          'latitude': latitude,
+          'longitude': longitude,
+          'accuracy_meters': accuracyMeters,
+          'captured_at': capturedAt.toUtc().toIso8601String(),
+          if (shiftConfigId != null && shiftConfigId.isNotEmpty)
+            'shift_config_id': shiftConfigId,
+          if (isMockLocation) 'is_mock_location': true,
+        },
+        options: idempotencyKey != null && idempotencyKey.isNotEmpty
+            ? Options(headers: {'Idempotency-Key': idempotencyKey})
+            : null,
+      );
+      return GpsAttendanceResult.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Absensi GPS gagal diproses');
+    }
+  }
 }

@@ -56,6 +56,14 @@ class _FakeSecurityApiClient extends SecurityApiClient {
       session.device;
 
   @override
+  Future<AttendanceMethodConfig> fetchAttendanceSettings() async =>
+      const AttendanceMethodConfig(
+        rtId: 'rt-002',
+        activeMethod: 'qr_code',
+        maxGpsAccuracyMeters: 10,
+      );
+
+  @override
   Future<OfficerAttendanceOverview> fetchMyAttendanceOverview() async {
     return OfficerAttendanceOverview(
       serverTime: DateTime(2026, 11, 12, 20, 5),

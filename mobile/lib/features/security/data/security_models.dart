@@ -134,6 +134,7 @@ class AttendanceRecord {
   final bool crossesMidnight;
   final String status;
   final String statusLabel;
+  final String? attendanceMethod;
   final String? arrivalStatus;
   final int lateMinutes;
   final String? checkInDeviceName;
@@ -157,6 +158,7 @@ class AttendanceRecord {
     required this.crossesMidnight,
     required this.status,
     required this.statusLabel,
+    this.attendanceMethod,
     this.arrivalStatus,
     required this.lateMinutes,
     this.checkInDeviceName,
@@ -182,6 +184,7 @@ class AttendanceRecord {
       crossesMidnight: json['crosses_midnight'] as bool? ?? false,
       status: json['status']?.toString() ?? '',
       statusLabel: json['status_label']?.toString() ?? '',
+      attendanceMethod: json['attendance_method']?.toString(),
       arrivalStatus: json['arrival_status']?.toString(),
       lateMinutes: (json['late_minutes'] as num?)?.toInt() ?? 0,
       checkInDeviceName: json['check_in_device_name']?.toString(),
@@ -1068,6 +1071,105 @@ class SecurityAlertsData {
       patrolUnread: (json['patrol_unread'] as num?)?.toInt() ?? 0,
       paketUnread: (json['paket_unread'] as num?)?.toInt() ?? 0,
       hasAlert: json['has_alert'] as bool? ?? false,
+    );
+  }
+}
+
+class AttendanceMethodConfig {
+  final String rtId;
+  final String activeMethod; // 'qr_code' or 'gps'
+  final int maxGpsAccuracyMeters;
+
+  const AttendanceMethodConfig({
+    required this.rtId,
+    required this.activeMethod,
+    required this.maxGpsAccuracyMeters,
+  });
+
+  bool get isQr => activeMethod == 'qr_code';
+  bool get isGps => activeMethod == 'gps';
+
+  factory AttendanceMethodConfig.fromJson(Map<String, dynamic> json) {
+    return AttendanceMethodConfig(
+      rtId: json['rt_id']?.toString() ?? '',
+      activeMethod: json['active_method']?.toString() ?? 'qr_code',
+      maxGpsAccuracyMeters:
+          (json['max_gps_accuracy_meters'] as num?)?.toInt() ?? 10,
+    );
+  }
+}
+
+class SecurityGpsLocation {
+  final String id;
+  final String rtId;
+  final String name;
+  final double latitude;
+  final double longitude;
+  final int radiusMeters;
+  final bool isActive;
+
+  const SecurityGpsLocation({
+    required this.id,
+    required this.rtId,
+    required this.name,
+    required this.latitude,
+    required this.longitude,
+    required this.radiusMeters,
+    required this.isActive,
+  });
+
+  factory SecurityGpsLocation.fromJson(Map<String, dynamic> json) {
+    return SecurityGpsLocation(
+      id: json['id']?.toString() ?? '',
+      rtId: json['rt_id']?.toString() ?? '',
+      name: json['name']?.toString() ?? '',
+      latitude: (json['latitude'] as num?)?.toDouble() ?? 0.0,
+      longitude: (json['longitude'] as num?)?.toDouble() ?? 0.0,
+      radiusMeters: (json['radius_meters'] as num?)?.toInt() ?? 50,
+      isActive: json['is_active'] as bool? ?? true,
+    );
+  }
+}
+
+class GpsAttendanceResult {
+  final bool success;
+  final String attendanceMethod;
+  final String action;
+  final double distanceMeters;
+  final String locationId;
+  final String locationName;
+  final String attendanceStatus;
+  final AttendanceRecord record;
+  final DateTime serverTime;
+  final String message;
+
+  const GpsAttendanceResult({
+    required this.success,
+    required this.attendanceMethod,
+    required this.action,
+    required this.distanceMeters,
+    required this.locationId,
+    required this.locationName,
+    required this.attendanceStatus,
+    required this.record,
+    required this.serverTime,
+    required this.message,
+  });
+
+  factory GpsAttendanceResult.fromJson(Map<String, dynamic> json) {
+    return GpsAttendanceResult(
+      success: json['success'] as bool? ?? true,
+      attendanceMethod: json['attendance_method']?.toString() ?? 'gps',
+      action: json['action']?.toString() ?? 'check_in',
+      distanceMeters: (json['distance_meters'] as num?)?.toDouble() ?? 0.0,
+      locationId: json['location_id']?.toString() ?? '',
+      locationName: json['location_name']?.toString() ?? '',
+      attendanceStatus: json['attendance_status']?.toString() ?? '',
+      record: AttendanceRecord.fromJson(
+        (json['record'] as Map<String, dynamic>?) ?? {},
+      ),
+      serverTime: _tryParseDateTime(json['server_time']) ?? DateTime.now(),
+      message: json['message']?.toString() ?? '',
     );
   }
 }

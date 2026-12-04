@@ -42,6 +42,16 @@ const (
 	DefaultQRTTL      = 45 * time.Second
 	DefaultPairingTTL = 24 * time.Hour
 
+	// Attendance methods (mutually exclusive per RT)
+	AttendanceMethodQR  = "qr_code"
+	AttendanceMethodGPS = "gps"
+
+	// Proposed configurable defaults for GPS attendance (see docs/SECURITY_ATTENDANCE_QR_GPS_DESIGN.md Section 14)
+	DefaultMaxGPSAccuracyMeters    = 10
+	DefaultGPSLocationRadiusMeters = 50
+	DefaultGPSFixMaxAge            = 30 * time.Second
+	DefaultGPSFutureTolerance      = 5 * time.Second
+
 	// Scheduler advisory lock key (unique arbitrary int64)
 	SchedulerAdvisoryLockID int64 = 87451209
 )
@@ -302,6 +312,7 @@ type AttendanceRecord struct {
 	ScheduledEndAt          time.Time  `json:"scheduled_end_at"`
 	Status                  string     `json:"status"`
 	StatusLabel             string     `json:"status_label"`
+	AttendanceMethod        *string    `json:"attendance_method,omitempty"`
 	ArrivalStatus           *string    `json:"arrival_status,omitempty"`
 	LateMinutes             int        `json:"late_minutes"`
 	CheckInDeviceID         *string    `json:"check_in_device_id,omitempty"`
@@ -727,4 +738,81 @@ type MaskedWargaSearchResult struct {
 	ID          string `json:"id"`
 	FullName    string `json:"full_name"`
 	HouseNumber string `json:"house_number"`
+}
+
+// ── Attendance Method Config & GPS Locations ─────────────────────────────────
+
+type AttendanceMethodConfig struct {
+	RTID                 string    `json:"rt_id"`
+	ActiveMethod         string    `json:"active_method"`
+	MaxGPSAccuracyMeters int       `json:"max_gps_accuracy_meters"`
+	CreatedBy            *string   `json:"created_by,omitempty"`
+	UpdatedBy            *string   `json:"updated_by,omitempty"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+type SecurityGPSLocation struct {
+	ID           string    `json:"id"`
+	RTID         string    `json:"rt_id"`
+	Name         string    `json:"name"`
+	Latitude     float64   `json:"latitude"`
+	Longitude    float64   `json:"longitude"`
+	RadiusMeters int       `json:"radius_meters"`
+	IsActive     bool      `json:"is_active"`
+	CreatedBy    string    `json:"created_by"`
+	UpdatedBy    *string   `json:"updated_by,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+type UpdateAttendanceMethodRequest struct {
+	ActiveMethod string `json:"active_method"`
+}
+
+type UpdateGPSAccuracyRequest struct {
+	MaxGPSAccuracyMeters int `json:"max_gps_accuracy_meters"`
+}
+
+type CreateGPSLocationRequest struct {
+	Name         string  `json:"name"`
+	Latitude     float64 `json:"latitude"`
+	Longitude    float64 `json:"longitude"`
+	RadiusMeters int     `json:"radius_meters"`
+	IsActive     *bool   `json:"is_active,omitempty"`
+}
+
+type UpdateGPSLocationRequest struct {
+	Name         *string  `json:"name,omitempty"`
+	Latitude     *float64 `json:"latitude,omitempty"`
+	Longitude    *float64 `json:"longitude,omitempty"`
+	RadiusMeters *int     `json:"radius_meters,omitempty"`
+	IsActive     *bool    `json:"is_active,omitempty"`
+}
+
+type GPSAttendanceRequest struct {
+	Action         string  `json:"action"`
+	Latitude       float64 `json:"latitude"`
+	Longitude      float64 `json:"longitude"`
+	AccuracyMeters float64 `json:"accuracy_meters"`
+	CapturedAt     string  `json:"captured_at"`
+	ShiftConfigID  string  `json:"shift_config_id,omitempty"`
+	IsMockLocation bool    `json:"is_mock_location,omitempty"`
+}
+
+type GPSAttendanceResult struct {
+	Success          bool             `json:"success"`
+	AttendanceMethod string           `json:"attendance_method"`
+	Action           string           `json:"action"`
+	DistanceMeters   float64          `json:"distance_meters"`
+	LocationID       string           `json:"location_id"`
+	LocationName     string           `json:"location_name"`
+	AttendanceStatus string           `json:"attendance_status"`
+	Record           AttendanceRecord `json:"record"`
+	ServerTime       time.Time        `json:"server_time"`
+	Message          string           `json:"message"`
+}
+
+func ValidAttendanceMethod(m string) bool {
+	return m == AttendanceMethodQR || m == AttendanceMethodGPS
 }

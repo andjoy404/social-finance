@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:social_finance/core/api/client.dart';
 
+import '../../data/gps_location_service.dart';
 import '../../data/pos_device_storage.dart';
 import '../../data/security_api_client.dart';
 
@@ -11,6 +12,10 @@ final posDeviceStorageProvider = Provider<PosDeviceStorage>((ref) {
 
 final securityApiClientProvider = Provider<SecurityApiClient>((ref) {
   return SecurityApiClient(ref.watch(apiClientProvider));
+});
+
+final gpsLocationServiceProvider = Provider<GpsLocationService>((ref) {
+  return GeolocatorGpsLocationService();
 });
 
 class PosSessionState {

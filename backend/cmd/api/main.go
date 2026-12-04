@@ -1333,8 +1333,23 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 			}
 			return auth.ClientIP(r)
 		})).Post("/api/v1/security/attendance/scan", securityH.ScanAttendanceQR)
+		r.With(qrScanLimiter.LimitFunc(func(r *http.Request) string {
+			if ac := auth.GetAuthContext(r); ac != nil && ac.UserID != "" {
+				return ac.UserID
+			}
+			return auth.ClientIP(r)
+		})).Post("/api/v1/security/attendance/gps", securityH.RecordGPSAttendance)
 		r.Get("/api/v1/security/attendance", securityH.ListAttendance)
 		r.Get("/api/v1/security/attendance/export", securityH.ExportAttendanceCSV)
+
+		r.Get("/api/v1/security/settings", securityH.GetAttendanceSettings)
+		r.Patch("/api/v1/security/settings/method", securityH.SwitchAttendanceMethod)
+		r.Patch("/api/v1/security/settings/gps-accuracy", securityH.UpdateGPSAccuracy)
+
+		r.Get("/api/v1/security/gps-locations", securityH.ListGPSLocations)
+		r.Post("/api/v1/security/gps-locations", securityH.CreateGPSLocation)
+		r.Patch("/api/v1/security/gps-locations/{id}", securityH.UpdateGPSLocation)
+		r.Delete("/api/v1/security/gps-locations/{id}", securityH.DeleteGPSLocation)
 
 		r.Get("/api/v1/security/corrections", securityH.ListCorrections)
 		r.Post("/api/v1/security/corrections", securityH.CreateCorrection)

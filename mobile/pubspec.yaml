@@ -55,6 +55,9 @@ dependencies:
   qr_flutter: ^4.1.0
   mobile_scanner: ^7.5.0
 
+  # Security Attendance GPS Location
+  geolocator: ^13.0.2
+
 dev_dependencies:
   flutter_test:
     sdk: flutter
