@@ -14,6 +14,7 @@ import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
 import '../widgets/attendance_status_badge.dart';
+import '../widgets/gps_location_map_preview.dart';
 import 'security_qr_scanner_screen.dart';
 
 class SecurityAbsenScreen extends ConsumerStatefulWidget {
@@ -1305,6 +1306,40 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     final accuracyOk =
         snap != null && snap.accuracyMeters <= settings.maxGpsAccuracyMeters;
 
+    final mapReferenceLocations = _activeGpsLocations
+        .where((loc) => loc.isActive)
+        .map((loc) {
+          final matched =
+              snap != null &&
+              haversineDistanceMeters(
+                    snap.latitude,
+                    snap.longitude,
+                    loc.latitude,
+                    loc.longitude,
+                  ) <=
+                  loc.radiusMeters;
+          return GpsMapReferenceLocation(
+            id: loc.id,
+            name: loc.name,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            radiusMeters: loc.radiusMeters,
+            isActive: loc.isActive,
+            isMatched: matched,
+          );
+        })
+        .toList(growable: false);
+
+    final mapDevicePoint = snap != null
+        ? GpsMapDevicePoint(
+            latitude: snap.latitude,
+            longitude: snap.longitude,
+            accuracyMeters: snap.accuracyMeters,
+            isInsideRadius:
+                mapReferenceLocations.isEmpty ? null : inRadiusPreview,
+          )
+        : null;
+
     return Column(
       key: const Key('gps_attendance_panel'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1406,6 +1441,18 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   'Tekan tombol absensi untuk mengambil dan memvalidasi lokasi GPS di server.',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
+              if (mapDevicePoint != null || mapReferenceLocations.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                GpsLocationMapPreview(
+                  devicePosition: mapDevicePoint,
+                  referenceLocations: mapReferenceLocations,
+                  isLoading:
+                      _gpsAcquiring &&
+                      mapDevicePoint == null &&
+                      mapReferenceLocations.isEmpty,
+                  height: 210,
+                ),
+              ],
             ],
           ),
         ),

@@ -248,6 +248,10 @@ void main() {
       expect(find.byKey(const Key('qr_attendance_action_button')), findsNothing);
       expect(find.textContaining('Dalam radius Pos Utama'), findsOneWidget);
 
+      await tester.ensureVisible(
+        find.byKey(const Key('gps_attendance_action_button')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('gps_attendance_action_button')));
       await tester.pumpAndSettle();
 
@@ -329,6 +333,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('gps_attendance_action_button')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('gps_attendance_action_button')));
       await tester.pumpAndSettle();
       expect(gpsApi.gpsSubmitCalls, equals(0));
@@ -351,6 +359,10 @@ void main() {
           ],
           child: const MaterialApp(home: SecurityAbsenScreen()),
         ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.byKey(const Key('gps_attendance_action_button')),
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('gps_attendance_action_button')));

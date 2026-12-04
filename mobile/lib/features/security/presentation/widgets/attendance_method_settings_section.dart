@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:social_finance/core/theme/app_colors.dart';
 
+import '../../data/gps_location_service.dart';
 import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
+import 'gps_location_map_preview.dart';
 
 /// Management section for RT Attendance Method (QR vs GPS), RT GPS Accuracy
 /// threshold, and GPS Attendance Locations CRUD.
@@ -139,120 +141,20 @@ class _AttendanceMethodSettingsSectionState
   }
 
   Future<void> _openLocationDialog({SecurityGpsLocation? existing}) async {
-    final nameCtrl = TextEditingController(text: existing?.name ?? '');
-    final latCtrl = TextEditingController(
-      text: existing != null ? existing.latitude.toString() : '',
-    );
-    final lonCtrl = TextEditingController(
-      text: existing != null ? existing.longitude.toString() : '',
-    );
-    final radCtrl = TextEditingController(
-      text: (existing?.radiusMeters ?? 50).toString(),
-    );
-    bool isActive = existing?.isActive ?? true;
-
-    final ok = await showDialog<bool>(
+    final result = await showDialog<_GpsLocationFormResult>(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          title: Text(
-            existing == null ? 'Tambah Lokasi GPS' : 'Ubah Lokasi GPS',
-          ),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Nama Lokasi',
-                    hintText: 'Misal: Pos Keamanan Utama',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: latCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Latitude',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: lonCtrl,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                    signed: true,
-                  ),
-                  decoration: const InputDecoration(
-                    labelText: 'Longitude',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () async {
-                      try {
-                        final snap = await ref
-                            .read(gpsLocationServiceProvider)
-                            .getCurrentPosition();
-                        latCtrl.text = snap.latitude.toStringAsFixed(6);
-                        lonCtrl.text = snap.longitude.toStringAsFixed(6);
-                      } catch (e) {
-                        if (ctx.mounted) {
-                          ScaffoldMessenger.of(ctx).showSnackBar(
-                            SnackBar(content: Text(e.toString())),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.my_location, size: 16),
-                    label: const Text('Gunakan Lokasi Saat Ini'),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: radCtrl,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Radius (meter)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Lokasi Aktif'),
-                  value: isActive,
-                  onChanged: (v) => setDlg(() => isActive = v),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Simpan'),
-            ),
-          ],
-        ),
+      builder: (_) => _GpsLocationFormDialog(
+        existing: existing,
+        gpsService: ref.read(gpsLocationServiceProvider),
       ),
     );
-    if (ok != true || !mounted) return;
-    final lat = double.tryParse(latCtrl.text.trim());
-    final lon = double.tryParse(lonCtrl.text.trim());
-    final rad = int.tryParse(radCtrl.text.trim());
-    if (nameCtrl.text.trim().length < 2 ||
+    if (result == null || !mounted) return;
+    final nameVal = result.name;
+    final lat = result.latitude;
+    final lon = result.longitude;
+    final rad = result.radiusMeters;
+    final isActive = result.isActive;
+    if (nameVal.length < 2 ||
         lat == null ||
         lon == null ||
         rad == null ||
@@ -270,7 +172,7 @@ class _AttendanceMethodSettingsSectionState
       final api = ref.read(securityApiClientProvider);
       if (existing == null) {
         await api.createGpsLocation(
-          name: nameCtrl.text.trim(),
+          name: nameVal,
           latitude: lat,
           longitude: lon,
           radiusMeters: rad,
@@ -279,7 +181,7 @@ class _AttendanceMethodSettingsSectionState
       } else {
         await api.updateGpsLocation(
           existing.id,
-          name: nameCtrl.text.trim(),
+          name: nameVal,
           latitude: lat,
           longitude: lon,
           radiusMeters: rad,
@@ -471,6 +373,251 @@ class _AttendanceMethodSettingsSectionState
           ],
         ),
       ),
+    );
+  }
+}
+
+class _GpsLocationFormResult {
+  final String name;
+  final double? latitude;
+  final double? longitude;
+  final int? radiusMeters;
+  final bool isActive;
+
+  const _GpsLocationFormResult({
+    required this.name,
+    required this.latitude,
+    required this.longitude,
+    required this.radiusMeters,
+    required this.isActive,
+  });
+}
+
+class _GpsLocationFormDialog extends StatefulWidget {
+  final SecurityGpsLocation? existing;
+  final GpsLocationService gpsService;
+
+  const _GpsLocationFormDialog({
+    required this.existing,
+    required this.gpsService,
+  });
+
+  @override
+  State<_GpsLocationFormDialog> createState() => _GpsLocationFormDialogState();
+}
+
+class _GpsLocationFormDialogState extends State<_GpsLocationFormDialog> {
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _latCtrl;
+  late final TextEditingController _lonCtrl;
+  late final TextEditingController _radCtrl;
+  late bool _isActive;
+  bool _acquiringGps = false;
+  String? _gpsPreviewError;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.existing;
+    _nameCtrl = TextEditingController(text: existing?.name ?? '');
+    _latCtrl = TextEditingController(
+      text: existing != null ? existing.latitude.toString() : '',
+    );
+    _lonCtrl = TextEditingController(
+      text: existing != null ? existing.longitude.toString() : '',
+    );
+    _radCtrl = TextEditingController(
+      text: (existing?.radiusMeters ?? 50).toString(),
+    );
+    _isActive = existing?.isActive ?? true;
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _latCtrl.dispose();
+    _lonCtrl.dispose();
+    _radCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _acquireCurrentLocation() async {
+    setState(() {
+      _acquiringGps = true;
+      _gpsPreviewError = null;
+    });
+    try {
+      final snap = await widget.gpsService.getCurrentPosition();
+      if (!mounted) return;
+      setState(() {
+        _latCtrl.text = snap.latitude.toStringAsFixed(6);
+        _lonCtrl.text = snap.longitude.toStringAsFixed(6);
+        _acquiringGps = false;
+        _gpsPreviewError = null;
+      });
+    } on GpsLocationException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _acquiringGps = false;
+        _gpsPreviewError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _acquiringGps = false;
+        _gpsPreviewError = e.toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final parsedLat = double.tryParse(_latCtrl.text.trim());
+    final parsedLon = double.tryParse(_lonCtrl.text.trim());
+    final parsedRad = int.tryParse(_radCtrl.text.trim());
+    final hasValidPreview =
+        parsedLat != null &&
+        parsedLon != null &&
+        parsedLat.isFinite &&
+        parsedLon.isFinite &&
+        parsedLat >= -90 &&
+        parsedLat <= 90 &&
+        parsedLon >= -180 &&
+        parsedLon <= 180 &&
+        parsedRad != null &&
+        parsedRad > 0;
+
+    final previewLocations = hasValidPreview
+        ? [
+            GpsMapReferenceLocation(
+              id: widget.existing?.id ?? 'candidate',
+              name: _nameCtrl.text.trim().isEmpty
+                  ? 'Titik Lokasi GPS'
+                  : _nameCtrl.text.trim(),
+              latitude: parsedLat,
+              longitude: parsedLon,
+              radiusMeters: parsedRad,
+              isActive: _isActive,
+              isMatched: true,
+            ),
+          ]
+        : const <GpsMapReferenceLocation>[];
+
+    return AlertDialog(
+      title: Text(
+        widget.existing == null ? 'Tambah Lokasi GPS' : 'Ubah Lokasi GPS',
+      ),
+      content: SizedBox(
+        width: 340,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('gps_loc_name_field'),
+                controller: _nameCtrl,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  labelText: 'Nama Lokasi',
+                  hintText: 'Misal: Pos Keamanan Utama',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('gps_loc_lat_field'),
+                controller: _latCtrl,
+                onChanged: (_) => setState(() => _gpsPreviewError = null),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Latitude',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('gps_loc_lon_field'),
+                controller: _lonCtrl,
+                onChanged: (_) => setState(() => _gpsPreviewError = null),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Longitude',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  key: const Key('gps_loc_use_current_button'),
+                  onPressed: _acquiringGps ? null : _acquireCurrentLocation,
+                  icon: _acquiringGps
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.my_location, size: 16),
+                  label: Text(
+                    _acquiringGps
+                        ? 'Mengambil Lokasi...'
+                        : 'Gunakan Lokasi Saat Ini',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                key: const Key('gps_loc_radius_field'),
+                controller: _radCtrl,
+                onChanged: (_) => setState(() {}),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Radius (meter)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 12),
+              GpsLocationMapPreview(
+                referenceLocations: previewLocations,
+                isLoading: _acquiringGps,
+                errorMessage: _gpsPreviewError,
+                height: 185,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Lokasi Aktif'),
+                value: _isActive,
+                onChanged: (v) => setState(() => _isActive = v),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Batal'),
+        ),
+        ElevatedButton(
+          key: const Key('gps_loc_save_button'),
+          onPressed: () => Navigator.of(context).pop(
+            _GpsLocationFormResult(
+              name: _nameCtrl.text.trim(),
+              latitude: double.tryParse(_latCtrl.text.trim()),
+              longitude: double.tryParse(_lonCtrl.text.trim()),
+              radiusMeters: int.tryParse(_radCtrl.text.trim()),
+              isActive: _isActive,
+            ),
+          ),
+          child: const Text('Simpan'),
+        ),
+      ],
     );
   }
 }
