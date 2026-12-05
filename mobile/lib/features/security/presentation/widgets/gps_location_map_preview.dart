@@ -69,11 +69,12 @@ Uri buildGoogleMapsCoordinateUri(double latitude, double longitude) {
 /// Computes a sensible zoom level for a single reference point and radius
 /// so the map is neither zoomed too close nor too far out.
 double computeZoomForRadiusMeters(int radiusMeters) {
-  if (radiusMeters <= 35) return 18.0;
-  if (radiusMeters <= 75) return 17.2;
-  if (radiusMeters <= 150) return 16.4;
-  if (radiusMeters <= 350) return 15.4;
-  if (radiusMeters <= 800) return 14.3;
+  if (radiusMeters <= 20) return 18.5;
+  if (radiusMeters <= 50) return 17.6;
+  if (radiusMeters <= 100) return 17.0;
+  if (radiusMeters <= 200) return 16.2;
+  if (radiusMeters <= 400) return 15.3;
+  if (radiusMeters <= 900) return 14.2;
   if (radiusMeters <= 2000) return 13.0;
   return 11.8;
 }
@@ -424,34 +425,63 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
       markers.add(
         Marker(
           point: LatLng(loc.latitude, loc.longitude),
-          width: 120,
-          height: 60,
-          alignment: Alignment.topCenter,
-          child: Column(
+          width: 132,
+          height: 84,
+          // Alignment.center places the exact center (width/2, height/2) of this
+          // Marker box directly on LatLng(loc.latitude, loc.longitude) — matching
+          // CircleMarker's geographic center with 0.0px offset at every zoom level.
+          alignment: Alignment.center,
+          child: Stack(
             key: Key('gps_map_location_marker_${loc.id}'),
-            mainAxisSize: MainAxisSize.min,
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? Colors.black.withValues(alpha: 0.78)
-                      : Colors.white.withValues(alpha: 0.92),
-                  borderRadius: BorderRadius.circular(6),
-                  border: Border.all(color: pinColor, width: 1),
-                ),
-                child: Text(
-                  loc.name.isEmpty ? 'Lokasi GPS' : loc.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
-                    color: isDark ? Colors.white : Colors.black87,
+              // Floating label pill positioned above the center dot so it never
+              // shifts the geographic anchor point.
+              Positioned(
+                bottom: 52,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 124),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.black.withValues(alpha: 0.82)
+                        : Colors.white.withValues(alpha: 0.94),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: pinColor, width: 1),
+                  ),
+                  child: Text(
+                    loc.name.isEmpty ? 'Lokasi GPS' : loc.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? Colors.white : Colors.black87,
+                    ),
                   ),
                 ),
               ),
-              Icon(Icons.location_on, color: pinColor, size: 28),
+              // Exact center anchor dot placed at (0, 0) = LatLng(lat, lon).
+              Container(
+                key: Key('gps_map_location_center_dot_${loc.id}'),
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: pinColor,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 2.5),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.35),
+                      blurRadius: 4,
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -465,29 +495,35 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
       markers.add(
         Marker(
           point: LatLng(dev.latitude, dev.longitude),
-          width: 96,
-          height: 60,
+          width: 104,
+          height: 84,
           alignment: Alignment.center,
-          child: Column(
+          child: Stack(
             key: const Key('gps_map_device_marker'),
-            mainAxisSize: MainAxisSize.min,
+            clipBehavior: Clip.none,
+            alignment: Alignment.center,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: devColor,
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: const Text(
-                  'Posisi Anda',
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.white,
+              Positioned(
+                bottom: 56,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: devColor,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Text(
+                    'Posisi Anda',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ),
-              const SizedBox(height: 2),
               Container(
                 width: 22,
                 height: 22,

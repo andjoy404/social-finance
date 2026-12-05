@@ -7,6 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_finance/core/api/client.dart';
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
+import 'package:social_finance/core/theme/app_colors.dart';
+import 'package:social_finance/core/theme/app_spacing.dart';
+import 'package:social_finance/core/widgets/app_button.dart';
 import 'package:social_finance/features/security/data/gps_location_service.dart';
 import 'package:social_finance/features/security/data/security_api_client.dart';
 import 'package:social_finance/features/security/data/security_models.dart';
@@ -747,6 +750,177 @@ void main() {
         await tester.tap(find.byKey(const Key('gps_loc_save_button')));
         await tester.pumpAndSettle();
         expect(api.createCalls, equals(0));
+      },
+    );
+  });
+
+  group('Point 1 & Point 2 Regression — Geographic 10m Radius Centering & Standardized Buttons', () {
+    testWidgets(
+      '10m radius circle uses geographic meters and marker center dot aligns exactly at circle center (0px offset)',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 340,
+                child: GpsLocationMapPreview(
+                  tileProvider: _FakeTileProvider(),
+                  height: 220,
+                  referenceLocations: const [
+                    GpsMapReferenceLocation(
+                      id: 'pos-10m',
+                      name: 'Pos 10m',
+                      latitude: -6.200000,
+                      longitude: 106.816666,
+                      radiusMeters: 10,
+                      isMatched: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final circleLayer = tester.widget<CircleLayer>(find.byType(CircleLayer));
+        final markerLayer = tester.widget<MarkerLayer>(find.byType(MarkerLayer));
+        expect(circleLayer.circles.length, equals(1));
+        expect(markerLayer.markers.length, equals(1));
+
+        final circle = circleLayer.circles.first;
+        final marker = markerLayer.markers.first;
+
+        // Geographic meter mode & identical center LatLng
+        expect(circle.useRadiusInMeter, isTrue);
+        expect(circle.radius, equals(10.0));
+        expect(circle.point.latitude, equals(marker.point.latitude));
+        expect(circle.point.longitude, equals(marker.point.longitude));
+        expect(marker.alignment, equals(Alignment.center));
+        expect(computeZoomForRadiusMeters(10), equals(18.5));
+
+        // Rendered center dot must sit at the exact screen center of the map viewport
+        final mapCenter = tester.getCenter(find.byType(FlutterMap));
+        final dotCenter = tester.getCenter(
+          find.byKey(const Key('gps_map_location_center_dot_pos-10m')),
+        );
+        expect((dotCenter.dx - mapCenter.dx).abs(), lessThan(0.5));
+        expect((dotCenter.dy - mapCenter.dy).abs(), lessThan(0.5));
+
+        // Changing radius & coordinates updates circle and marker together
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 340,
+                child: GpsLocationMapPreview(
+                  tileProvider: _FakeTileProvider(),
+                  height: 220,
+                  referenceLocations: const [
+                    GpsMapReferenceLocation(
+                      id: 'pos-10m',
+                      name: 'Pos 10m',
+                      latitude: -6.205000,
+                      longitude: 106.820000,
+                      radiusMeters: 100,
+                      isMatched: true,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        final updatedCircle =
+            tester.widget<CircleLayer>(find.byType(CircleLayer)).circles.first;
+        final updatedMarker =
+            tester.widget<MarkerLayer>(find.byType(MarkerLayer)).markers.first;
+        expect(updatedCircle.useRadiusInMeter, isTrue);
+        expect(updatedCircle.radius, equals(100.0));
+        expect(updatedCircle.point.latitude, equals(-6.205000));
+        expect(updatedCircle.point.longitude, equals(106.820000));
+        expect(updatedCircle.point, equals(updatedMarker.point));
+      },
+    );
+
+    testWidgets(
+      'Batal (solid danger) and Simpan (solid success) buttons are 50:50 Expanded, 48px high, AppSpacing.md apart, Batal left / Simpan right',
+      (tester) async {
+        final api = _FakeManagerApiClient(
+          settings: const AttendanceMethodConfig(
+            rtId: 'rt-1',
+            activeMethod: 'gps',
+            maxGpsAccuracyMeters: 10,
+          ),
+          locations: const [],
+        );
+        final gps = _FakeGpsService();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: AttendanceMethodSettingsSection(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+
+        final cancelFinder = find.byKey(const Key('gps_loc_cancel_button'));
+        final saveFinder = find.byKey(const Key('gps_loc_save_button'));
+        expect(cancelFinder, findsOneWidget);
+        expect(saveFinder, findsOneWidget);
+
+        // Verify solid danger (red) & solid success (green) ElevatedButton styles
+        final cancelBtn = tester.widget<ElevatedButton>(cancelFinder);
+        final saveBtn = tester.widget<ElevatedButton>(saveFinder);
+        expect(
+          cancelBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          equals(AppColors.danger),
+        );
+        expect(
+          cancelBtn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          equals(Colors.white),
+        );
+        expect(
+          saveBtn.style?.backgroundColor?.resolve(<WidgetState>{}),
+          equals(AppColors.success),
+        );
+        expect(
+          saveBtn.style?.foregroundColor?.resolve(<WidgetState>{}),
+          equals(Colors.white),
+        );
+
+        // Verify AppButton variants & form size (48px)
+        final appButtons = tester.widgetList<AppButton>(find.byType(AppButton)).toList();
+        expect(appButtons.length, equals(2));
+        expect(appButtons[0].variant, equals(AppButtonVariant.danger));
+        expect(appButtons[0].size, equals(AppButtonSize.form));
+        expect(appButtons[1].variant, equals(AppButtonVariant.primary));
+        expect(appButtons[1].size, equals(AppButtonSize.form));
+
+        // Verify 50:50 equal widths, 48px height, Batal on left, Simpan on right, AppSpacing.md gap
+        final cancelRect = tester.getRect(cancelFinder);
+        final saveRect = tester.getRect(saveFinder);
+        expect(cancelRect.left, lessThan(saveRect.left));
+        expect((cancelRect.width - saveRect.width).abs(), lessThan(0.5));
+        expect(cancelRect.height, equals(48.0));
+        expect(saveRect.height, equals(48.0));
+        expect(
+          (saveRect.left - cancelRect.right - AppSpacing.md).abs(),
+          lessThan(0.5),
+        );
       },
     );
   });

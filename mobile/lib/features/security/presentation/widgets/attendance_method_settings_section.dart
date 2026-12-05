@@ -4,6 +4,8 @@ import 'package:latlong2/latlong.dart';
 
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
+import 'package:social_finance/core/theme/app_spacing.dart';
+import 'package:social_finance/core/widgets/app_button.dart';
 
 import '../../data/gps_location_service.dart';
 import '../../data/security_models.dart';
@@ -106,13 +108,28 @@ class _AttendanceMethodSettingsSectionState
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Simpan'),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton.danger(
+                  buttonKey: const Key('gps_accuracy_cancel_button'),
+                  text: 'Batal',
+                  size: AppButtonSize.form,
+                  fullWidth: true,
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: AppButton.primary(
+                  buttonKey: const Key('gps_accuracy_save_button'),
+                  text: 'Simpan',
+                  size: AppButtonSize.form,
+                  fullWidth: true,
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -661,23 +678,37 @@ class _GpsLocationFormDialogState extends State<_GpsLocationFormDialog> {
           ),
         ),
         actions: [
-          TextButton(
-            key: const Key('gps_loc_cancel_button'),
-            onPressed: _requestClose,
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            key: const Key('gps_loc_save_button'),
-            onPressed: () => Navigator.of(context).pop(
-              _GpsLocationFormResult(
-                name: _nameCtrl.text.trim(),
-                latitude: double.tryParse(_latCtrl.text.trim()),
-                longitude: double.tryParse(_lonCtrl.text.trim()),
-                radiusMeters: int.tryParse(_radCtrl.text.trim()),
-                isActive: _isActive,
+          Row(
+            key: const Key('gps_loc_action_buttons_row'),
+            children: [
+              Expanded(
+                child: AppButton.danger(
+                  buttonKey: const Key('gps_loc_cancel_button'),
+                  text: 'Batal',
+                  size: AppButtonSize.form,
+                  fullWidth: true,
+                  onPressed: _requestClose,
+                ),
               ),
-            ),
-            child: const Text('Simpan'),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: AppButton.primary(
+                  buttonKey: const Key('gps_loc_save_button'),
+                  text: 'Simpan',
+                  size: AppButtonSize.form,
+                  fullWidth: true,
+                  onPressed: () => Navigator.of(context).pop(
+                    _GpsLocationFormResult(
+                      name: _nameCtrl.text.trim(),
+                      latitude: double.tryParse(_latCtrl.text.trim()),
+                      longitude: double.tryParse(_lonCtrl.text.trim()),
+                      radiusMeters: int.tryParse(_radCtrl.text.trim()),
+                      isActive: _isActive,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
