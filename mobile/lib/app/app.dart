@@ -1072,6 +1072,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
             return '/home';
           }
           if (loc == '/home/security-guestbook' &&
+              jabatan != 'keamanan' &&
               !perms.contains('security.guest_book')) {
             return '/home';
           }

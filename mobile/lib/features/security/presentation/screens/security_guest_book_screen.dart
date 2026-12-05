@@ -6,10 +6,10 @@ import 'package:image_picker/image_picker.dart';
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/widgets/app_button.dart';
-import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import '../utils/guest_visit_duration.dart' as guest_duration;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import '../../data/security_api_client.dart';
 import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
@@ -31,6 +31,7 @@ class _SecurityGuestBookScreenState
   bool _loading = true;
   bool _refreshing = false;
   String? _error;
+  GuestBookAccessStatus? _accessStatus;
   List<GuestBookEntry> _entries = [];
   int _page = 1, _total = 0, _totalPages = 1;
   String _status = '';
@@ -46,6 +47,7 @@ class _SecurityGuestBookScreenState
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _ensureGuestTicker();
+      _guardedRefresh();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached ||
@@ -74,6 +76,45 @@ class _SecurityGuestBookScreenState
     }
   }
 
+  void _revokeAccessLocally(
+    String message, {
+    String reason = 'not_on_duty',
+    bool showNotice = true,
+  }) {
+    _guestTicker?.cancel();
+    _guestTicker = null;
+    final currentMethod = _accessStatus?.activeMethod ?? 'gps';
+    setState(() {
+      _entries = [];
+      _total = 0;
+      _totalPages = 1;
+      _error = null;
+      _loading = false;
+      _accessStatus = GuestBookAccessStatus(
+        activeMethod: currentMethod,
+        canAccess: false,
+        canWrite: false,
+        isOnDuty: false,
+        accessMode: 'denied',
+        reason: reason,
+        message: message.isNotEmpty
+            ? message
+            : 'Sesi jaga Anda telah berakhir. Akses Buku Tamu ditutup.',
+      );
+    });
+    if (showNotice && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            message.isNotEmpty
+                ? message
+                : 'Sesi jaga Anda telah berakhir. Akses Buku Tamu ditutup.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _load({int? page, bool isRefresh = false}) async {
     final targetPage = page ?? _page;
     if (!isRefresh) {
@@ -83,25 +124,61 @@ class _SecurityGuestBookScreenState
       });
     }
     try {
-      final result = await ref
-          .read(securityApiClientProvider)
-          .listManagerGuestBooks(
-            search: _search.text,
-            status: _status,
-            page: targetPage,
-          );
+      final api = ref.read(securityApiClientProvider);
+      final access = await api.fetchGuestBookAccess();
+      if (!mounted) return;
+      if (!access.canAccess) {
+        _guestTicker?.cancel();
+        _guestTicker = null;
+        setState(() {
+          _accessStatus = access;
+          _entries = [];
+          _total = 0;
+          _totalPages = 1;
+          _error = null;
+          _loading = false;
+        });
+        return;
+      }
+      final result = await api.listManagerGuestBooks(
+        search: _search.text,
+        status: _status,
+        page: targetPage,
+      );
       if (!mounted) {
         return;
       }
       final sorted = [...result.data]..sort(compareGuestBookChronological);
       setState(() {
+        _accessStatus = access;
         _entries = sorted;
         _total = result.total;
         _totalPages = result.totalPages;
         _page = targetPage;
+        _error = null;
         _loading = false;
       });
       _ensureGuestTicker();
+    } on SecurityApiException catch (e) {
+      if (!mounted) return;
+      if (e.isGuestBookAccessDenied) {
+        _revokeAccessLocally(
+          e.message,
+          reason: e.code ?? 'not_on_duty',
+          showNotice: isRefresh,
+        );
+        return;
+      }
+      if (isRefresh) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Gagal memuat ulang: $e')));
+      } else {
+        setState(() {
+          _error = e.toString();
+          _loading = false;
+        });
+      }
     } catch (e) {
       if (mounted) {
         if (isRefresh) {
@@ -139,6 +216,11 @@ class _SecurityGuestBookScreenState
   }
 
   Future<void> _detail(GuestBookEntry g) async {
+    final canCheckout =
+        _accessStatus?.canWrite == true &&
+        _accessStatus?.isOnDuty == true &&
+        g.checkedOutAt == null;
+    bool checkingOut = false;
     await showDialog<void>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -198,8 +280,55 @@ class _SecurityGuestBookScreenState
           actions: [
             AppButton.danger(
               text: 'Tutup',
-              onPressed: () => Navigator.pop(ctx),
+              onPressed: checkingOut ? null : () => Navigator.pop(ctx),
             ),
+            if (canCheckout)
+              ElevatedButton(
+                key: const Key('checkout_guest_book_button'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.success,
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: checkingOut
+                    ? null
+                    : () async {
+                        setD(() => checkingOut = true);
+                        try {
+                          await ref
+                              .read(securityApiClientProvider)
+                              .checkoutOfficerGuestBook(g.id);
+                          if (!ctx.mounted) return;
+                          Navigator.pop(ctx);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Tamu berhasil dicatat keluar.'),
+                            ),
+                          );
+                          await _load(page: 1);
+                        } on SecurityApiException catch (e) {
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          if (e.isGuestBookAccessDenied) {
+                            _revokeAccessLocally(
+                              e.message,
+                              reason: e.code ?? 'not_on_duty',
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(e.message)),
+                            );
+                          }
+                        } catch (e) {
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(e.toString())),
+                          );
+                        }
+                      },
+                child: Text(checkingOut ? 'Memproses...' : 'Catat Keluar'),
+              ),
           ],
         ),
       ),
@@ -306,12 +435,16 @@ class _SecurityGuestBookScreenState
   }
 
   Future<void> _openCreateGuestDialog() async {
-    final s = ref.read(posSessionProvider).session;
-    if (s == null) {
+    final isGpsActiveOfficer =
+        _accessStatus?.isGpsOfficer == true &&
+        _accessStatus?.canWrite == true &&
+        _accessStatus?.isOnDuty == true;
+    final s = isGpsActiveOfficer ? null : ref.read(posSessionProvider).session;
+    if (!isGpsActiveOfficer && s == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Perangkat belum dipasangkan sebagai POS. Silakan hubungkan perangkat terlebih dahulu.',
+            'Akses pencatatan Buku Tamu hanya tersedia saat aktif jaga (GPS) atau pada perangkat POS.',
           ),
         ),
       );
@@ -619,6 +752,16 @@ class _SecurityGuestBookScreenState
         photoKey = await ref
             .read(securityApiClientProvider)
             .uploadGuestBookPhoto(photoBytes, capturedPhoto!.name);
+      } on SecurityApiException catch (e) {
+        if (!mounted) return;
+        if (e.isGuestBookAccessDenied) {
+          _revokeAccessLocally(e.message, reason: e.code ?? 'not_on_duty');
+          return;
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Gagal mengunggah foto: $e')),
+        );
+        return;
       } catch (e) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -629,23 +772,43 @@ class _SecurityGuestBookScreenState
     }
 
     try {
-      await ref
-          .read(securityApiClientProvider)
-          .createPosGuestBook(
-            s,
-            guestName: nameCtrl.text,
-            phone: phoneCtrl.text,
-            purpose: purposeCtrl.text,
-            destinationLabel: destinationCtrl.text,
-            vehiclePlate: plateCtrl.text,
-            notes: combinedNotes,
-            photoKey: photoKey,
-          );
+      final api = ref.read(securityApiClientProvider);
+      if (isGpsActiveOfficer) {
+        await api.createOfficerGuestBook(
+          guestName: nameCtrl.text,
+          phone: phoneCtrl.text,
+          purpose: purposeCtrl.text,
+          destinationLabel: destinationCtrl.text,
+          vehiclePlate: plateCtrl.text,
+          notes: combinedNotes,
+          photoKey: photoKey,
+        );
+      } else {
+        await api.createPosGuestBook(
+          s!,
+          guestName: nameCtrl.text,
+          phone: phoneCtrl.text,
+          purpose: purposeCtrl.text,
+          destinationLabel: destinationCtrl.text,
+          vehiclePlate: plateCtrl.text,
+          notes: combinedNotes,
+          photoKey: photoKey,
+        );
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Data tamu berhasil dicatat.')),
       );
       await _load(page: 1);
+    } on SecurityApiException catch (e) {
+      if (!mounted) return;
+      if (e.isGuestBookAccessDenied) {
+        _revokeAccessLocally(e.message, reason: e.code ?? 'not_on_duty');
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -661,15 +824,14 @@ class _SecurityGuestBookScreenState
 
   @override
   Widget build(BuildContext context) {
-    final user = ref.watch(authRepositoryProvider)?.valueOrNull;
-    final role = user?['role']?.toString().toLowerCase() ?? '';
-    final title = (user?['app_title'] ?? user?['jabatan'] ?? '')
-        .toString()
-        .toLowerCase();
-    final isOfficer =
-        role == 'keamanan' ||
-        title.contains('keamanan') ||
-        title.contains('satpam');
+    // Only allow write actions when backend confirms active GPS duty.
+    final canCreateGuest =
+        !_loading &&
+        _accessStatus?.canAccess == true &&
+        _accessStatus?.canWrite == true &&
+        _accessStatus?.isOnDuty == true;
+    final isAccessBlocked =
+        !_loading && _accessStatus != null && !_accessStatus!.canAccess;
 
     return Scaffold(
       appBar: AppBar(
@@ -681,8 +843,9 @@ class _SecurityGuestBookScreenState
           ),
         ],
       ),
-      floatingActionButton: isOfficer
+      floatingActionButton: canCreateGuest
           ? FloatingActionButton.extended(
+              key: const Key('create_guest_book_fab'),
               onPressed: _openCreateGuestDialog,
               backgroundColor: AppColors.accent,
               foregroundColor: Colors.white,
@@ -690,7 +853,47 @@ class _SecurityGuestBookScreenState
               label: const Text('Catat Tamu'),
             )
           : null,
-      body: Column(
+      body: isAccessBlocked
+          ? Center(
+              key: const Key('guest_book_access_blocked'),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.lock_outline,
+                      size: 56,
+                      color: Colors.orange[700],
+                    ),
+                    const SizedBox(height: 16),
+                    const Text(
+                      'Akses Buku Tamu Tidak Tersedia',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                      ),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      _accessStatus!.message.isNotEmpty
+                          ? _accessStatus!.message
+                          : 'Anda belum aktif jaga. Silakan Check-In GPS terlebih dahulu.',
+                      style: TextStyle(fontSize: 13.5, color: Colors.grey[700]),
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () => _load(page: 1),
+                      icon: const Icon(Icons.refresh, size: 18),
+                      label: const Text('Periksa Ulang Status'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : Column(
         children: [
           Padding(
             padding: const EdgeInsets.all(12),

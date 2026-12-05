@@ -1173,3 +1173,43 @@ class GpsAttendanceResult {
     );
   }
 }
+
+class GuestBookAccessStatus {
+  final String activeMethod;
+  final bool canAccess;
+  final bool canWrite;
+  final bool isOnDuty;
+  final String accessMode; // 'manager' | 'gps_officer' | 'denied'
+  final String reason;
+  final String message;
+  final String? activeSessionId;
+
+  const GuestBookAccessStatus({
+    required this.activeMethod,
+    required this.canAccess,
+    required this.canWrite,
+    required this.isOnDuty,
+    required this.accessMode,
+    this.reason = '',
+    this.message = '',
+    this.activeSessionId,
+  });
+
+  bool get isGps => activeMethod == 'gps';
+  bool get isQrCode => activeMethod == 'qr_code';
+  bool get isGpsOfficer => accessMode == 'gps_officer';
+  bool get isManager => accessMode == 'manager';
+
+  factory GuestBookAccessStatus.fromJson(Map<String, dynamic> json) {
+    return GuestBookAccessStatus(
+      activeMethod: json['active_method']?.toString() ?? 'qr_code',
+      canAccess: json['can_access'] as bool? ?? false,
+      canWrite: json['can_write'] as bool? ?? false,
+      isOnDuty: json['is_on_duty'] as bool? ?? false,
+      accessMode: json['access_mode']?.toString() ?? 'denied',
+      reason: json['reason']?.toString() ?? '',
+      message: json['message']?.toString() ?? '',
+      activeSessionId: json['active_session_id']?.toString(),
+    );
+  }
+}

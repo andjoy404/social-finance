@@ -2608,11 +2608,11 @@ func (r *Repository) ListGuestBooks(ctx context.Context, rtID string, f GuestBoo
 	args = append(args, limit, offset)
 
 	q := fmt.Sprintf(`
-		SELECT g.id, g.rt_id, g.device_id, d.device_name, g.guest_name, g.phone,
+		SELECT g.id, g.rt_id, COALESCE(g.device_id::text, ''), COALESCE(d.device_name, 'Petugas Keamanan (GPS)'), g.guest_name, g.phone,
 		       g.purpose, g.host_household_id, g.destination_label, g.vehicle_plate, g.notes, g.photo_key,
 		       g.checked_in_at, g.checked_out_at, g.checkout_device_id, g.created_at, g.updated_at
 		FROM security_guest_books g
-		JOIN security_devices d ON d.id = g.device_id
+		LEFT JOIN security_devices d ON d.id = g.device_id
 		WHERE %s
 		ORDER BY g.checked_in_at ASC, g.id ASC
 		LIMIT $%d OFFSET $%d

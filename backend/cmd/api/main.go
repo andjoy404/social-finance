@@ -1360,8 +1360,12 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Post("/api/v1/security/devices/{id}/rotate-pairing", securityH.RotateDevicePairing)
 		r.Post("/api/v1/security/devices/{id}/revoke", securityH.RevokeDevice)
 
+		r.Get("/api/v1/security/guest-books/access", securityH.GetGuestBookAccess)
 		r.Get("/api/v1/security/guest-books", securityH.ListGuestBooksAdmin)
+		r.Post("/api/v1/security/guest-books", securityH.CreateGuestBookOfficer)
 		r.Post("/api/v1/security/guest-books/photos", securityH.UploadGuestBookPhoto)
+		r.Get("/api/v1/security/guest-books/{id}", securityH.GetGuestBookDetail)
+		r.Post("/api/v1/security/guest-books/{id}/checkout", securityH.CheckoutGuestBookOfficer)
 
 		// Patrol endpoints
 		r.Get("/api/v1/security/patrol/templates", securityH.ListPatrolTemplates)

@@ -136,6 +136,16 @@ class _PullToRefreshMockApi extends SecurityApiClient {
   }
 
   @override
+  Future<GuestBookAccessStatus> fetchGuestBookAccess() async =>
+      const GuestBookAccessStatus(
+        activeMethod: 'qr_code',
+        canAccess: true,
+        canWrite: false,
+        isOnDuty: false,
+        accessMode: 'manager',
+      );
+
+  @override
   Future<GuestBookPage> listManagerGuestBooks({
     String? search,
     int page = 1,

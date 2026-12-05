@@ -22,6 +22,13 @@ class SecurityApiException implements Exception {
       code == 'device_revoked' ||
       code == 'unauthorized';
 
+  bool get isGuestBookAccessDenied =>
+      statusCode == 403 ||
+      code == 'guest_book_duty_required' ||
+      code == 'guest_book_qr_mode_only' ||
+      code == 'guest_book_officer_required' ||
+      code == 'forbidden';
+
   @override
   String toString() => message;
 }
@@ -322,6 +329,76 @@ class SecurityApiClient {
       pairingToken: pairingToken,
       expiresAt: expiresAt,
     );
+  }
+
+  Future<GuestBookAccessStatus> fetchGuestBookAccess() async {
+    try {
+      final res = await apiClient.get('/api/v1/security/guest-books/access');
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookAccessStatus.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memeriksa status akses Buku Tamu');
+    }
+  }
+
+  Future<GuestBookEntry> fetchGuestBookDetail(String entryId) async {
+    try {
+      final res = await apiClient.get('/api/v1/security/guest-books/$entryId');
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat detail Buku Tamu');
+    }
+  }
+
+  Future<GuestBookEntry> createOfficerGuestBook({
+    required String guestName,
+    String? phone,
+    required String purpose,
+    required String destinationLabel,
+    String? hostHouseholdId,
+    String? vehiclePlate,
+    String? notes,
+    String? photoKey,
+  }) async {
+    try {
+      final res = await apiClient.post(
+        '/api/v1/security/guest-books',
+        data: {
+          'guest_name': guestName.trim(),
+          if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+          'purpose': purpose.trim(),
+          'destination_label': destinationLabel.trim(),
+          if (hostHouseholdId != null && hostHouseholdId.isNotEmpty)
+            'host_household_id': hostHouseholdId,
+          if (vehiclePlate != null && vehiclePlate.trim().isNotEmpty)
+            'vehicle_plate': vehiclePlate.trim(),
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+          if (photoKey != null && photoKey.trim().isNotEmpty)
+            'photo_key': photoKey.trim(),
+        },
+      );
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mencatat tamu masuk');
+    }
+  }
+
+  Future<GuestBookEntry> checkoutOfficerGuestBook(String entryId) async {
+    try {
+      final res = await apiClient.post(
+        '/api/v1/security/guest-books/$entryId/checkout',
+      );
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mencatat tamu keluar');
+    }
   }
 
   Future<GuestBookPage> listManagerGuestBooks({
