@@ -21,6 +21,15 @@ import 'package:social_finance/features/auth/presentation/widgets/gitops_login_b
 
 enum LoginMethod { email, phone }
 
+/// Ephemeral in-memory buffer preserving the user's typed password input across
+/// LoginScreen unmount/remount cycles (e.g., manual logout via Profil -> Keluar).
+///
+/// Security invariants:
+/// - Stored strictly in volatile RAM for the lifetime of the current app process.
+/// - NEVER persisted to SharedPreferences, FlutterSecureStorage, SQLite, files, or logs.
+/// - Immediately updated whenever the user edits or clears the password field.
+final loginPasswordDraftProvider = StateProvider<String>((ref) => '');
+
 /// Login screen that supports manual API URL entry, Email or Phone login,
 /// and "Ingat Saya" session persistence.
 class LoginScreen extends ConsumerStatefulWidget {
@@ -42,7 +51,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phoneController = TextEditingController();
   final _phoneFocus = FocusNode();
 
-  final _passwordController = TextEditingController();
+  late final TextEditingController _passwordController;
   final _passwordFocus = FocusNode();
 
   String _activeServerUrl = ApiConfig.effectiveDefaultBaseUrl;
@@ -62,6 +71,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _passwordController = TextEditingController(
+      text: ref.read(loginPasswordDraftProvider),
+    );
+    _passwordController.addListener(_syncPasswordDraft);
     // Load last remembered login details from preferences
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -137,8 +150,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     });
   }
 
+  void _syncPasswordDraft() {
+    final current = _passwordController.text;
+    if (ref.read(loginPasswordDraftProvider) != current) {
+      ref.read(loginPasswordDraftProvider.notifier).state = current;
+    }
+  }
+
   @override
   void dispose() {
+    _passwordController.removeListener(_syncPasswordDraft);
     _serverUrlController.dispose();
     _serverUrlFocus.dispose();
     _emailController.dispose();
@@ -164,7 +185,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       }
       await prefs.setRememberMe(value);
       if (!value) {
-        _passwordController.clear();
         _restoredLoginCredentials = null;
       }
       if (mounted) {
@@ -187,7 +207,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _invalidateRestoredCredentials() async {
     final credentials = _restoredLoginCredentials;
     if (credentials == null) return;
-    _passwordController.clear();
     if (mounted) {
       setState(() => _restoredLoginCredentials = null);
     }
@@ -206,9 +225,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   Future<void> _handleServerUrlChanged(String value) async {
     if (_serverUrlError != null) {
       setState(() => _serverUrlError = null);
-    }
-    if (_passwordController.text.isNotEmpty) {
-      _passwordController.clear();
     }
     final credentials = _restoredLoginCredentials;
     if (credentials != null &&
@@ -280,7 +296,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       await ref.read(authRepositoryProvider.notifier).changeServer(normalized);
       if (serverChanged) {
-        _passwordController.clear();
         _restoredLoginCredentials = null;
       }
       _serverUrlFocus.unfocus();
@@ -321,7 +336,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     try {
       await ref.read(authRepositoryProvider.notifier).changeServer(official);
       if (serverChanged) {
-        _passwordController.clear();
         _restoredLoginCredentials = null;
       }
       _serverUrlFocus.unfocus();
@@ -345,9 +359,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _handleIdentifierChanged(String value) async {
-    if (_passwordController.text.isNotEmpty) {
-      _passwordController.clear();
-    }
     final credentials = _restoredLoginCredentials;
     if (credentials == null) return;
     final isMatchingMethod =
@@ -698,7 +709,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           _loginMethod = LoginMethod.email;
                           _error = '';
                         });
-                        _passwordController.clear();
                         _invalidateRestoredCredentials();
                       }
                     },
@@ -742,7 +752,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           _loginMethod = LoginMethod.phone;
                           _error = '';
                         });
-                        _passwordController.clear();
                         _invalidateRestoredCredentials();
                       }
                     },

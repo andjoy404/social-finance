@@ -365,6 +365,31 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     return [];
   }
 
+  bool _canAccessKas(Map<String, dynamic>? user) {
+    if (user == null) return false;
+    final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
+    if (jabatan == 'anggota_rw' ||
+        jabatan == 'keamanan' ||
+        jabatan == 'kebersihan') {
+      return false;
+    }
+    final role = (user['role'] ?? '')
+        .toString()
+        .split('.')
+        .last
+        .trim()
+        .toLowerCase();
+    final isPengurus = user['role'] == AppRole.pengurus || role == 'pengurus';
+    final isAnggotaRT =
+        jabatan == 'anggota_rt' || (jabatan == 'anggota' && isPengurus);
+    if (isAnggotaRT) return false;
+    if (!isAllowedRT(user)) return false;
+    if (isHumasUser(user)) {
+      return _getEffectiveRwId(user).isNotEmpty;
+    }
+    return true;
+  }
+
   List<_NavRoute> _getBottomNavTabs(Map<String, dynamic>? user) {
     final jabatan = (user?['jabatan'] ?? '').toString().trim().toLowerCase();
     if (jabatan == 'anggota_rw') {
@@ -385,14 +410,22 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     }
 
     final canKeuangan = _canAccessKeuangan(user);
+    final canKas = _canAccessKas(user);
     final canIuran = _canAccessIuran(user);
 
-    return [
+    final tabs = <_NavRoute>[
       _homeTab,
       if (canKeuangan) _keuanganTab,
-      if (canIuran) _iuranTab,
+      if (canKas) _kasTab,
       _menuTab,
     ];
+    if (canIuran) {
+      // Place Iuran at the visual center slot of Static Main Menu
+      // (e.g. index 2 of 5: Beranda | Keuangan | Iuran | Kas | Menu,
+      //  or index 1 of 3: Beranda | Iuran | Menu).
+      tabs.insert(tabs.length ~/ 2, _iuranTab);
+    }
+    return tabs;
   }
 
   List<_NavRoute> _getCollapsedTabs(Map<String, dynamic>? user) {
@@ -437,9 +470,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final canPaket = _canAccessPaket(user);
     final canNotifikasi = _canAccessNotifikasi(user);
     final rwMemberships = _getValidRWMemberships(user);
-    final canKas = isHumasUser(user)
-        ? _getEffectiveRwId(user).isNotEmpty
-        : true;
 
     if (isAllowedRT(user)) {
       final canLokasiDana = _canAccessLokasiDana(user);
@@ -448,7 +478,6 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           jabatan == 'keamanan' ||
           jabatan == 'ketua';
       return [
-        if (canKas) _kasTab,
         if (canLokasiDana) _lokasiTab,
         _wargaTab,
         if (rwMemberships.isNotEmpty) _rwDataTab,
@@ -906,42 +935,57 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
           onSelectTab: (index) => _onTabTapped(drawerTabs, index, context),
         ),
         bottomNavigationBar: BottomAppBar(
+          key: const Key('static-main-menu-bar'),
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceAround,
-            children: List.generate(bottomNavTabs.length, (index) {
-              final tab = bottomNavTabs[index];
-              final isMenu = tab == _menuTab;
-              final isSelected = isMenu
-                  ? isCollapsedActive
-                  : (bottomMatch == index);
-              final showBadge = isMenu ? hasMenuBadge : tabHasBadge(tab.path);
-              final badgeKey = isMenu
-                  ? const Key('menu-aggregate-unread-dot')
-                  : tabBadgeKey(tab.path);
-              return Expanded(
-                child: _NavRailItem(
-                  key: Key('nav-item-${tab.label.toLowerCase()}'),
-                  tab: tab,
-                  isSelected: isSelected,
-                  showBadge: showBadge,
-                  badgeKey: badgeKey,
-                  onTap: () {
-                    if (isMenu) {
-                      _showCollapsedMenuGrid(
-                        context,
-                        collapsedTabs,
-                        collapsedMatch,
-                        tabHasBadge,
-                        tabBadgeKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (int rowStart = 0; rowStart < bottomNavTabs.length; rowStart += 5)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: List.generate(
+                    (bottomNavTabs.length - rowStart) >= 5
+                        ? 5
+                        : (bottomNavTabs.length - rowStart),
+                    (offset) {
+                      final index = rowStart + offset;
+                      final tab = bottomNavTabs[index];
+                      final isMenu = tab == _menuTab;
+                      final isSelected = isMenu
+                          ? isCollapsedActive
+                          : (bottomMatch == index);
+                      final showBadge = isMenu
+                          ? hasMenuBadge
+                          : tabHasBadge(tab.path);
+                      final badgeKey = isMenu
+                          ? const Key('menu-aggregate-unread-dot')
+                          : tabBadgeKey(tab.path);
+                      return Expanded(
+                        child: _NavRailItem(
+                          key: Key('nav-item-${tab.label.toLowerCase()}'),
+                          tab: tab,
+                          isSelected: isSelected,
+                          showBadge: showBadge,
+                          badgeKey: badgeKey,
+                          onTap: () {
+                            if (isMenu) {
+                              _showCollapsedMenuGrid(
+                                context,
+                                collapsedTabs,
+                                collapsedMatch,
+                                tabHasBadge,
+                                tabBadgeKey,
+                              );
+                            } else {
+                              _onTabTapped(bottomNavTabs, index, context);
+                            }
+                          },
+                        ),
                       );
-                    } else {
-                      _onTabTapped(bottomNavTabs, index, context);
-                    }
-                  },
+                    },
+                  ),
                 ),
-              );
-            }),
+            ],
           ),
         ),
       ),
@@ -1532,17 +1576,18 @@ class _CollapsedMenuGridSheet extends StatelessWidget {
             const Divider(height: 1),
             Flexible(
               child: GridView.builder(
+                key: const Key('collapsed-menu-grid'),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
+                  horizontal: 10,
                   vertical: 12,
                 ),
                 shrinkWrap: true,
                 physics: const BouncingScrollPhysics(),
                 gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 4,
+                  crossAxisCount: 5,
                   mainAxisSpacing: 10,
-                  crossAxisSpacing: 8,
-                  childAspectRatio: 0.82,
+                  crossAxisSpacing: 4,
+                  childAspectRatio: 0.68,
                 ),
                 itemCount: collapsedTabs.length,
                 itemBuilder: (context, index) {
@@ -1596,7 +1641,7 @@ class _CollapsedGridItem extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         child: Container(
           key: Key('nav-item-${tab.label.toLowerCase()}'),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
           decoration: BoxDecoration(
             color: isSelected ? AppColors.hoverTint : Colors.transparent,
             borderRadius: BorderRadius.circular(12),
@@ -1615,8 +1660,8 @@ class _CollapsedGridItem extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: [
                   Container(
-                    width: 44,
-                    height: 44,
+                    width: 42,
+                    height: 42,
                     decoration: BoxDecoration(
                       color: isSelected
                           ? AppColors.seed.withValues(alpha: 0.12)
@@ -1626,7 +1671,7 @@ class _CollapsedGridItem extends StatelessWidget {
                     ),
                     child: Icon(
                       isSelected ? tab.activeIcon : tab.icon,
-                      size: 24,
+                      size: 22,
                       color: iconColor,
                     ),
                   ),
@@ -1650,7 +1695,7 @@ class _CollapsedGridItem extends StatelessWidget {
                     ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 5),
               Text(
                 tab.label,
                 maxLines: 2,
@@ -1659,7 +1704,7 @@ class _CollapsedGridItem extends StatelessWidget {
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: textColor,
                   fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                  fontSize: 11,
+                  fontSize: 10.5,
                   height: 1.15,
                 ),
               ),
