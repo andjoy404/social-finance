@@ -6,6 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/widgets/app_button.dart';
+import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import '../utils/guest_visit_duration.dart' as guest_duration;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -835,7 +836,9 @@ class _SecurityGuestBookScreenState
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Buku Tamu'),
+        automaticallyImplyLeading: false,
+        centerTitle: false,
+        title: const MenuAppBarTitle(title: 'Buku Tamu'),
         actions: [
           IconButton(
             onPressed: () => _load(page: 1),

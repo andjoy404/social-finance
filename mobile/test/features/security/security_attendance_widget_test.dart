@@ -401,6 +401,10 @@ void main() {
                 builder: (context, state) => const Text('Halaman Paket'),
               ),
               GoRoute(
+                path: '/home/security-guestbook',
+                builder: (context, state) => const Text('Halaman Buku Tamu'),
+              ),
+              GoRoute(
                 path: '/home/profile',
                 builder: (context, state) => const Text('Halaman Profil'),
               ),
@@ -425,21 +429,30 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Fixed bottom nav contains Beranda and Menu
-      expect(find.byKey(const Key('nav-item-beranda')), findsOneWidget);
+      // Keamanan bottom nav: exact 5 primary destinations (no Beranda)
+      expect(find.byKey(const Key('nav-item-beranda')), findsNothing);
+      expect(find.byKey(const Key('nav-item-patroli')), findsOneWidget);
+      expect(find.byKey(const Key('nav-item-absensi')), findsOneWidget);
+      expect(find.byKey(const Key('nav-item-sampah')), findsOneWidget);
+      expect(find.byKey(const Key('nav-item-buku tamu')), findsOneWidget);
       expect(find.byKey(const Key('nav-item-menu')), findsOneWidget);
 
-      // Open collapsed menu grid
+      // Navigate directly to Buku Tamu via primary destination
+      await tester.tap(find.byKey(const Key('nav-item-buku tamu')));
+      await tester.pumpAndSettle();
+      expect(find.text('Halaman Buku Tamu'), findsOneWidget);
+
+      // Open collapsed menu grid (secondary items only: Warga, Paket, Profil)
       await tester.tap(find.byKey(const Key('nav-item-menu')));
       await tester.pumpAndSettle();
 
       expect(find.text('Warga'), findsOneWidget);
-      expect(find.text('Absensi'), findsOneWidget);
-      expect(find.text('Patroli'), findsOneWidget);
-      expect(find.text('Sampah'), findsOneWidget);
       expect(find.text('Paket'), findsOneWidget);
       expect(find.text('Profil'), findsOneWidget);
 
+      // Close sheet and tap Patroli primary destination
+      await tester.tap(find.text('Warga'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('nav-item-patroli')));
       await tester.pumpAndSettle();
       expect(find.text('Halaman Patroli'), findsOneWidget);
@@ -474,7 +487,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Absensi Keamanan'), findsOneWidget);
+      expect(find.text('ABSENSI'), findsOneWidget);
       expect(find.textContaining('Shift Malam · 2026-11-12'), findsOneWidget);
       expect(find.text('Scan QR untuk Check-In'), findsOneWidget);
       expect(find.text('Permintaan Tukar Shift'), findsOneWidget);

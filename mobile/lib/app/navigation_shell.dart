@@ -371,6 +371,19 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
       return [_rwDataTab, _notifikasiTab, _profileTab];
     }
 
+    // Petugas Keamanan: 5 primary destinations in exact order (no Beranda).
+    // Patroli is the default landing page; Buku Tamu is a primary destination
+    // governed by backend GPS active-duty authorization.
+    if (jabatan == 'keamanan') {
+      return [
+        _patroliTab,
+        _keamananAbsenTab,
+        _keamananSampahTab,
+        _securityGuestBookTab,
+        _menuTab,
+      ];
+    }
+
     final canKeuangan = _canAccessKeuangan(user);
     final canIuran = _canAccessIuran(user);
 
@@ -398,14 +411,12 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final isAnggotaRT =
         jabatan == 'anggota_rt' || (jabatan == 'anggota' && isPengurus);
 
-    // Petugas Keamanan: strictly 6 menus: Warga, Absensi, Patroli, Paket, Sampah, Profil.
+    // Petugas Keamanan: secondary items inside Menu sheet (Patroli, Absensi,
+    // Sampah, and Buku Tamu are primary bottom navigation destinations).
     if (jabatan == 'keamanan') {
       return [
         _wargaTab,
-        _keamananAbsenTab,
-        _patroliTab,
         _paketTab,
-        _keamananSampahTab,
         _profileTab,
       ];
     }

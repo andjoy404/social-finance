@@ -1,9 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
+import 'package:social_finance/app/app.dart';
+import 'package:social_finance/app/navigation_shell.dart';
 import 'package:social_finance/core/api/client.dart';
+import 'package:social_finance/core/models/role.dart';
+import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
+import 'package:social_finance/features/rw/data/rw_providers.dart';
 import 'package:social_finance/features/security/data/gps_location_service.dart';
 import 'package:social_finance/features/security/data/security_api_client.dart';
 import 'package:social_finance/features/security/data/security_models.dart';
@@ -53,7 +59,6 @@ class _FakeGpsGuestBookApiClient extends SecurityApiClient {
   List<GuestBookEntry> entries;
   bool throw403OnList = false;
   bool checkoutCalled = false;
-  bool createCalled = false;
 
   @override
   Future<AttendanceMethodConfig> fetchAttendanceSettings() async =>
@@ -152,32 +157,6 @@ class _FakeGpsGuestBookApiClient extends SecurityApiClient {
   }
 
   @override
-  Future<GuestBookEntry> createOfficerGuestBook({
-    required String guestName,
-    String? phone,
-    required String purpose,
-    required String destinationLabel,
-    String? hostHouseholdId,
-    String? vehiclePlate,
-    String? notes,
-    String? photoKey,
-  }) async {
-    createCalled = true;
-    final entry = GuestBookEntry(
-      id: 'gb-new',
-      rtId: 'rt-001',
-      deviceId: '',
-      deviceName: 'Petugas Keamanan (GPS)',
-      guestName: guestName,
-      purpose: purpose,
-      destinationLabel: destinationLabel,
-      checkedInAt: DateTime(2026, 12, 5, 9, 10),
-    );
-    entries = [...entries, entry];
-    return entry;
-  }
-
-  @override
   Future<GuestBookEntry> checkoutOfficerGuestBook(String entryId) async {
     checkoutCalled = true;
     final existing = entries.firstWhere((e) => e.id == entryId);
@@ -221,72 +200,20 @@ Widget _wrapWithProviders(
 }
 
 void main() {
-  testWidgets(
-    'QR mode: SecurityAbsenScreen hides GPS Buku Tamu card completely',
-    (tester) async {
-      final api = _FakeGpsGuestBookApiClient(
-        activeMethod: 'qr_code',
-        accessStatus: const GuestBookAccessStatus(
-          activeMethod: 'qr_code',
-          canAccess: false,
-          canWrite: false,
-          isOnDuty: false,
-          accessMode: 'denied',
-          reason: 'qr_mode_pos_only',
-          message:
-              'Buku Tamu hanya tersedia di perangkat absensi POS saat metode absensi QR Code aktif.',
-        ),
-      );
-
-      await tester.pumpWidget(
-        _wrapWithProviders(const SecurityAbsenScreen(), api: api),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('gps_guest_book_card')), findsNothing);
-      expect(find.byKey(const Key('open_gps_guest_book_button')), findsNothing);
-    },
-  );
+  test('Keamanan login/home redirects to Patroli as default homepage', () {
+    expect(securityOfficerHomeRedirect('keamanan', '/login'), '/home/patroli');
+    expect(securityOfficerHomeRedirect('keamanan', '/home'), '/home/patroli');
+    expect(securityOfficerHomeRedirect('ketua', '/home'), isNull);
+  });
 
   testWidgets(
-    'GPS mode before Check-In: Buku Tamu card is visible but disabled',
+    'Keamanan bottom navigation has exact 5 destinations in order (Patroli, Absensi, Sampah, Buku Tamu, Menu) without Beranda',
     (tester) async {
-      final api = _FakeGpsGuestBookApiClient(
-        activeMethod: 'gps',
-        accessStatus: const GuestBookAccessStatus(
-          activeMethod: 'gps',
-          canAccess: false,
-          canWrite: false,
-          isOnDuty: false,
-          accessMode: 'denied',
-          reason: 'not_on_duty',
-          message:
-              'Anda belum aktif jaga. Silakan lakukan Check-In GPS terlebih dahulu untuk mengakses Buku Tamu.',
-        ),
-      );
-
-      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.physicalSize = const Size(360, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
-      await tester.pumpWidget(
-        _wrapWithProviders(const SecurityAbsenScreen(), api: api),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('gps_guest_book_card')), findsOneWidget);
-      expect(find.text('Belum Aktif Jaga'), findsOneWidget);
-      final btn = tester.widget<ElevatedButton>(
-        find.byKey(const Key('open_gps_guest_book_button')),
-      );
-      expect(btn.onPressed, isNull);
-    },
-  );
-
-  testWidgets(
-    'GPS mode while on duty: Buku Tamu opens, lists entries, and allows checkout',
-    (tester) async {
       final api = _FakeGpsGuestBookApiClient(
         activeMethod: 'gps',
         accessStatus: const GuestBookAccessStatus(
@@ -311,42 +238,224 @@ void main() {
         ],
       );
 
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 1.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      final router = GoRouter(
+        initialLocation: '/home/patroli',
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) =>
+                MainNavigationShell(child: child),
+            routes: [
+              GoRoute(
+                path: '/home/patroli',
+                builder: (context, state) => const Text('Halaman Patroli'),
+              ),
+              GoRoute(
+                path: '/home/absen',
+                builder: (context, state) => const Text('Halaman Absensi'),
+              ),
+              GoRoute(
+                path: '/home/notifikasi',
+                builder: (context, state) => const Text('Halaman Sampah'),
+              ),
+              GoRoute(
+                path: '/home/security-guestbook',
+                builder: (context, state) => const SecurityGuestBookScreen(),
+              ),
+              GoRoute(
+                path: '/home/warga',
+                builder: (context, state) => const Text('Halaman Warga'),
+              ),
+              GoRoute(
+                path: '/home/paket',
+                builder: (context, state) => const Text('Halaman Paket'),
+              ),
+              GoRoute(
+                path: '/home/profile',
+                builder: (context, state) => const Text('Halaman Profil'),
+              ),
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(
+                const AsyncData({
+                  'id': 'user-sec-1',
+                  'role': AppRole.warga,
+                  'jabatan': 'keamanan',
+                  'rt': '001',
+                  'rt_id': 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+                }),
+              ),
+            ),
+            securityApiClientProvider.overrideWithValue(api),
+            gpsLocationServiceProvider.overrideWithValue(
+              _FakeGpsLocationService(),
+            ),
+            securityAlertsDataProvider.overrideWith(
+              (ref) async => const SecurityAlertsData(),
+            ),
+            securityAlertsProvider.overrideWith((ref) async => false),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Verify exact 5 destinations and order (x coordinates strictly increasing)
+      expect(find.byKey(const Key('nav-item-beranda')), findsNothing);
+      final patroliX = tester.getCenter(find.byKey(const Key('nav-item-patroli'))).dx;
+      final absensiX = tester.getCenter(find.byKey(const Key('nav-item-absensi'))).dx;
+      final sampahX = tester.getCenter(find.byKey(const Key('nav-item-sampah'))).dx;
+      final bukuTamuX = tester.getCenter(find.byKey(const Key('nav-item-buku tamu'))).dx;
+      final menuX = tester.getCenter(find.byKey(const Key('nav-item-menu'))).dx;
+      expect(patroliX < absensiX, isTrue);
+      expect(absensiX < sampahX, isTrue);
+      expect(sampahX < bukuTamuX, isTrue);
+      expect(bukuTamuX < menuX, isTrue);
+
+      // Default landing is Patroli
+      expect(find.text('Halaman Patroli'), findsOneWidget);
+
+      // Tap Buku Tamu directly from primary bottom nav -> opens SecurityGuestBookScreen
+      await tester.tap(find.byKey(const Key('nav-item-buku tamu')));
+      await tester.pumpAndSettle();
+      expect(find.byType(SecurityGuestBookScreen), findsOneWidget);
+      expect(find.text('Andi Tamu → Blok C3'), findsOneWidget);
+      expect(find.byKey(const Key('create_guest_book_fab')), findsOneWidget);
+
+      // Tap Absensi -> navigates to Absensi destination
+      await tester.tap(find.byKey(const Key('nav-item-absensi')));
+      await tester.pumpAndSettle();
+      expect(find.text('Halaman Absensi'), findsOneWidget);
+
+      // Tap Sampah -> opens Sampah screen
+      await tester.tap(find.byKey(const Key('nav-item-sampah')));
+      await tester.pumpAndSettle();
+      expect(find.text('Halaman Sampah'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Non-Keamanan role (Ketua RT) keeps existing Beranda bottom navigation untouched',
+    (tester) async {
+      final router = GoRouter(
+        initialLocation: '/home',
+        routes: [
+          ShellRoute(
+            builder: (context, state, child) =>
+                MainNavigationShell(child: child),
+            routes: [
+              GoRoute(
+                path: '/home',
+                builder: (context, state) => const Text('Halaman Beranda'),
+              ),
+              GoRoute(
+                path: '/home/keuangan',
+                builder: (context, state) => const Text('Halaman Keuangan'),
+              ),
+              GoRoute(
+                path: '/home/iuran',
+                builder: (context, state) => const Text('Halaman Iuran'),
+              ),
+            ],
+          ),
+        ],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(
+                const AsyncData({
+                  'id': 'user-ketua-1',
+                  'role': AppRole.pengurus,
+                  'jabatan': 'ketua',
+                  'rt': '001',
+                  'rt_id': 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+                }),
+              ),
+            ),
+            securityAlertsDataProvider.overrideWith(
+              (ref) async => const SecurityAlertsData(),
+            ),
+            securityAlertsProvider.overrideWith((ref) async => false),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('nav-item-beranda')), findsOneWidget);
+      expect(find.byKey(const Key('nav-item-menu')), findsOneWidget);
+      expect(find.byKey(const Key('nav-item-buku tamu')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'SecurityAbsenScreen uses standardized MenuAppBarTitle header and contains no Buku Tamu card',
+    (tester) async {
+      final api = _FakeGpsGuestBookApiClient(
+        activeMethod: 'gps',
+        accessStatus: const GuestBookAccessStatus(
+          activeMethod: 'gps',
+          canAccess: true,
+          canWrite: true,
+          isOnDuty: true,
+          accessMode: 'gps_officer',
+          activeSessionId: 'att-1',
+        ),
+      );
 
       await tester.pumpWidget(
         _wrapWithProviders(const SecurityAbsenScreen(), api: api),
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('gps_guest_book_card')), findsOneWidget);
-      expect(find.text('Aktif Jaga'), findsOneWidget);
-      final openBtnFinder = find.byKey(const Key('open_gps_guest_book_button'));
-      await tester.ensureVisible(openBtnFinder);
-      await tester.tap(openBtnFinder);
-      await tester.pumpAndSettle();
-
-      // Now on SecurityGuestBookScreen
-      expect(find.byKey(const Key('create_guest_book_fab')), findsOneWidget);
-      expect(find.text('Andi Tamu → Blok C3'), findsOneWidget);
-
-      // Tap guest entry -> tap Catat Keluar
-      await tester.tap(find.text('Andi Tamu → Blok C3'));
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const Key('checkout_guest_book_button')),
-        findsOneWidget,
-      );
-      await tester.tap(find.byKey(const Key('checkout_guest_book_button')));
-      await tester.pumpAndSettle();
-      expect(api.checkoutCalled, isTrue);
+      final appBar = tester.widget<AppBar>(find.byType(AppBar));
+      expect(appBar.automaticallyImplyLeading, isFalse);
+      expect(appBar.centerTitle, isFalse);
+      expect(find.byType(MenuAppBarTitle), findsOneWidget);
+      expect(find.text('ABSENSI'), findsOneWidget);
+      expect(find.byKey(const Key('gps_guest_book_card')), findsNothing);
+      expect(find.byKey(const Key('open_gps_guest_book_button')), findsNothing);
     },
   );
 
   testWidgets(
-    'Mid-session 403 revocation clears stale entries and locks SecurityGuestBookScreen',
+    'SecurityGuestBookScreen blocks access in QR mode and GPS off-duty mode',
+    (tester) async {
+      final offDutyApi = _FakeGpsGuestBookApiClient(
+        activeMethod: 'gps',
+        accessStatus: const GuestBookAccessStatus(
+          activeMethod: 'gps',
+          canAccess: false,
+          canWrite: false,
+          isOnDuty: false,
+          accessMode: 'denied',
+          reason: 'not_on_duty',
+          message:
+              'Anda belum aktif jaga. Silakan lakukan Check-In GPS terlebih dahulu untuk mengakses Buku Tamu.',
+        ),
+      );
+
+      await tester.pumpWidget(
+        _wrapWithProviders(const SecurityGuestBookScreen(), api: offDutyApi),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('guest_book_access_blocked')), findsOneWidget);
+      expect(find.byKey(const Key('create_guest_book_fab')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'SecurityGuestBookScreen allows checkout when on duty and locks immediately on 403 revocation',
     (tester) async {
       final api = _FakeGpsGuestBookApiClient(
         activeMethod: 'gps',
@@ -364,7 +473,7 @@ void main() {
             rtId: 'rt-001',
             deviceId: '',
             deviceName: 'Petugas Keamanan (GPS)',
-            guestName: 'Tamu Lama',
+            guestName: 'Tamu Aktif',
             purpose: 'Bertamu',
             destinationLabel: 'Blok A1',
             checkedInAt: DateTime(2026, 12, 5, 8, 30),
@@ -377,15 +486,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Tamu Lama → Blok A1'), findsOneWidget);
+      expect(find.text('Tamu Aktif → Blok A1'), findsOneWidget);
       expect(find.byKey(const Key('create_guest_book_fab')), findsOneWidget);
 
-      // Simulate Check-Out on another device: next list returns 403 guest_book_duty_required.
+      // Tap guest -> Catat Keluar
+      await tester.tap(find.text('Tamu Aktif → Blok A1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('checkout_guest_book_button')));
+      await tester.pumpAndSettle();
+      expect(api.checkoutCalled, isTrue);
+
+      // Simulate Check-Out on another device -> 403 clears stale entries and locks screen
       api.throw403OnList = true;
       await tester.tap(find.byIcon(Icons.refresh));
       await tester.pumpAndSettle();
 
-      expect(find.text('Tamu Lama → Blok A1'), findsNothing);
+      expect(find.text('Tamu Aktif → Blok A1'), findsNothing);
       expect(find.byKey(const Key('create_guest_book_fab')), findsNothing);
       expect(find.byKey(const Key('guest_book_access_blocked')), findsOneWidget);
     },

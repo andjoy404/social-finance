@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
+import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 
 import '../../data/gps_location_service.dart';
@@ -15,7 +16,6 @@ import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
 import '../widgets/attendance_status_badge.dart';
 import '../widgets/gps_location_map_preview.dart';
-import 'security_guest_book_screen.dart';
 import 'security_qr_scanner_screen.dart';
 
 class SecurityAbsenScreen extends ConsumerStatefulWidget {
@@ -27,14 +27,13 @@ class SecurityAbsenScreen extends ConsumerStatefulWidget {
 }
 
 class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+    with SingleTickerProviderStateMixin {
   late final TabController _tabController;
   bool _loading = true;
   String? _error;
 
   OfficerAttendanceOverview? _overview;
   AttendanceMethodConfig? _attendanceSettings;
-  GuestBookAccessStatus? _guestBookAccess;
   List<SecurityGpsLocation> _activeGpsLocations = [];
   GpsPositionSnapshot? _gpsSnapshot;
   GpsLocationException? _gpsError;
@@ -46,39 +45,14 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed &&
-        _attendanceSettings?.isGps == true &&
-        !_loading) {
-      _refreshGuestBookAccess();
-    }
-  }
-
-  @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
-  }
-
-  Future<void> _refreshGuestBookAccess() async {
-    try {
-      final access = await ref
-          .read(securityApiClientProvider)
-          .fetchGuestBookAccess();
-      if (!mounted) return;
-      setState(() => _guestBookAccess = access);
-    } catch (_) {
-      // Keep fail-closed state if backend cannot verify duty status.
-      if (!mounted) return;
-      setState(() => _guestBookAccess = null);
-    }
   }
 
   Future<void> _loadData() async {
@@ -98,20 +72,13 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
       ]);
       final settings = results[0] as AttendanceMethodConfig;
       List<SecurityGpsLocation> gpsLocs = [];
-      GuestBookAccessStatus? guestBookAccess;
       if (settings.isGps) {
         gpsLocs = await api.listGpsLocations(activeOnly: true);
-        try {
-          guestBookAccess = await api.fetchGuestBookAccess();
-        } catch (_) {
-          guestBookAccess = null;
-        }
       }
       if (!mounted) return;
       setState(() {
         _attendanceSettings = settings;
         _activeGpsLocations = gpsLocs;
-        _guestBookAccess = guestBookAccess;
         _overview = results[1] as OfficerAttendanceOverview;
         _swaps = results[2] as List<ShiftSwap>;
         _corrections = results[3] as List<AttendanceCorrection>;
@@ -786,14 +753,22 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final currentUserId =
         ref.watch(authRepositoryProvider)?.valueOrNull?['id']?.toString() ?? '';
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Absensi Keamanan'),
+        automaticallyImplyLeading: false,
+        centerTitle: false,
+        title: const MenuAppBarTitle(title: 'Absensi'),
         bottom: TabBar(
           controller: _tabController,
+          labelColor: theme.colorScheme.onSurface,
+          unselectedLabelColor: const Color(0xff8a9ab0),
+          indicatorColor: AppColors.accent,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorWeight: 2,
           tabs: const [
             Tab(text: 'Absen & Jadwal'),
             Tab(text: 'Riwayat & Koreksi'),
@@ -974,13 +949,6 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
             ),
           ),
           const SizedBox(height: 16),
-
-          // Buku Tamu entry point — ONLY visible in GPS attendance mode.
-          // Backend `fetchGuestBookAccess()` is the sole source of truth for active-duty state.
-          if (_attendanceSettings?.isGps == true) ...[
-            _buildGpsGuestBookCard(),
-            const SizedBox(height: 16),
-          ],
 
           // Dynamic Occurrences [-1, H, +1, +2]
           if ((overview?.occurrences ?? []).isNotEmpty) ...[
@@ -1211,94 +1179,6 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
             ),
         ],
       );
-  }
-
-  Widget _buildGpsGuestBookCard() {
-    final access = _guestBookAccess;
-    final canOpen = access != null && access.canAccess && access.isOnDuty;
-    final subtitle = canOpen
-        ? 'Anda sedang aktif jaga. Anda dapat mengakses dan mencatat Buku Tamu.'
-        : (access != null && access.message.isNotEmpty
-              ? access.message
-              : 'Lakukan Check-In GPS terlebih dahulu untuk mengakses Buku Tamu.');
-
-    return Card(
-      key: const Key('gps_guest_book_card'),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.menu_book_outlined,
-                  color: canOpen ? AppColors.success : Colors.grey[600],
-                ),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Buku Tamu',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    color: canOpen
-                        ? AppColors.success.withValues(alpha: 0.14)
-                        : Colors.orange.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    canOpen ? 'Aktif Jaga' : 'Belum Aktif Jaga',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: canOpen ? AppColors.success : Colors.orange[800],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              subtitle,
-              style: TextStyle(fontSize: 12.5, color: Colors.grey[700]),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                key: const Key('open_gps_guest_book_button'),
-                onPressed: canOpen
-                    ? () async {
-                        await Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => const SecurityGuestBookScreen(),
-                          ),
-                        );
-                        if (mounted) {
-                          await _loadData();
-                        }
-                      }
-                    : null,
-                icon: const Icon(Icons.menu_book, size: 18),
-                label: const Text('Buka Buku Tamu'),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   Widget _buildHistoryAndCorrectionTab() {
