@@ -48,8 +48,24 @@ func ValidateCoordinates(lat, lon float64) error {
 	return nil
 }
 
-// ValidateGPSFix validates untrusted client GPS payload against RT accuracy policy,
-// fix freshness, mock-location mitigation flag, and active RT GPS locations using OR logic.
+// EffectiveGPSAccuracyLimitMeters returns the effective GPS accuracy tolerance
+// for a specific guard post location: MAX(rtMaxAccuracyMeters, locationRadiusMeters).
+func EffectiveGPSAccuracyLimitMeters(rtMaxAccuracyMeters, locationRadiusMeters int) int {
+	if rtMaxAccuracyMeters <= 0 {
+		rtMaxAccuracyMeters = DefaultMaxGPSAccuracyMeters
+	}
+	if locationRadiusMeters > rtMaxAccuracyMeters {
+		return locationRadiusMeters
+	}
+	return rtMaxAccuracyMeters
+}
+
+// ValidateGPSFix validates untrusted client GPS payload against fix freshness,
+// mock-location mitigation flag, and active RT GPS locations using OR logic:
+//
+//	EXISTS active location WHERE
+//	  distance <= location.radius_meters
+//	  AND accuracy <= MAX(rt.max_gps_accuracy_meters, location.radius_meters)
 func ValidateGPSFix(
 	req GPSAttendanceRequest,
 	maxAccuracyMeters int,
@@ -67,14 +83,6 @@ func ValidateGPSFix(
 	}
 	if maxAccuracyMeters <= 0 {
 		maxAccuracyMeters = DefaultMaxGPSAccuracyMeters
-	}
-	if req.AccuracyMeters > float64(maxAccuracyMeters) {
-		return nil, newAppError(
-			422,
-			"gps_accuracy_too_low",
-			fmt.Sprintf("akurasi sinyal GPS terlalu rendah (%.1fm, batas akurasi GPS RT maksimal %dm)", req.AccuracyMeters, maxAccuracyMeters),
-			ErrValidation,
-		)
 	}
 
 	// Mitigation layer only; does not claim absolute anti-spoofing protection.
@@ -110,7 +118,11 @@ func ValidateGPSFix(
 	}
 
 	// Filter defensively for active locations only, then evaluate OR logic across all active locations.
+	// A location matches iff distance <= loc.RadiusMeters AND accuracy <= MAX(rtMaxAccuracy, loc.RadiusMeters).
 	var matched *GPSMatchResult
+	var inRadiusAccFailedLoc *SecurityGPSLocation
+	var inRadiusAccFailedDist = math.MaxFloat64
+	var inRadiusAccFailedLimit int
 	var closestDistance = math.MaxFloat64
 	activeCount := 0
 	for _, loc := range activeLocations {
@@ -123,13 +135,21 @@ func ValidateGPSFix(
 			closestDistance = dist
 		}
 		if dist <= float64(loc.RadiusMeters) {
-			if matched == nil || dist < matched.DistanceMeters {
-				locCopy := loc
-				matched = &GPSMatchResult{
-					Location:       locCopy,
-					DistanceMeters: math.Round(dist*100) / 100,
-					CapturedAt:     capturedAt,
+			effectiveMaxAcc := EffectiveGPSAccuracyLimitMeters(maxAccuracyMeters, loc.RadiusMeters)
+			if req.AccuracyMeters <= float64(effectiveMaxAcc) {
+				if matched == nil || dist < matched.DistanceMeters {
+					locCopy := loc
+					matched = &GPSMatchResult{
+						Location:       locCopy,
+						DistanceMeters: math.Round(dist*100) / 100,
+						CapturedAt:     capturedAt,
+					}
 				}
+			} else if dist < inRadiusAccFailedDist {
+				locCopy := loc
+				inRadiusAccFailedLoc = &locCopy
+				inRadiusAccFailedDist = dist
+				inRadiusAccFailedLimit = effectiveMaxAcc
 			}
 		}
 	}
@@ -137,14 +157,27 @@ func ValidateGPSFix(
 	if activeCount == 0 {
 		return nil, newAppError(422, "gps_no_active_locations", "RT belum memiliki lokasi GPS aktif untuk absensi", ErrValidation)
 	}
-	if matched == nil {
+	if matched != nil {
+		return matched, nil
+	}
+	if inRadiusAccFailedLoc != nil {
 		return nil, newAppError(
 			422,
-			"gps_outside_radius",
-			fmt.Sprintf("posisi Anda berada di luar radius seluruh lokasi absensi aktif (jarak terdekat %.1fm)", closestDistance),
+			"gps_accuracy_too_low",
+			fmt.Sprintf(
+				"akurasi sinyal GPS terlalu rendah (%.1fm, batas maksimal untuk %s adalah %dm)",
+				req.AccuracyMeters,
+				inRadiusAccFailedLoc.Name,
+				inRadiusAccFailedLimit,
+			),
 			ErrValidation,
 		)
 	}
 
-	return matched, nil
+	return nil, newAppError(
+		422,
+		"gps_outside_radius",
+		fmt.Sprintf("posisi Anda berada di luar radius seluruh lokasi absensi aktif (jarak terdekat %.1fm)", closestDistance),
+		ErrValidation,
+	)
 }

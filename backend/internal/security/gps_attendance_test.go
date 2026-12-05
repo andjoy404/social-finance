@@ -86,30 +86,59 @@ func TestGPSValidation_UnitMatrix(t *testing.T) {
 	})
 
 	t.Run("accuracy threshold checks", func(t *testing.T) {
-		// Exact threshold passes
+		pos10m := SecurityGPSLocation{
+			ID:           "loc-10m",
+			Name:         "Pos 10m",
+			Latitude:     posUtama.Latitude,
+			Longitude:    posUtama.Longitude,
+			RadiusMeters: 10,
+			IsActive:     true,
+		}
+		// Exact RT threshold (10m) on 10m post passes
 		res, err := ValidateGPSFix(GPSAttendanceRequest{
 			Action:         "check_in",
-			Latitude:       posUtama.Latitude,
-			Longitude:      posUtama.Longitude,
+			Latitude:       pos10m.Latitude,
+			Longitude:      pos10m.Longitude,
 			AccuracyMeters: 10.0,
 			CapturedAt:     now.Format(time.RFC3339),
-		}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{posUtama})
-		if err != nil || res.Location.ID != posUtama.ID {
-			t.Fatalf("expected pass at exact accuracy threshold, got res=%+v err=%v", res, err)
+		}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{pos10m})
+		if err != nil || res.Location.ID != pos10m.ID {
+			t.Fatalf("expected pass at exact accuracy threshold on 10m post, got res=%+v err=%v", res, err)
 		}
 
-		// Exceeding threshold rejected
+		// Exceeding effective limit MAX(10, 10)=10m rejected
 		for _, badAcc := range []float64{0, -3, 10.1, math.NaN(), math.Inf(1)} {
 			_, err := ValidateGPSFix(GPSAttendanceRequest{
 				Action:         "check_in",
-				Latitude:       posUtama.Latitude,
-				Longitude:      posUtama.Longitude,
+				Latitude:       pos10m.Latitude,
+				Longitude:      pos10m.Longitude,
 				AccuracyMeters: badAcc,
 				CapturedAt:     now.Format(time.RFC3339),
-			}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{posUtama})
+			}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{pos10m})
 			if err == nil {
-				t.Fatalf("expected accuracy rejection for %v", badAcc)
+				t.Fatalf("expected accuracy rejection for %v on 10m post", badAcc)
 			}
+		}
+
+		// Larger post (50m) allows up to MAX(10, 50)=50m and rejects 50.1m
+		res, err = ValidateGPSFix(GPSAttendanceRequest{
+			Action:         "check_in",
+			Latitude:       posUtama.Latitude,
+			Longitude:      posUtama.Longitude,
+			AccuracyMeters: 25.0,
+			CapturedAt:     now.Format(time.RFC3339),
+		}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{posUtama})
+		if err != nil || res.Location.ID != posUtama.ID {
+			t.Fatalf("expected pass for 25m accuracy inside 50m post, got res=%+v err=%v", res, err)
+		}
+		if _, err := ValidateGPSFix(GPSAttendanceRequest{
+			Action:         "check_in",
+			Latitude:       posUtama.Latitude,
+			Longitude:      posUtama.Longitude,
+			AccuracyMeters: 50.1,
+			CapturedAt:     now.Format(time.RFC3339),
+		}, 10, 30*time.Second, 5*time.Second, now, []SecurityGPSLocation{posUtama}); err == nil {
+			t.Fatalf("expected rejection for 50.1m accuracy on 50m post")
 		}
 	})
 

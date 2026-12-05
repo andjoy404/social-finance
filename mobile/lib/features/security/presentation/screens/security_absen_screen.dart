@@ -147,15 +147,55 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
         return;
       }
 
-      // Client-side pre-checks provide immediate UX feedback; backend re-validates everything.
-      if (snap.accuracyMeters > settings.maxGpsAccuracyMeters) {
-        setState(() {
-          _gpsError = GpsLocationException(
-            GpsFailureKind.unavailable,
-            'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas akurasi sinyal GPS RT maksimal ${settings.maxGpsAccuracyMeters} m — bukan radius lokasi).',
+      // Client-side pre-checks mirror backend per-location rule:
+      // EXISTS active location WHERE dist <= loc.radiusMeters AND accuracy <= MAX(rtMaxAcc, loc.radiusMeters).
+      // Backend remains the authoritative validator.
+      final activeLocs = _activeGpsLocations.where((l) => l.isActive).toList();
+      if (activeLocs.isEmpty) {
+        if (snap.accuracyMeters > settings.maxGpsAccuracyMeters) {
+          setState(() {
+            _gpsError = GpsLocationException(
+              GpsFailureKind.unavailable,
+              'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas maksimal ${settings.maxGpsAccuracyMeters} m).',
+            );
+          });
+          return;
+        }
+      } else {
+        bool hasValidLocation = false;
+        SecurityGpsLocation? accFailedLoc;
+        double? accFailedDist;
+        int accFailedLimit = settings.maxGpsAccuracyMeters;
+        for (final loc in activeLocs) {
+          final d = haversineDistanceMeters(
+            snap.latitude,
+            snap.longitude,
+            loc.latitude,
+            loc.longitude,
           );
-        });
-        return;
+          if (d <= loc.radiusMeters) {
+            final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
+                ? loc.radiusMeters
+                : settings.maxGpsAccuracyMeters;
+            if (snap.accuracyMeters <= effectiveMaxAcc) {
+              hasValidLocation = true;
+              break;
+            } else if (accFailedDist == null || d < accFailedDist) {
+              accFailedDist = d;
+              accFailedLoc = loc;
+              accFailedLimit = effectiveMaxAcc;
+            }
+          }
+        }
+        if (!hasValidLocation && accFailedLoc != null) {
+          setState(() {
+            _gpsError = GpsLocationException(
+              GpsFailureKind.unavailable,
+              'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas maksimal untuk ${accFailedLoc!.name} adalah $accFailedLimit m).',
+            );
+          });
+          return;
+        }
       }
       final fixAge = DateTime.now().toUtc().difference(snap.capturedAt.toUtc());
       if (fixAge > const Duration(seconds: 30)) {
@@ -1283,6 +1323,10 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
 
     SecurityGpsLocation? matchedLoc;
     double? matchedDist;
+    int? matchedEffectiveMaxAcc;
+    SecurityGpsLocation? inRadiusAccFailedLoc;
+    double? inRadiusAccFailedDist;
+    int? inRadiusAccFailedLimit;
     SecurityGpsLocation? nearestLoc;
     double? nearestDist;
     bool inRadiusPreview = false;
@@ -1300,19 +1344,39 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
           nearestLoc = loc;
         }
         if (d <= loc.radiusMeters) {
-          inRadiusPreview = true;
-          if (matchedDist == null || d < matchedDist) {
-            matchedDist = d;
-            matchedLoc = loc;
+          final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
+              ? loc.radiusMeters
+              : settings.maxGpsAccuracyMeters;
+          if (snap.accuracyMeters <= effectiveMaxAcc) {
+            inRadiusPreview = true;
+            if (matchedDist == null || d < matchedDist) {
+              matchedDist = d;
+              matchedLoc = loc;
+              matchedEffectiveMaxAcc = effectiveMaxAcc;
+            }
+          } else if (inRadiusAccFailedDist == null || d < inRadiusAccFailedDist) {
+            inRadiusAccFailedDist = d;
+            inRadiusAccFailedLoc = loc;
+            inRadiusAccFailedLimit = effectiveMaxAcc;
           }
         }
       }
     }
-    final displayLoc = inRadiusPreview ? matchedLoc : nearestLoc;
-    final displayDist = inRadiusPreview ? matchedDist : nearestDist;
+    final displayLoc = inRadiusPreview
+        ? matchedLoc
+        : (inRadiusAccFailedLoc ?? nearestLoc);
+    final displayDist = inRadiusPreview
+        ? matchedDist
+        : (inRadiusAccFailedDist ?? nearestDist);
+    final effectiveAccuracyLimit =
+        matchedEffectiveMaxAcc ??
+        inRadiusAccFailedLimit ??
+        (displayLoc != null && displayLoc.radiusMeters > settings.maxGpsAccuracyMeters
+            ? displayLoc.radiusMeters
+            : settings.maxGpsAccuracyMeters);
 
     final accuracyOk =
-        snap != null && snap.accuracyMeters <= settings.maxGpsAccuracyMeters;
+        snap != null && snap.accuracyMeters <= effectiveAccuracyLimit;
 
     final mapReferenceLocations = _activeGpsLocations
         .where((loc) => loc.isActive)
@@ -1436,7 +1500,7 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   ),
               ] else if (snap != null) ...[
                 Text(
-                  'Akurasi sinyal GPS: ${snap.accuracyMeters.toStringAsFixed(1)} m (batas akurasi RT ≤ ${settings.maxGpsAccuracyMeters} m)',
+                  'Akurasi sinyal GPS: ${snap.accuracyMeters.toStringAsFixed(1)} m (batas efektif ≤ $effectiveAccuracyLimit m, dasar RT ≤ ${settings.maxGpsAccuracyMeters} m)',
                   style: TextStyle(
                     fontSize: 12,
                     color: accuracyOk ? AppColors.success : AppColors.danger,
@@ -1447,11 +1511,16 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   Text(
                     inRadiusPreview
                         ? 'Dalam radius ${displayLoc.name} (${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'
-                        : 'Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)',
+                        : (inRadiusAccFailedLoc != null
+                              ? 'Di dalam radius ${inRadiusAccFailedLoc.name} (${inRadiusAccFailedDist!.toStringAsFixed(1)} m / ${inRadiusAccFailedLoc.radiusMeters} m), namun akurasi GPS melampaui batas ${inRadiusAccFailedLimit} m'
+                              : 'Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'),
                     style: TextStyle(
                       fontSize: 12,
-                      color:
-                          inRadiusPreview ? AppColors.success : AppColors.warning,
+                      color: inRadiusPreview
+                          ? AppColors.success
+                          : (inRadiusAccFailedLoc != null
+                                ? AppColors.danger
+                                : AppColors.warning),
                     ),
                   )
                 else

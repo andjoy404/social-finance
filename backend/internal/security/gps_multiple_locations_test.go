@@ -91,41 +91,61 @@ func TestAttendanceGPS_MultipleActiveLocationsAndAccuracyMatrix(t *testing.T) {
 			t.Fatalf("expected RT max_gps_accuracy_meters=10, got %d", cfg.MaxGPSAccuracyMeters)
 		}
 
-		// 1. Inside Lokasi 2 (15m away from Lokasi 2 center, >550m from Lokasi 1), accuracy 5m -> PASS!
-		cinRes, err := fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
-			Action: "check_in", Latitude: loc2Lat + 0.000135, Longitude: loc2Lon, AccuracyMeters: 5.0,
+		// 1. Pos A (radius 10m), dist ~1.1m, accuracy 15m -> REJECT gps_accuracy_too_low (15 > MAX(10, 10))
+		_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
+			Action: "check_in", Latitude: loc1Lat + 0.00001, Longitude: loc1Lon, AccuracyMeters: 15.0,
 			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
-		}, "multi-loc2-cin")
+		}, "multi-loc1-acc15-reject")
+		var appErr *AppError
+		if !asAppError(err, &appErr) || appErr.Code != "gps_accuracy_too_low" {
+			t.Fatalf("expected gps_accuracy_too_low at Lokasi 1 (radius 10m, acc 15m), got %v", err)
+		}
+
+		// 2. Pos B (radius 20m), dist ~35m, accuracy 5m -> REJECT gps_outside_radius
+		_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
+			Action: "check_in", Latitude: loc2Lat + 0.000315, Longitude: loc2Lon, AccuracyMeters: 5.0,
+			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
+		}, "multi-loc2-dist35-reject")
+		if !asAppError(err, &appErr) || appErr.Code != "gps_outside_radius" {
+			t.Fatalf("expected gps_outside_radius at Lokasi 2 (dist 35m > 20m, acc 5m), got %v", err)
+		}
+
+		// 3. Pos B (radius 20m), dist ~1.1m, accuracy 15m <= MAX(10, 20)=20 -> PASS check-in!
+		cinRes, err := fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
+			Action: "check_in", Latitude: loc2Lat + 0.00001, Longitude: loc2Lon, AccuracyMeters: 15.0,
+			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
+		}, "multi-loc2-acc15-cin")
 		if err != nil {
-			t.Fatalf("check-in at Lokasi 2 (15m/20m, acc 5m) must PASS, got err=%v", err)
+			t.Fatalf("check-in at Lokasi 2 (dist 1.1m/20m, acc 15m <= MAX(10,20)) must PASS, got err=%v", err)
 		}
 		if cinRes.LocationName != "Lokasi 2" || cinRes.AttendanceMethod != AttendanceMethodGPS {
 			t.Fatalf("expected match Lokasi 2, got %+v", cinRes)
 		}
 
-		// 2. Check-out at Lokasi 3 (22m away from Lokasi 3 center, >1100m from Lokasi 1), accuracy 10m (exact boundary) -> PASS!
+		// 4. Pos C (radius 30m), dist ~1.1m, accuracy 25m <= MAX(10, 30)=30 -> PASS check-out!
 		coutRes, err := fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
-			Action: "check_out", Latitude: loc3Lat + 0.00020, Longitude: loc3Lon, AccuracyMeters: 10.0,
+			Action: "check_out", Latitude: loc3Lat + 0.00001, Longitude: loc3Lon, AccuracyMeters: 25.0,
 			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
-		}, "multi-loc3-cout")
+		}, "multi-loc3-acc25-cout")
 		if err != nil {
-			t.Fatalf("check-out at Lokasi 3 (22m/30m, acc 10m) must PASS, got err=%v", err)
+			t.Fatalf("check-out at Lokasi 3 (dist 1.1m/30m, acc 25m <= MAX(10,30)) must PASS, got err=%v", err)
 		}
 		if coutRes.LocationName != "Lokasi 3" || coutRes.Action != "check_out" {
 			t.Fatalf("expected checkout match Lokasi 3, got %+v", coutRes)
 		}
 
-		// 3. Accuracy 15m at exact center (0m) of Lokasi 2 (20m radius) -> REJECT gps_accuracy_too_low
-		_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
-			Action: "check_in", Latitude: loc2Lat, Longitude: loc2Lon, AccuracyMeters: 15.0,
-			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
-		}, "multi-acc15-reject")
-		var appErr *AppError
-		if !asAppError(err, &appErr) || appErr.Code != "gps_accuracy_too_low" {
-			t.Fatalf("expected gps_accuracy_too_low for acc=15m > RT limit 10m, got %v", err)
+		// 5. Outside ALL active locations (far away, any accuracy e.g. 5m or 50m) -> REJECT gps_outside_radius
+		for _, acc := range []float64{5.0, 50.0} {
+			_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
+				Action: "check_in", Latitude: loc1Lat + 0.01, Longitude: loc1Lon, AccuracyMeters: acc,
+				CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
+			}, "multi-outside-any-acc")
+			if !asAppError(err, &appErr) || appErr.Code != "gps_outside_radius" {
+				t.Fatalf("expected gps_outside_radius outside all active locations (acc=%.1f), got %v", acc, err)
+			}
 		}
 
-		// 4. Inside inactive location only (acc 5m) -> REJECT gps_outside_radius (NOT accuracy error)
+		// 6. Inside inactive location only (acc 5m) -> REJECT gps_outside_radius (NOT accuracy error)
 		_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
 			Action: "check_in", Latitude: inactLat, Longitude: inactLon, AccuracyMeters: 5.0,
 			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),
@@ -134,7 +154,7 @@ func TestAttendanceGPS_MultipleActiveLocationsAndAccuracyMatrix(t *testing.T) {
 			t.Fatalf("expected gps_outside_radius for inactive location, got %v", err)
 		}
 
-		// 5. Inside other RT's active location only (acc 5m) -> REJECT gps_outside_radius
+		// 7. Inside other RT's active location only (acc 5m) -> REJECT gps_outside_radius
 		_, err = fx.svc.RecordGPSAttendance(ctx, fx.rtID, fx.officerID, GPSAttendanceRequest{
 			Action: "check_in", Latitude: otherRTLat, Longitude: otherRTLon, AccuracyMeters: 5.0,
 			CapturedAt: fx.shiftStart.UTC().Format(time.RFC3339),

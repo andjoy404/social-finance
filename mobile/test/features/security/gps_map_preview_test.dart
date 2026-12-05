@@ -977,13 +977,47 @@ void main() {
         expect(find.textContaining('Dalam radius Lokasi 2'), findsOneWidget);
         expect(find.textContaining('Dalam radius Lokasi 1'), findsNothing);
 
-        // Now simulate accuracy 15m (> RT limit 10m) while still inside Lokasi 2
+        // Accuracy 15m at Lokasi 1 center (-6.200000) while Lokasi 2 is >30m away ->
+        // only inside Lokasi 1 (radius 10m), where 15m > MAX(10, 10)=10m -> rejected!
+        api.locations = const [
+          SecurityGpsLocation(
+            id: 'loc-1',
+            rtId: 'rt-1',
+            name: 'Lokasi 1',
+            latitude: -6.200000,
+            longitude: 106.816666,
+            radiusMeters: 10,
+            isActive: true,
+          ),
+          SecurityGpsLocation(
+            id: 'loc-2',
+            rtId: 'rt-1',
+            name: 'Lokasi 2',
+            latitude: -6.201000,
+            longitude: 106.816666,
+            radiusMeters: 20,
+            isActive: true,
+          ),
+        ];
+        // Reload screen with disjoint Lokasi 1 (10m) & Lokasi 2 (20m)
         gps.position = GpsPositionSnapshot(
-          latitude: -6.200250,
+          latitude: -6.200000,
           longitude: 106.816666,
           accuracyMeters: 15.0,
           capturedAt: DateTime.now().toUtc(),
         );
+        await tester.pumpWidget(
+          ProviderScope(
+            key: const Key('disjoint_multi_loc_scope'),
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(home: SecurityAbsenScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
         await tester.ensureVisible(
           find.byKey(const Key('gps_attendance_action_button')),
         );
@@ -992,13 +1026,24 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(
-          find.textContaining('batas akurasi sinyal GPS RT maksimal 10 m'),
+          find.textContaining('batas maksimal untuk Lokasi 1 adalah 10 m'),
           findsOneWidget,
         );
-        expect(
-          find.textContaining('Status posisi: Dalam radius Lokasi 2'),
-          findsOneWidget,
+
+        // Accuracy 15m inside Lokasi 2 (radius 20m) satisfies MAX(10, 20)=20m -> preview shows Dalam radius Lokasi 2
+        gps.position = GpsPositionSnapshot(
+          latitude: -6.201000,
+          longitude: 106.816666,
+          accuracyMeters: 15.0,
+          capturedAt: DateTime.now().toUtc(),
         );
+        await tester.drag(find.byType(ListView).first, const Offset(0, 300));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Perbarui GPS'));
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Dalam radius Lokasi 2'), findsOneWidget);
+        expect(find.textContaining('batas efektif ≤ 20 m'), findsOneWidget);
       },
     );
   });
