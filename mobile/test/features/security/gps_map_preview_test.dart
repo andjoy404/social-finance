@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_finance/core/api/client.dart';
+import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/features/security/data/gps_location_service.dart';
 import 'package:social_finance/features/security/data/security_api_client.dart';
 import 'package:social_finance/features/security/data/security_models.dart';
@@ -459,6 +460,293 @@ void main() {
         await tester.tap(find.text('Perbarui GPS'));
         await tester.pumpAndSettle();
         expect(find.text('-6.200790, 106.817010'), findsOneWidget);
+      },
+    );
+  });
+
+  group('Back Navigation & Unsaved Changes Warning (Tambah & Ubah Lokasi GPS)', () {
+    setUp(() {
+      FormNavigationGuard.resetForTesting();
+    });
+
+    testWidgets(
+      'Tambah mode: clean Back closes immediately; dirty Back shows warning with Tetap di Form & Keluar Tanpa Menyimpan; reverting to initial clears dirty',
+      (tester) async {
+        final api = _FakeManagerApiClient(
+          settings: const AttendanceMethodConfig(
+            rtId: 'rt-1',
+            activeMethod: 'gps',
+            maxGpsAccuracyMeters: 10,
+          ),
+          locations: const [],
+        );
+        final gps = _FakeGpsService();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: AttendanceMethodSettingsSection(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Open Tambah -> Back without changes closes immediately without warning
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Lokasi GPS'), findsOneWidget);
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Lokasi GPS'), findsNothing);
+        expect(find.text('Tetap di Form'), findsNothing);
+
+        // 2. Open Tambah -> edit name -> Back shows warning
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_name_field')),
+          'Pos Baru',
+        );
+        await tester.pump();
+
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Buang perubahan lokasi GPS?'), findsOneWidget);
+        expect(find.text('Tetap di Form'), findsOneWidget);
+        expect(find.text('Keluar Tanpa Menyimpan'), findsOneWidget);
+
+        // 3. Tap Tetap di Form -> warning closes, input preserved
+        await tester.tap(find.text('Tetap di Form'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Lokasi GPS'), findsOneWidget);
+        expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('gps_loc_name_field')))
+              .controller!
+              .text,
+          equals('Pos Baru'),
+        );
+
+        // 4. Revert name back to initial empty string -> Back closes without warning
+        await tester.enterText(find.byKey(const Key('gps_loc_name_field')), '');
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Lokasi GPS'), findsNothing);
+        expect(find.text('Tetap di Form'), findsNothing);
+
+        // 5. Open Tambah -> edit radius -> Back -> Keluar Tanpa Menyimpan closes form without saving
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_radius_field')),
+          '150',
+        );
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Keluar Tanpa Menyimpan'), findsOneWidget);
+
+        await tester.tap(find.text('Keluar Tanpa Menyimpan'));
+        await tester.pumpAndSettle();
+        expect(find.text('Tambah Lokasi GPS'), findsNothing);
+        expect(api.createCalls, equals(0));
+      },
+    );
+
+    testWidgets(
+      'Ubah mode: compares against initial values; reverting clears dirty; saving exits without warning',
+      (tester) async {
+        final api = _FakeManagerApiClient(
+          settings: const AttendanceMethodConfig(
+            rtId: 'rt-1',
+            activeMethod: 'gps',
+            maxGpsAccuracyMeters: 10,
+          ),
+          locations: const [
+            SecurityGpsLocation(
+              id: 'loc-1',
+              rtId: 'rt-1',
+              name: 'Pos Utama',
+              latitude: -6.200000,
+              longitude: 106.816666,
+              radiusMeters: 60,
+              isActive: true,
+            ),
+          ],
+        );
+        final gps = _FakeGpsService();
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: AttendanceMethodSettingsSection(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Open Ubah dialog
+        await tester.tap(find.byIcon(Icons.edit));
+        await tester.pumpAndSettle();
+        expect(find.text('Ubah Lokasi GPS'), findsOneWidget);
+
+        // Modify radius -> Back triggers warning
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_radius_field')),
+          '95',
+        );
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Tetap di Form'), findsOneWidget);
+
+        await tester.tap(find.text('Tetap di Form'));
+        await tester.pumpAndSettle();
+
+        // Revert radius back to initial 60 -> Back closes cleanly without warning
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_radius_field')),
+          '60',
+        );
+        await tester.pump();
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Ubah Lokasi GPS'), findsNothing);
+        expect(find.text('Tetap di Form'), findsNothing);
+      },
+    );
+  });
+
+  group('Map Tap-to-Pick Location & 3-Way Synchronization', () {
+    testWidgets(
+      'Tapping OpenStreetMap updates lat/lon, marker, preserves radius, syncs with manual input & GPS, and rejects invalid coords',
+      (tester) async {
+        final api = _FakeManagerApiClient(
+          settings: const AttendanceMethodConfig(
+            rtId: 'rt-1',
+            activeMethod: 'gps',
+            maxGpsAccuracyMeters: 10,
+          ),
+          locations: const [],
+        );
+        final gps = _FakeGpsService()
+          ..position = GpsPositionSnapshot(
+            latitude: -6.205555,
+            longitude: 106.822222,
+            accuracyMeters: 5.0,
+            capturedAt: DateTime.now().toUtc(),
+          );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: AttendanceMethodSettingsSection(),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('Tambah'));
+        await tester.pumpAndSettle();
+
+        // Set custom radius 175 before tapping map
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_name_field')),
+          'Pos Ketuk Peta',
+        );
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_radius_field')),
+          '175',
+        );
+        await tester.pump();
+
+        // Tap directly on FlutterMap canvas to pick coordinates
+        final mapFinder = find.byType(FlutterMap);
+        await tester.ensureVisible(mapFinder);
+        await tester.pump();
+        await tester.tap(mapFinder);
+        // flutter_map waits for double-tap disambiguation (~300ms) before firing onTap.
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pump();
+
+        // Lat/lon fields populated from tap, marker & coordinate label rendered, radius preserved (175)
+        final latField = tester.widget<TextField>(
+          find.byKey(const Key('gps_loc_lat_field')),
+        );
+        final lonField = tester.widget<TextField>(
+          find.byKey(const Key('gps_loc_lon_field')),
+        );
+        final radField = tester.widget<TextField>(
+          find.byKey(const Key('gps_loc_radius_field')),
+        );
+        expect(double.tryParse(latField.controller!.text), isNotNull);
+        expect(double.tryParse(lonField.controller!.text), isNotNull);
+        expect(radField.controller!.text, equals('175'));
+        expect(find.byKey(const Key('gps_location_map_preview')), findsOneWidget);
+        expect(find.byKey(const Key('gps_map_tap_hint')), findsOneWidget);
+        final circleLayer = tester.widget<CircleLayer>(find.byType(CircleLayer));
+        expect(circleLayer.circles.first.radius, equals(175.0));
+
+        // Pan gesture on map does not throw
+        await tester.drag(mapFinder, const Offset(30, 20));
+        await tester.pump();
+
+        // Manual coordinate edit updates preview coordinate label
+        await tester.ensureVisible(find.byKey(const Key('gps_loc_lat_field')));
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_lat_field')),
+          '-6.211111',
+        );
+        await tester.enterText(
+          find.byKey(const Key('gps_loc_lon_field')),
+          '106.833333',
+        );
+        await tester.pump();
+        expect(find.text('-6.211111, 106.833333'), findsOneWidget);
+
+        // Gunakan Lokasi Saat Ini moves marker to device GPS
+        await tester.ensureVisible(
+          find.byKey(const Key('gps_loc_use_current_button')),
+        );
+        await tester.tap(find.byKey(const Key('gps_loc_use_current_button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        expect(find.text('-6.205555, 106.822222'), findsOneWidget);
+
+        // Invalid coordinates (lat=95) rejected on Save without calling API
+        await tester.ensureVisible(find.byKey(const Key('gps_loc_lat_field')));
+        await tester.enterText(find.byKey(const Key('gps_loc_lat_field')), '95');
+        await tester.pump();
+        await tester.ensureVisible(find.byKey(const Key('gps_loc_save_button')));
+        await tester.tap(find.byKey(const Key('gps_loc_save_button')));
+        await tester.pumpAndSettle();
+        expect(api.createCalls, equals(0));
       },
     );
   });

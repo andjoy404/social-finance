@@ -92,6 +92,8 @@ class GpsLocationMapPreview extends StatefulWidget {
   final double height;
   final String openInMapsLabel;
   final Future<bool> Function(Uri uri)? onOpenGoogleMaps;
+  final ValueChanged<LatLng>? onMapTap;
+  final String? tapHintText;
   final TileProvider? tileProvider;
   final bool initialTileError;
 
@@ -104,6 +106,8 @@ class GpsLocationMapPreview extends StatefulWidget {
     this.height = 200,
     this.openInMapsLabel = 'Buka di Google Maps',
     this.onOpenGoogleMaps,
+    this.onMapTap,
+    this.tapHintText,
     this.tileProvider,
     this.initialTileError = false,
   });
@@ -188,11 +192,15 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
     return pts;
   }
 
+  /// Default canvas center when interactive tap-to-pick mode is enabled before
+  /// the user has picked any coordinate. Never persisted or treated as an actual
+  /// GPS coordinate.
+  static const LatLng _defaultTapCanvasCenter = LatLng(-6.200000, 106.816666);
+
   LatLng _initialCenter() {
     final pts = _allPoints();
     if (pts.isEmpty) {
-      // Unreachable because FlutterMap is only built when pts.isNotEmpty.
-      return const LatLng(0, 0);
+      return _defaultTapCanvasCenter;
     }
     if (pts.length == 1) return pts.first;
     double latSum = 0;
@@ -206,6 +214,9 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
 
   double _initialZoom() {
     final locs = _validLocations;
+    if (locs.isEmpty && _validDevice == null) {
+      return 12.0;
+    }
     if (locs.length == 1 && _validDevice == null) {
       return computeZoomForRadiusMeters(locs.first.radiusMeters);
     }
@@ -213,6 +224,20 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
       return 17.0;
     }
     return 16.0;
+  }
+
+  void _handleMapTap(LatLng point) {
+    final cb = widget.onMapTap;
+    if (cb == null) return;
+    if (!point.latitude.isFinite ||
+        !point.longitude.isFinite ||
+        point.latitude < -90 ||
+        point.latitude > 90 ||
+        point.longitude < -180 ||
+        point.longitude > 180) {
+      return;
+    }
+    cb(point);
   }
 
   void _fitViewport() {
@@ -329,8 +354,9 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
     final dev = _validDevice;
     final locs = _validLocations;
     final hasAnyPoint = dev != null || locs.isNotEmpty;
+    final isTapSelectable = widget.onMapTap != null;
 
-    if (!hasAnyPoint) {
+    if (!hasAnyPoint && !isTapSelectable) {
       return Container(
         key: const Key('gps_map_empty_state'),
         width: double.infinity,
@@ -488,13 +514,92 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
       );
     }
 
-    final displayLat = dev?.latitude ?? locs.first.latitude;
-    final displayLon = dev?.longitude ?? locs.first.longitude;
+    final displayLat = dev?.latitude ?? (locs.isNotEmpty ? locs.first.latitude : null);
+    final displayLon = dev?.longitude ?? (locs.isNotEmpty ? locs.first.longitude : null);
+    final hintLabel =
+        widget.tapHintText ?? 'Ketuk peta untuk menentukan titik lokasi absensi';
 
     return Column(
-      key: const Key('gps_location_map_preview'),
+      key: hasAnyPoint
+          ? const Key('gps_location_map_preview')
+          : const Key('gps_location_map_picker_canvas'),
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (!hasAnyPoint) ...[
+          Container(
+            key: const Key('gps_map_empty_state'),
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: surfaceBg,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: widget.errorMessage != null
+                    ? AppColors.danger.withValues(alpha: 0.5)
+                    : borderColor,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  widget.errorMessage != null
+                      ? Icons.location_off_outlined
+                      : Icons.touch_app_outlined,
+                  size: 16,
+                  color: widget.errorMessage != null
+                      ? AppColors.danger
+                      : AppColors.accent,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    widget.errorMessage ??
+                        'Koordinat belum dipilih. $hintLabel, gunakan GPS perangkat, atau isi manual.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: widget.errorMessage != null
+                          ? AppColors.danger
+                          : theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ] else if (widget.errorMessage != null) ...[
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              widget.errorMessage!,
+              style: const TextStyle(fontSize: 11.5, color: AppColors.danger),
+            ),
+          ),
+        ],
+        if (isTapSelectable && hasAnyPoint)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Row(
+              key: const Key('gps_map_tap_hint'),
+              children: [
+                const Icon(
+                  Icons.touch_app_outlined,
+                  size: 14,
+                  color: AppColors.accent,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    hintLabel,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
           child: Container(
@@ -514,10 +619,15 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
                     initialZoom: _initialZoom(),
                     minZoom: 5,
                     maxZoom: 19,
+                    onTap: isTapSelectable
+                        ? (_, point) => _handleMapTap(point)
+                        : null,
                     onMapReady: () {
                       if (!mounted) return;
                       _mapReady = true;
-                      _fitViewport();
+                      if (hasAnyPoint) {
+                        _fitViewport();
+                      }
                     },
                   ),
                   children: [
@@ -536,30 +646,31 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
                     if (markers.isNotEmpty) MarkerLayer(markers: markers),
                   ],
                 ),
-                // Coordinate badge
-                Positioned(
-                  left: 8,
-                  bottom: 8,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      '${displayLat.toStringAsFixed(6)}, ${displayLon.toStringAsFixed(6)}',
-                      key: const Key('gps_map_coordinate_label'),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 10,
-                        fontFamily: 'monospace',
+                // Coordinate badge (only when actual/selected coordinates exist)
+                if (displayLat != null && displayLon != null)
+                  Positioned(
+                    left: 8,
+                    bottom: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.72),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        '${displayLat.toStringAsFixed(6)}, ${displayLon.toStringAsFixed(6)}',
+                        key: const Key('gps_map_coordinate_label'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontFamily: 'monospace',
+                        ),
                       ),
                     ),
                   ),
-                ),
                 // OSM attribution (required by OSM usage policy)
                 Positioned(
                   right: 6,
@@ -621,48 +732,53 @@ class _GpsLocationMapPreviewState extends State<GpsLocationMapPreview> {
             ),
           ),
         ),
-        const SizedBox(height: 6),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            if (dev != null && locs.isNotEmpty)
-              Flexible(
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 2,
-                  children: [
-                    _LegendDot(
-                      color: dev.isInsideRadius == true
-                          ? AppColors.success
-                          : (dev.isInsideRadius == false
-                              ? AppColors.danger
-                              : AppColors.accent),
-                      label: 'Posisi Anda',
-                    ),
-                    const _LegendDot(
-                      color: AppColors.warning,
-                      label: 'Lokasi Pos RT',
-                    ),
-                  ],
+        if (hasAnyPoint) ...[
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              if (dev != null && locs.isNotEmpty)
+                Flexible(
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    children: [
+                      _LegendDot(
+                        color: dev.isInsideRadius == true
+                            ? AppColors.success
+                            : (dev.isInsideRadius == false
+                                ? AppColors.danger
+                                : AppColors.accent),
+                        label: 'Posisi Anda',
+                      ),
+                      const _LegendDot(
+                        color: AppColors.warning,
+                        label: 'Lokasi Pos RT',
+                      ),
+                    ],
+                  ),
+                )
+              else
+                const SizedBox.shrink(),
+              TextButton.icon(
+                key: const Key('gps_map_open_google_maps_button'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
                 ),
-              )
-            else
-              const SizedBox.shrink(),
-            TextButton.icon(
-              key: const Key('gps_map_open_google_maps_button'),
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                onPressed: _handleOpenInGoogleMaps,
+                icon: const Icon(Icons.open_in_new, size: 15),
+                label: Text(
+                  widget.openInMapsLabel,
+                  style: const TextStyle(fontSize: 12),
+                ),
               ),
-              onPressed: _handleOpenInGoogleMaps,
-              icon: const Icon(Icons.open_in_new, size: 15),
-              label: Text(
-                widget.openInMapsLabel,
-                style: const TextStyle(fontSize: 12),
-              ),
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }

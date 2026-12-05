@@ -517,11 +517,21 @@ class FormNavigationGuard {
     required bool isDirty,
     required bool isSaving,
     Object? result,
+    String? title,
+    String? content,
+    String? stayLabel,
+    String? confirmLabel,
   }) async {
     if (!context.mounted) return false;
     if (isSaving) return false;
     if (isDirty) {
-      final confirmed = await confirm(context);
+      final confirmed = await confirm(
+        context,
+        title: title,
+        content: content,
+        stayLabel: stayLabel,
+        confirmLabel: confirmLabel,
+      );
       if (!context.mounted || !confirmed) return false;
     }
     final nav = Navigator.maybeOf(context);
@@ -536,7 +546,13 @@ class FormNavigationGuard {
   ///
   /// Concurrent calls share the same active [Future<bool>] so a double dialog
   /// can never appear.
-  static Future<bool> confirm(BuildContext context) async {
+  static Future<bool> confirm(
+    BuildContext context, {
+    String? title,
+    String? content,
+    String? stayLabel,
+    String? confirmLabel,
+  }) async {
     if (!context.mounted) return false;
     final active = _activeDialog;
     if (active != null) return active;
@@ -547,8 +563,10 @@ class FormNavigationGuard {
       builder: (dialogContext) => PopScope(
         canPop: false,
         child: AlertDialog(
-          title: const Text('Apakah Anda yakin ingin membatalkan?'),
-          content: const Text('Perubahan yang belum disimpan akan hilang.'),
+          title: Text(title ?? 'Apakah Anda yakin ingin membatalkan?'),
+          content: Text(
+            content ?? 'Perubahan yang belum disimpan akan hilang.',
+          ),
           actions: [
             Align(
               alignment: Alignment.center,
@@ -564,7 +582,7 @@ class FormNavigationGuard {
                       borderRadius: BorderRadius.circular(AppRadius.base),
                     ),
                   ),
-                  child: const Text('Tetap di Halaman'),
+                  child: Text(stayLabel ?? 'Tetap di Halaman'),
                 ),
               ),
             ),
@@ -583,7 +601,7 @@ class FormNavigationGuard {
                       borderRadius: BorderRadius.circular(AppRadius.base),
                     ),
                   ),
-                  child: const Text('Ya, Batalkan'),
+                  child: Text(confirmLabel ?? 'Ya, Batalkan'),
                 ),
               ),
             ),
@@ -611,6 +629,10 @@ class GuardedFormModalScope extends StatelessWidget {
   final bool Function() isDirty;
   final bool Function() isSaving;
   final Object? popResult;
+  final String? confirmTitle;
+  final String? confirmContent;
+  final String? stayLabel;
+  final String? confirmLabel;
   final Widget child;
 
   const GuardedFormModalScope({
@@ -619,6 +641,10 @@ class GuardedFormModalScope extends StatelessWidget {
     required this.isSaving,
     required this.child,
     this.popResult,
+    this.confirmTitle,
+    this.confirmContent,
+    this.stayLabel,
+    this.confirmLabel,
   });
 
   @override
@@ -632,6 +658,10 @@ class GuardedFormModalScope extends StatelessWidget {
           isDirty: isDirty(),
           isSaving: isSaving(),
           result: popResult,
+          title: confirmTitle,
+          content: confirmContent,
+          stayLabel: stayLabel,
+          confirmLabel: confirmLabel,
         );
       },
       child: child,
