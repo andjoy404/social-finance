@@ -83,7 +83,7 @@ class GeolocatorGpsLocationService implements GpsLocationService {
     try {
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
+          accuracy: LocationAccuracy.best,
         ),
       ).timeout(timeout);
 

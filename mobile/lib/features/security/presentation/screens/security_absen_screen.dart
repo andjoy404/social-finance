@@ -152,7 +152,7 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
         setState(() {
           _gpsError = GpsLocationException(
             GpsFailureKind.unavailable,
-            'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas maksimal ${settings.maxGpsAccuracyMeters} m).',
+            'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas akurasi sinyal GPS RT maksimal ${settings.maxGpsAccuracyMeters} m — bukan radius lokasi).',
           );
         });
         return;
@@ -1281,6 +1281,8 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     final snap = _gpsSnapshot;
     final gpsErr = _gpsError;
 
+    SecurityGpsLocation? matchedLoc;
+    double? matchedDist;
     SecurityGpsLocation? nearestLoc;
     double? nearestDist;
     bool inRadiusPreview = false;
@@ -1299,9 +1301,15 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
         }
         if (d <= loc.radiusMeters) {
           inRadiusPreview = true;
+          if (matchedDist == null || d < matchedDist) {
+            matchedDist = d;
+            matchedLoc = loc;
+          }
         }
       }
     }
+    final displayLoc = inRadiusPreview ? matchedLoc : nearestLoc;
+    final displayDist = inRadiusPreview ? matchedDist : nearestDist;
 
     final accuracyOk =
         snap != null && snap.accuracyMeters <= settings.maxGpsAccuracyMeters;
@@ -1399,6 +1407,21 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   gpsErr.message,
                   style: const TextStyle(color: AppColors.danger, fontSize: 12),
                 ),
+                if (snap != null && displayLoc != null && displayDist != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      inRadiusPreview
+                          ? 'Status posisi: Dalam radius ${displayLoc.name} (${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'
+                          : 'Status posisi: Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: inRadiusPreview
+                            ? AppColors.success
+                            : AppColors.warning,
+                      ),
+                    ),
+                  ),
                 if (gpsErr.kind == GpsFailureKind.serviceDisabled)
                   TextButton(
                     onPressed: () =>
@@ -1413,18 +1436,18 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   ),
               ] else if (snap != null) ...[
                 Text(
-                  'Akurasi GPS: ${snap.accuracyMeters.toStringAsFixed(1)} m (batas ≤ ${settings.maxGpsAccuracyMeters} m)',
+                  'Akurasi sinyal GPS: ${snap.accuracyMeters.toStringAsFixed(1)} m (batas akurasi RT ≤ ${settings.maxGpsAccuracyMeters} m)',
                   style: TextStyle(
                     fontSize: 12,
                     color: accuracyOk ? AppColors.success : AppColors.danger,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                if (nearestLoc != null && nearestDist != null)
+                if (displayLoc != null && displayDist != null)
                   Text(
                     inRadiusPreview
-                        ? 'Dalam radius ${nearestLoc.name} (${nearestDist.toStringAsFixed(1)} m / ${nearestLoc.radiusMeters} m)'
-                        : 'Di luar radius ${nearestLoc.name} (${nearestDist.toStringAsFixed(1)} m / ${nearestLoc.radiusMeters} m)',
+                        ? 'Dalam radius ${displayLoc.name} (${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'
+                        : 'Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)',
                     style: TextStyle(
                       fontSize: 12,
                       color:

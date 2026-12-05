@@ -72,7 +72,7 @@ func ValidateGPSFix(
 		return nil, newAppError(
 			422,
 			"gps_accuracy_too_low",
-			fmt.Sprintf("akurasi GPS terlalu rendah (%.1fm, batas maksimal %dm)", req.AccuracyMeters, maxAccuracyMeters),
+			fmt.Sprintf("akurasi sinyal GPS terlalu rendah (%.1fm, batas akurasi GPS RT maksimal %dm)", req.AccuracyMeters, maxAccuracyMeters),
 			ErrValidation,
 		)
 	}
@@ -141,7 +141,7 @@ func ValidateGPSFix(
 		return nil, newAppError(
 			422,
 			"gps_outside_radius",
-			fmt.Sprintf("posisi Anda berada di luar radius lokasi absensi aktif (jarak terdekat %.1fm)", closestDistance),
+			fmt.Sprintf("posisi Anda berada di luar radius seluruh lokasi absensi aktif (jarak terdekat %.1fm)", closestDistance),
 			ErrValidation,
 		)
 	}

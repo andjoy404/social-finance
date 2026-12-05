@@ -923,5 +923,83 @@ void main() {
         );
       },
     );
+
+    testWidgets(
+      'Officer multi-location preview selects matched Lokasi 2 (radius 30m) even when outside nearer Lokasi 1 (radius 10m), and distinguishes accuracy error from radius',
+      (tester) async {
+        final api = _FakeManagerApiClient(
+          settings: const AttendanceMethodConfig(
+            rtId: 'rt-1',
+            activeMethod: 'gps',
+            maxGpsAccuracyMeters: 10,
+          ),
+          locations: const [
+            SecurityGpsLocation(
+              id: 'loc-1',
+              rtId: 'rt-1',
+              name: 'Lokasi 1',
+              latitude: -6.200000,
+              longitude: 106.816666,
+              radiusMeters: 10,
+              isActive: true,
+            ),
+            SecurityGpsLocation(
+              id: 'loc-2',
+              rtId: 'rt-1',
+              name: 'Lokasi 2',
+              latitude: -6.200250,
+              longitude: 106.816666,
+              radiusMeters: 30,
+              isActive: true,
+            ),
+          ],
+        );
+        // Position is ~12.2m south of Lokasi 1 (OUTSIDE 10m) and ~15.6m north of Lokasi 2 (INSIDE 30m).
+        final gps = _FakeGpsService()
+          ..position = GpsPositionSnapshot(
+            latitude: -6.200110,
+            longitude: 106.816666,
+            accuracyMeters: 6.0,
+            capturedAt: DateTime.now().toUtc(),
+          );
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              securityApiClientProvider.overrideWithValue(api),
+              gpsLocationServiceProvider.overrideWithValue(gps),
+            ],
+            child: const MaterialApp(home: SecurityAbsenScreen()),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('Dalam radius Lokasi 2'), findsOneWidget);
+        expect(find.textContaining('Dalam radius Lokasi 1'), findsNothing);
+
+        // Now simulate accuracy 15m (> RT limit 10m) while still inside Lokasi 2
+        gps.position = GpsPositionSnapshot(
+          latitude: -6.200250,
+          longitude: 106.816666,
+          accuracyMeters: 15.0,
+          capturedAt: DateTime.now().toUtc(),
+        );
+        await tester.ensureVisible(
+          find.byKey(const Key('gps_attendance_action_button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('gps_attendance_action_button')));
+        await tester.pumpAndSettle();
+
+        expect(
+          find.textContaining('batas akurasi sinyal GPS RT maksimal 10 m'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Status posisi: Dalam radius Lokasi 2'),
+          findsOneWidget,
+        );
+      },
+    );
   });
 }
