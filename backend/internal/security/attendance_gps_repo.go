@@ -685,11 +685,15 @@ func (r *Repository) recordAttendanceCoreTx(
 				tYestStart := tTodayStart.AddDate(0, 0, -1)
 				tYestEnd := tTodayEnd.AddDate(0, 0, -1)
 
+				tailMin := c.missOutMin
+				if c.winAfter > tailMin {
+					tailMin = c.winAfter
+				}
 				if c.crossesMidnight && c.checkedIn.Valid && !c.checkedOut.Valid && !c.checkedIn.Time.Before(tYestStart.Add(-time.Duration(c.winBefore)*time.Minute)) && c.checkedIn.Time.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) {
 					c.schedStart = tYestStart.UTC()
 					c.schedEnd = tYestEnd.UTC()
 					c.shiftDate = tYestStart.Format("2006-01-02")
-				} else if c.crossesMidnight && nowJkt.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) && !nowJkt.After(tYestEnd.Add(time.Duration(c.missOutMin)*time.Minute)) {
+				} else if c.crossesMidnight && nowJkt.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) && !nowJkt.After(tYestEnd.Add(time.Duration(tailMin)*time.Minute)) {
 					c.schedStart = tYestStart.UTC()
 					c.schedEnd = tYestEnd.UTC()
 					c.shiftDate = tYestStart.Format("2006-01-02")
@@ -767,7 +771,7 @@ func (r *Repository) recordAttendanceCoreTx(
 				continue
 			}
 			openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-			closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
+			closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
 			if !now.Before(openAt) && !now.After(closeAt) {
 				return c
 			}
@@ -793,7 +797,7 @@ func (r *Repository) recordAttendanceCoreTx(
 			for i := range candidates {
 				c := &candidates[i]
 				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
+				closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
 				inWindow := !now.Before(openAt) && !now.After(closeAt)
 				if inWindow {
 					if c.checkedIn.Valid && !c.checkedOut.Valid {
@@ -820,7 +824,7 @@ func (r *Repository) recordAttendanceCoreTx(
 			for i := range candidates {
 				c := &candidates[i]
 				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
+				closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
 				inWindow := !now.Before(openAt) && !now.After(closeAt)
 				if inWindow && c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang {
 					return nil, "", "", newAppError(409, "already_checked_out", "you have already completed attendance for this shift", ErrAlreadyCheckedOut)

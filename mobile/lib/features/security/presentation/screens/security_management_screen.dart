@@ -4963,8 +4963,8 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
                 ),
                 validator: (v) {
                   final val = int.tryParse(v?.trim() ?? '');
-                  if (val == null || val < 0 || val > 180) {
-                    return 'Toleransi keterlambatan harus antara 0 dan 180 menit';
+                  if (val == null || val < 0 || val > 240) {
+                    return 'Toleransi keterlambatan harus antara 0 dan 240 menit';
                   }
                   return null;
                 },
