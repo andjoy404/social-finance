@@ -3,7 +3,7 @@ import { useAuth, canManageAnnouncements } from '@/app/AuthContext'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
-import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import { CommunityLocationAndLinksDisplay, CopyScheduleButton } from '@/components/CommunityFormExtras'
 import { Pagination } from '@/components/Pagination'
 import { SearchBox } from '@/components/SearchBox'
 import { FilterDropdown } from '@/components/FilterDropdown'
@@ -789,8 +789,14 @@ export function AnnouncementManagement() {
             </div>
 
             {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end) && (
-              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12 }}>
-                <strong>Jadwal Tayang:</strong> {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end)}
+              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+                <div>
+                  <strong>Jadwal Pengumuman:</strong> {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end)}
+                </div>
+                <CopyScheduleButton
+                  startsAt={viewingAnnouncement.scheduled_start}
+                  endsAt={viewingAnnouncement.scheduled_end}
+                />
               </div>
             )}
 

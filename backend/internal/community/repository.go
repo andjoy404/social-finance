@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"social-finance/internal/database"
 )
@@ -133,6 +134,7 @@ func (r *Repository) ListActivities(ctx context.Context, tx *sql.Tx, rtID, pubSt
 
 	query := fmt.Sprintf(`
 		SELECT id, rt_id, title, description, poster_url, starts_at, ends_at,
+		       publish_starts_at, publish_ends_at,
 		       location, location_latitude, location_longitude, location_address, additional_links,
 		       organizer, organizer_contacts, status, publication_status, show_on_banner,
 		       archived_at, style_config, created_by, updated_by, created_at, updated_at
@@ -154,11 +156,11 @@ func (r *Repository) ListActivities(ctx context.Context, tx *sql.Tx, rtID, pubSt
 		var a Activity
 		var desc, poster, loc, locAddr, org, cBy, uBy sql.NullString
 		var locLat, locLng sql.NullFloat64
-		var endsAt sql.NullTime
-		var archivedAt sql.NullTime
+		var endsAt, pubStart, pubEnd, archivedAt sql.NullTime
 		var linksBytes, contactsBytes, styleConfigBytes []byte
 		if err := rows.Scan(
 			&a.ID, &a.RTID, &a.Title, &desc, &poster, &a.StartsAt, &endsAt,
+			&pubStart, &pubEnd,
 			&loc, &locLat, &locLng, &locAddr, &linksBytes,
 			&org, &contactsBytes, &a.Status, &a.PublicationStatus, &a.ShowOnBanner,
 			&archivedAt, &styleConfigBytes, &cBy, &uBy, &a.CreatedAt, &a.UpdatedAt,
@@ -173,6 +175,12 @@ func (r *Repository) ListActivities(ctx context.Context, tx *sql.Tx, rtID, pubSt
 		}
 		if endsAt.Valid {
 			a.EndsAt = &endsAt.Time
+		}
+		if pubStart.Valid {
+			a.PublishStartsAt = &pubStart.Time
+		}
+		if pubEnd.Valid {
+			a.PublishEndsAt = &pubEnd.Time
 		}
 		if loc.Valid {
 			a.Location = &loc.String
@@ -214,6 +222,7 @@ func (r *Repository) ListActivities(ctx context.Context, tx *sql.Tx, rtID, pubSt
 func (r *Repository) GetActivityByID(ctx context.Context, tx *sql.Tx, rtID, id string) (*Activity, error) {
 	query := `
 		SELECT id, rt_id, title, description, poster_url, starts_at, ends_at,
+		       publish_starts_at, publish_ends_at,
 		       location, location_latitude, location_longitude, location_address, additional_links,
 		       organizer, organizer_contacts, status, publication_status, show_on_banner,
 		       archived_at, style_config, created_by, updated_by, created_at, updated_at
@@ -223,10 +232,11 @@ func (r *Repository) GetActivityByID(ctx context.Context, tx *sql.Tx, rtID, id s
 	var a Activity
 	var desc, poster, loc, locAddr, org, cBy, uBy sql.NullString
 	var locLat, locLng sql.NullFloat64
-	var endsAt, archivedAt sql.NullTime
+	var endsAt, pubStart, pubEnd, archivedAt sql.NullTime
 	var linksBytes, contactsBytes, styleConfigBytes []byte
 	err := r.db(tx).QueryRowContext(ctx, query, rtID, id).Scan(
 		&a.ID, &a.RTID, &a.Title, &desc, &poster, &a.StartsAt, &endsAt,
+		&pubStart, &pubEnd,
 		&loc, &locLat, &locLng, &locAddr, &linksBytes,
 		&org, &contactsBytes, &a.Status, &a.PublicationStatus, &a.ShowOnBanner,
 		&archivedAt, &styleConfigBytes, &cBy, &uBy, &a.CreatedAt, &a.UpdatedAt,
@@ -245,6 +255,12 @@ func (r *Repository) GetActivityByID(ctx context.Context, tx *sql.Tx, rtID, id s
 	}
 	if endsAt.Valid {
 		a.EndsAt = &endsAt.Time
+	}
+	if pubStart.Valid {
+		a.PublishStartsAt = &pubStart.Time
+	}
+	if pubEnd.Valid {
+		a.PublishEndsAt = &pubEnd.Time
 	}
 	if loc.Valid {
 		a.Location = &loc.String
@@ -291,16 +307,18 @@ func (r *Repository) CreateActivity(ctx context.Context, tx *sql.Tx, a *Activity
 	query := `
 		INSERT INTO activities (
 			rt_id, title, description, poster_url, starts_at, ends_at,
+			publish_starts_at, publish_ends_at,
 			location, location_latitude, location_longitude, location_address, additional_links,
 			organizer, organizer_contacts, status, publication_status, show_on_banner,
 			archived_at, style_config, created_by, updated_by, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, NOW(), NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21, NOW(), NOW()
 		)
 		RETURNING id, created_at, updated_at
 	`
 	return r.db(tx).QueryRowContext(ctx, query,
 		a.RTID, a.Title, a.Description, a.PosterURL, a.StartsAt, a.EndsAt,
+		a.PublishStartsAt, a.PublishEndsAt,
 		a.Location, a.LocationLatitude, a.LocationLongitude, a.LocationAddress, linksJSON,
 		a.Organizer, contactsJSON, a.Status, a.PublicationStatus, a.ShowOnBanner,
 		a.ArchivedAt, styleJSON, a.CreatedBy,
@@ -318,15 +336,17 @@ func (r *Repository) UpdateActivity(ctx context.Context, tx *sql.Tx, a *Activity
 	query := `
 		UPDATE activities
 		SET title = $3, description = $4, poster_url = $5, starts_at = $6, ends_at = $7,
-		    location = $8, location_latitude = $9, location_longitude = $10, location_address = $11,
-		    additional_links = $12, organizer = $13, organizer_contacts = $14,
-		    show_on_banner = $15, style_config = $16,
-		    updated_by = $17, updated_at = NOW()
+		    publish_starts_at = $8, publish_ends_at = $9,
+		    location = $10, location_latitude = $11, location_longitude = $12, location_address = $13,
+		    additional_links = $14, organizer = $15, organizer_contacts = $16,
+		    show_on_banner = $17, style_config = $18,
+		    updated_by = $19, updated_at = NOW()
 		WHERE rt_id = $1 AND id = $2
 		RETURNING updated_at
 	`
 	return r.db(tx).QueryRowContext(ctx, query,
 		a.RTID, a.ID, a.Title, a.Description, a.PosterURL, a.StartsAt, a.EndsAt,
+		a.PublishStartsAt, a.PublishEndsAt,
 		a.Location, a.LocationLatitude, a.LocationLongitude, a.LocationAddress,
 		linksJSON, a.Organizer, contactsJSON, a.ShowOnBanner, styleJSON, a.UpdatedBy,
 	).Scan(&a.UpdatedAt)
@@ -459,7 +479,7 @@ func (r *Repository) ListAnnouncements(ctx context.Context, tx *sql.Tx, rtID, st
 	query := fmt.Sprintf(`
 		SELECT id, rt_id, title, body, image_url, deep_link,
 		       location_latitude, location_longitude, location_address, additional_links, organizer_contacts,
-		       template_id, scheduled_start, scheduled_end, priority, display_order, status,
+		       template_id, scheduled_start, scheduled_end, publish_starts_at, publish_ends_at, priority, display_order, status,
 		       published_at, snapshot_content, is_permanent, style_config, created_by, updated_by, created_at, updated_at
 		FROM announcements
 		%s
@@ -479,12 +499,12 @@ func (r *Repository) ListAnnouncements(ctx context.Context, tx *sql.Tx, rtID, st
 		var an Announcement
 		var img, link, locAddr, tmplID, cBy, uBy sql.NullString
 		var locLat, locLng sql.NullFloat64
-		var schedStart, schedEnd, pubAt sql.NullTime
+		var schedStart, schedEnd, pubStart, pubEnd, pubAt sql.NullTime
 		var linksBytes, contactsBytes, snapshotBytes, styleConfigBytes []byte
 		if err := rows.Scan(
 			&an.ID, &an.RTID, &an.Title, &an.Body, &img, &link,
 			&locLat, &locLng, &locAddr, &linksBytes, &contactsBytes,
-			&tmplID, &schedStart, &schedEnd, &an.Priority, &an.DisplayOrder, &an.Status,
+			&tmplID, &schedStart, &schedEnd, &pubStart, &pubEnd, &an.Priority, &an.DisplayOrder, &an.Status,
 			&pubAt, &snapshotBytes, &an.IsPermanent, &styleConfigBytes, &cBy, &uBy, &an.CreatedAt, &an.UpdatedAt,
 		); err != nil {
 			return nil, 0, fmt.Errorf("scan announcement: %w", err)
@@ -516,6 +536,12 @@ func (r *Repository) ListAnnouncements(ctx context.Context, tx *sql.Tx, rtID, st
 		}
 		if schedEnd.Valid {
 			an.ScheduledEnd = &schedEnd.Time
+		}
+		if pubStart.Valid {
+			an.PublishStartsAt = &pubStart.Time
+		}
+		if pubEnd.Valid {
+			an.PublishEndsAt = &pubEnd.Time
 		}
 		if pubAt.Valid {
 			an.PublishedAt = &pubAt.Time
@@ -568,7 +594,7 @@ func (r *Repository) GetAnnouncementByID(ctx context.Context, tx *sql.Tx, rtID, 
 	query := `
 		SELECT id, rt_id, title, body, image_url, deep_link,
 		       location_latitude, location_longitude, location_address, additional_links, organizer_contacts,
-		       template_id, scheduled_start, scheduled_end, priority, display_order, status,
+		       template_id, scheduled_start, scheduled_end, publish_starts_at, publish_ends_at, priority, display_order, status,
 		       published_at, snapshot_content, is_permanent, style_config, created_by, updated_by, created_at, updated_at
 		FROM announcements
 		WHERE rt_id = $1 AND id = $2
@@ -576,12 +602,12 @@ func (r *Repository) GetAnnouncementByID(ctx context.Context, tx *sql.Tx, rtID, 
 	var an Announcement
 	var img, link, locAddr, tmplID, cBy, uBy sql.NullString
 	var locLat, locLng sql.NullFloat64
-	var schedStart, schedEnd, pubAt sql.NullTime
+	var schedStart, schedEnd, pubStart, pubEnd, pubAt sql.NullTime
 	var linksBytes, contactsBytes, snapshotBytes, styleConfigBytes []byte
 	err := r.db(tx).QueryRowContext(ctx, query, rtID, id).Scan(
 		&an.ID, &an.RTID, &an.Title, &an.Body, &img, &link,
 		&locLat, &locLng, &locAddr, &linksBytes, &contactsBytes,
-		&tmplID, &schedStart, &schedEnd, &an.Priority, &an.DisplayOrder, &an.Status,
+		&tmplID, &schedStart, &schedEnd, &pubStart, &pubEnd, &an.Priority, &an.DisplayOrder, &an.Status,
 		&pubAt, &snapshotBytes, &an.IsPermanent, &styleConfigBytes, &cBy, &uBy, &an.CreatedAt, &an.UpdatedAt,
 	)
 	if err != nil {
@@ -618,6 +644,12 @@ func (r *Repository) GetAnnouncementByID(ctx context.Context, tx *sql.Tx, rtID, 
 	if schedEnd.Valid {
 		an.ScheduledEnd = &schedEnd.Time
 	}
+	if pubStart.Valid {
+		an.PublishStartsAt = &pubStart.Time
+	}
+	if pubEnd.Valid {
+		an.PublishEndsAt = &pubEnd.Time
+	}
 	if pubAt.Valid {
 		an.PublishedAt = &pubAt.Time
 	}
@@ -652,17 +684,17 @@ func (r *Repository) CreateAnnouncement(ctx context.Context, tx *sql.Tx, an *Ann
 		INSERT INTO announcements (
 			rt_id, title, body, image_url, deep_link,
 			location_latitude, location_longitude, location_address, additional_links, organizer_contacts,
-			template_id, scheduled_start, scheduled_end, priority, display_order, status,
+			template_id, scheduled_start, scheduled_end, publish_starts_at, publish_ends_at, priority, display_order, status,
 			published_at, snapshot_content, is_permanent, style_config, created_by, updated_by, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $21, NOW(), NOW()
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $23, NOW(), NOW()
 		)
 		RETURNING id, created_at, updated_at
 	`
 	return r.db(tx).QueryRowContext(ctx, query,
 		an.RTID, an.Title, an.Body, an.ImageURL, an.DeepLink,
 		an.LocationLatitude, an.LocationLongitude, an.LocationAddress, linksJSON, contactsJSON,
-		an.TemplateID, an.ScheduledStart, an.ScheduledEnd, an.Priority, an.DisplayOrder, an.Status,
+		an.TemplateID, an.ScheduledStart, an.ScheduledEnd, an.PublishStartsAt, an.PublishEndsAt, an.Priority, an.DisplayOrder, an.Status,
 		an.PublishedAt, snapshotJSON, an.IsPermanent, styleJSON, an.CreatedBy,
 	).Scan(&an.ID, &an.CreatedAt, &an.UpdatedAt)
 }
@@ -680,15 +712,19 @@ func (r *Repository) UpdateAnnouncement(ctx context.Context, tx *sql.Tx, an *Ann
 		SET title = $3, body = $4, image_url = $5, deep_link = $6,
 		    location_latitude = $7, location_longitude = $8, location_address = $9,
 		    additional_links = $10, organizer_contacts = $11,
-		    template_id = $12, scheduled_start = $13, scheduled_end = $14, priority = $15, display_order = $16,
-		    style_config = $17, updated_by = $18, updated_at = NOW()
+		    template_id = $12, scheduled_start = $13, scheduled_end = $14,
+		    publish_starts_at = $15, publish_ends_at = $16,
+		    priority = $17, display_order = $18,
+		    style_config = $19, updated_by = $20, updated_at = NOW()
 		WHERE rt_id = $1 AND id = $2
 		RETURNING updated_at
 	`
 	return r.db(tx).QueryRowContext(ctx, query,
 		an.RTID, an.ID, an.Title, an.Body, an.ImageURL, an.DeepLink,
 		an.LocationLatitude, an.LocationLongitude, an.LocationAddress, linksJSON, contactsJSON,
-		an.TemplateID, an.ScheduledStart, an.ScheduledEnd, an.Priority, an.DisplayOrder,
+		an.TemplateID, an.ScheduledStart, an.ScheduledEnd,
+		an.PublishStartsAt, an.PublishEndsAt,
+		an.Priority, an.DisplayOrder,
 		styleJSON, an.UpdatedBy,
 	).Scan(&an.UpdatedAt)
 }
@@ -816,7 +852,7 @@ func (r *Repository) GetBannerTemplateByID(ctx context.Context, tx *sql.Tx, rtID
 // Banners
 // -----------------------------------------------------------------------------
 
-func (r *Repository) ListActiveBanners(ctx context.Context, tx *sql.Tx, rtID string) ([]Banner, error) {
+func (r *Repository) ListActiveBanners(ctx context.Context, tx *sql.Tx, rtID string, now time.Time) ([]Banner, error) {
 	query := `
 		SELECT b.id, b.rt_id, b.source_type, b.source_id, b.template_id, b.title, b.body,
 		       COALESCE(b.image_url, bt.image_url) AS image_url,
@@ -825,11 +861,11 @@ func (r *Repository) ListActiveBanners(ctx context.Context, tx *sql.Tx, rtID str
 		FROM banners b
 		LEFT JOIN banner_templates bt ON bt.id = b.template_id
 		WHERE b.rt_id = $1 AND b.is_active = true
-		  AND (b.start_at IS NULL OR b.start_at <= NOW())
-		  AND (b.end_at IS NULL OR b.end_at > NOW())
+		  AND (b.start_at IS NULL OR b.start_at <= $2)
+		  AND (b.end_at IS NULL OR b.end_at > $2)
 		ORDER BY b.is_pinned DESC, b.priority DESC, b.display_order ASC, b.created_at DESC
 	`
-	rows, err := r.db(tx).QueryContext(ctx, query, rtID)
+	rows, err := r.db(tx).QueryContext(ctx, query, rtID, now)
 	if err != nil {
 		return nil, fmt.Errorf("list active banners: %w", err)
 	}

@@ -40,6 +40,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
 
   DateTime _startDate = DateTime.now().add(const Duration(days: 3));
   DateTime? _endDate;
+  DateTime? _publishStartsAt;
+  DateTime? _publishEndsAt;
   double? _locationLatitude;
   double? _locationLongitude;
   String? _locationAddress;
@@ -77,6 +79,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     'budget': _budgetCtrl.text,
     'startDate': _startDate,
     'endDate': _endDate,
+    'publishStartsAt': _publishStartsAt,
+    'publishEndsAt': _publishEndsAt,
     'showOnBanner': _showOnBanner,
     'publishNow': _publishNow,
     'posterUrl': _posterUrl,
@@ -112,6 +116,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       _budgetCtrl.text = existing.budgetPlanned ?? '';
       _startDate = existing.startDate.toLocal();
       _endDate = existing.endDate?.toLocal();
+      _publishStartsAt = existing.publishStartsAt?.toLocal();
+      _publishEndsAt = existing.publishEndsAt?.toLocal();
       _showOnBanner = existing.showOnBanner;
       _publishNow = existing.publicationStatus == 'published';
       _posterUrl = existing.posterUrl;
@@ -170,6 +176,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           _budgetCtrl.text = existing.budgetPlanned ?? '';
           _startDate = existing.startDate.toLocal();
           _endDate = existing.endDate?.toLocal();
+          _publishStartsAt = existing.publishStartsAt?.toLocal();
+          _publishEndsAt = existing.publishEndsAt?.toLocal();
           _showOnBanner = existing.showOnBanner;
           _posterUrl = existing.posterUrl;
           _styleConfig = existing.styleConfig ??
@@ -246,7 +254,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool publish = false}) async {
+    if (_isSaving) return;
     final title = _titleCtrl.text.trim();
     final location = _locationCtrl.text.trim();
     final description = _descCtrl.text.trim();
@@ -259,6 +268,14 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     }
     if (_endDate != null && !_endDate!.isAfter(_startDate)) {
       setState(() => _error = 'Waktu selesai harus setelah waktu mulai');
+      return;
+    }
+    if (_publishStartsAt != null &&
+        _publishEndsAt != null &&
+        !_publishEndsAt!.isAfter(_publishStartsAt!)) {
+      setState(
+        () => _error = 'Selesai Publikasi harus setelah Mulai Publikasi',
+      );
       return;
     }
 
@@ -305,6 +322,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       'budget_planned': budget.isEmpty ? null : budget,
       'starts_at': _startDate.toUtc().toIso8601String(),
       'ends_at': _endDate?.toUtc().toIso8601String(),
+      'publish_starts_at': _publishStartsAt?.toUtc().toIso8601String(),
+      'publish_ends_at': _publishEndsAt?.toUtc().toIso8601String(),
       'show_on_banner': _showOnBanner,
       'poster_url': effectivePosterUrl,
       'style_config': _showOnBanner && _styleConfig != null
@@ -316,7 +335,19 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       final repo = ref.read(communityRepositoryProvider);
       if (_isEditing) {
         await repo.updateActivity(widget.activityId!, payload);
+        if (publish) {
+          await repo.publishActivity(widget.activityId!);
+        }
         if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              publish
+                  ? 'Kegiatan berhasil diterbitkan'
+                  : 'Perubahan kegiatan berhasil disimpan',
+            ),
+          ),
+        );
         FormNavigationGuard.exitAfterSave(
           context,
           routePath: _routePath,
@@ -324,9 +355,19 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           result: true,
         );
       } else {
-        payload['publication_status'] = _publishNow ? 'published' : 'draft';
+        final shouldPublish = publish || _publishNow;
+        payload['publish_now'] = shouldPublish;
         await repo.createActivity(payload);
         if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              shouldPublish
+                  ? 'Kegiatan berhasil diterbitkan'
+                  : 'Draf kegiatan berhasil disimpan',
+            ),
+          ),
+        );
         FormNavigationGuard.exitAfterSave(
           context,
           routePath: _routePath,
@@ -517,6 +558,49 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                   ),
                   const SizedBox(height: AppSpacing.base),
 
+                  Text(
+                    'Jadwal Publikasi (Banner Beranda)',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Atur kapan banner mulai dan berhenti tampil di Beranda secara terpisah dari jadwal kegiatan.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _scheduleTile(
+                    label: 'Mulai Publikasi (Opsional)',
+                    value: _publishStartsAt,
+                    onPick: () async {
+                      final picked = await _pickDateTime(
+                        _publishStartsAt ?? DateTime.now(),
+                      );
+                      if (picked != null) {
+                        setState(() => _publishStartsAt = picked);
+                      }
+                    },
+                    onClear: () => setState(() => _publishStartsAt = null),
+                  ),
+                  const SizedBox(height: 8),
+                  _scheduleTile(
+                    label: 'Selesai Publikasi (Opsional)',
+                    value: _publishEndsAt,
+                    onPick: () async {
+                      final picked = await _pickDateTime(
+                        _publishEndsAt ??
+                            (_publishStartsAt ?? DateTime.now())
+                                .add(const Duration(days: 7)),
+                      );
+                      if (picked != null) {
+                        setState(() => _publishEndsAt = picked);
+                      }
+                    },
+                    onClear: () => setState(() => _publishEndsAt = null),
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
                   if (_posterUrl != null && _posterUrl!.isNotEmpty) ...[
                     Text(
                       'Poster Kegiatan Terlampir',
@@ -593,6 +677,7 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                         child: SizedBox(
                           height: 48,
                           child: ElevatedButton(
+                            key: const Key('kegiatan-cancel-btn'),
                             onPressed: _isSaving ? null : _handlePop,
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.danger,
@@ -606,12 +691,29 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            key: const Key('kegiatan-save-btn'),
+                            onPressed: _isSaving ? null : () => _submit(publish: false),
+                            style: OutlinedButton.styleFrom(
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.base),
+                              ),
+                            ),
+                            child: Text(_isSaving ? '...' : 'Simpan'),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: SizedBox(
                           height: 48,
                           child: ElevatedButton(
-                            onPressed: _isSaving ? null : _submit,
+                            key: const Key('kegiatan-publish-btn'),
+                            onPressed: _isSaving ? null : () => _submit(publish: true),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.success,
                               foregroundColor: Colors.white,
@@ -620,7 +722,16 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                                 borderRadius: BorderRadius.circular(AppRadius.base),
                               ),
                             ),
-                            child: Text(_isSaving ? 'Menyimpan...' : 'Simpan'),
+                            child: _isSaving
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Text('Terbitkan'),
                           ),
                         ),
                       ),

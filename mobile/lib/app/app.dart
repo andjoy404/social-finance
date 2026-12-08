@@ -15,6 +15,7 @@ import 'package:social_finance/core/api/client.dart';
 import 'package:social_finance/core/api/config.dart';
 import 'package:social_finance/core/providers/theme_provider.dart';
 import '../core/notification/notification_url_helper.dart';
+import '../core/notification/community_notification_route.dart';
 import '../core/notification/push_notification_service.dart';
 import '../features/auth/data/mock_auth_repository.dart';
 import '../features/auth/presentation/screens/login_screen.dart';
@@ -279,6 +280,17 @@ String normalizeNotificationTarget(
     }
     final q = reportId.isNotEmpty ? '&report_id=$reportId' : '';
     return '/home/security-management?tab=paket&subtab=list$q';
+  }
+
+  // 3b. Community Activity & Announcement deep links take priority over generic
+  // notification_id detail pages so tapping a Kegiatan/Pengumuman notification
+  // opens the exact detail screen by ID (foreground, background, terminated).
+  final communityTarget = resolveCommunityNotificationRoute(
+    rawDeepLink: rawLink,
+    payload: payload,
+  );
+  if (communityTarget != null) {
+    return communityTarget;
   }
 
   // 4. Explicit notification detail path or legacy /notifications path

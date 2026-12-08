@@ -191,6 +191,8 @@ func (s *service) broadcastActivityEvent(ctx context.Context, p ActivityPayload,
 			SentAt:   time.Now().UTC().Format(time.RFC3339Nano),
 		}
 		payloadMap := payload.ToMap()
+		payloadMap["entity_id"] = p.ID
+		payloadMap["route"] = vars["deep_link"]
 		payloadMap["activity_id"] = p.ID
 		payloadMap["activity_type"] = eventType
 		payloadMap["tanggal_kegiatan"] = vars["tanggal_kegiatan"]

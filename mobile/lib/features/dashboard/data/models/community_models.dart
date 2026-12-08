@@ -457,6 +457,8 @@ class CommunityActivity {
   final DateTime? archivedAt;
   final DateTime startDate;
   final DateTime? endDate;
+  final DateTime? publishStartsAt;
+  final DateTime? publishEndsAt;
   final String? budgetPlanned;
   final String? budgetActual;
   final String? picUserId;
@@ -486,6 +488,8 @@ class CommunityActivity {
     this.archivedAt,
     required this.startDate,
     this.endDate,
+    this.publishStartsAt,
+    this.publishEndsAt,
     this.budgetPlanned,
     this.budgetActual,
     this.picUserId,
@@ -523,6 +527,12 @@ class CommunityActivity {
           ? DateTime.tryParse(startsAt.toString()) ?? DateTime.now()
           : DateTime.now(),
       endDate: endsAt != null ? DateTime.tryParse(endsAt.toString()) : null,
+      publishStartsAt: json['publish_starts_at'] != null
+          ? DateTime.tryParse(json['publish_starts_at'].toString())
+          : null,
+      publishEndsAt: json['publish_ends_at'] != null
+          ? DateTime.tryParse(json['publish_ends_at'].toString())
+          : null,
       budgetPlanned: json['budget_planned']?.toString(),
       budgetActual: json['budget_actual']?.toString(),
       picUserId: json['pic_user_id'] as String?,
@@ -562,6 +572,8 @@ class CommunityAnnouncement {
   final String? templateId;
   final DateTime? scheduledStart;
   final DateTime? scheduledEnd;
+  final DateTime? publishStartsAt;
+  final DateTime? publishEndsAt;
   final int priority;
   final int displayOrder;
   final String status; // draft, scheduled, active, expired, archived
@@ -585,6 +597,8 @@ class CommunityAnnouncement {
     this.templateId,
     this.scheduledStart,
     this.scheduledEnd,
+    this.publishStartsAt,
+    this.publishEndsAt,
     required this.priority,
     required this.displayOrder,
     required this.status,
@@ -613,6 +627,12 @@ class CommunityAnnouncement {
           : null,
       scheduledEnd: json['scheduled_end'] != null
           ? DateTime.tryParse(json['scheduled_end'].toString())
+          : null,
+      publishStartsAt: json['publish_starts_at'] != null
+          ? DateTime.tryParse(json['publish_starts_at'].toString())
+          : null,
+      publishEndsAt: json['publish_ends_at'] != null
+          ? DateTime.tryParse(json['publish_ends_at'].toString())
           : null,
       priority: (json['priority'] as num?)?.toInt() ?? 1,
       displayOrder: (json['display_order'] as num?)?.toInt() ?? 0,

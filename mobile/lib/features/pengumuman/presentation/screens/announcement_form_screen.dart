@@ -58,6 +58,8 @@ class _AnnouncementFormScreenState
   BannerStyleConfig? _styleConfig;
   DateTime? _scheduledStart;
   DateTime? _scheduledEnd;
+  DateTime? _publishStartsAt;
+  DateTime? _publishEndsAt;
   double? _locationLatitude;
   double? _locationLongitude;
   String? _locationAddress;
@@ -94,6 +96,8 @@ class _AnnouncementFormScreenState
     'displayOrder': _displayOrderCtrl.text,
     'scheduledStart': _scheduledStart,
     'scheduledEnd': _scheduledEnd,
+    'publishStartsAt': _publishStartsAt,
+    'publishEndsAt': _publishEndsAt,
     'imageUrl': _imageUrl,
     'selectedTemplateId': _selectedTemplateId,
     'styleConfig': _styleConfig?.toJson(),
@@ -133,6 +137,8 @@ class _AnnouncementFormScreenState
       _displayOrderCtrl.text = existing.displayOrder.toString();
       _scheduledStart = existing.scheduledStart?.toLocal();
       _scheduledEnd = existing.scheduledEnd?.toLocal();
+      _publishStartsAt = existing.publishStartsAt?.toLocal();
+      _publishEndsAt = existing.publishEndsAt?.toLocal();
       _imageUrl = existing.imageUrl;
       _selectedTemplateId = existing.templateId;
       _styleConfig = existing.styleConfig;
@@ -179,6 +185,8 @@ class _AnnouncementFormScreenState
           _displayOrderCtrl.text = existing.displayOrder.toString();
           _scheduledStart = existing.scheduledStart?.toLocal();
           _scheduledEnd = existing.scheduledEnd?.toLocal();
+          _publishStartsAt = existing.publishStartsAt?.toLocal();
+          _publishEndsAt = existing.publishEndsAt?.toLocal();
           _imageUrl = existing.imageUrl;
           _selectedTemplateId = existing.templateId;
           _styleConfig = existing.styleConfig ??
@@ -337,6 +345,14 @@ class _AnnouncementFormScreenState
       setState(() => _error = 'Jadwal berakhir harus setelah jadwal mulai');
       return;
     }
+    if (_publishStartsAt != null &&
+        _publishEndsAt != null &&
+        !_publishEndsAt!.isAfter(_publishStartsAt!)) {
+      setState(
+        () => _error = 'Selesai Publikasi harus setelah Mulai Publikasi',
+      );
+      return;
+    }
     if (deepLink.isNotEmpty) {
       final ok = _allowedDeepLinkPrefixes.any(
         (p) => deepLink == p || deepLink.startsWith('$p/'),
@@ -393,6 +409,8 @@ class _AnnouncementFormScreenState
       'template_id': _selectedTemplateId,
       'scheduled_start': _scheduledStart?.toUtc().toIso8601String(),
       'scheduled_end': _scheduledEnd?.toUtc().toIso8601String(),
+      'publish_starts_at': _publishStartsAt?.toUtc().toIso8601String(),
+      'publish_ends_at': _publishEndsAt?.toUtc().toIso8601String(),
       'priority': priority,
       'display_order': displayOrder,
       'style_config': _styleConfig?.toJson(),
@@ -609,6 +627,48 @@ class _AnnouncementFormScreenState
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: AppSpacing.base),
+                Text(
+                  'Jadwal Publikasi (Banner Beranda)',
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Atur kapan pengumuman mulai dan berhenti tampil di Banner Beranda.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                _scheduleTile(
+                  label: 'Mulai Publikasi (Opsional)',
+                  value: _publishStartsAt,
+                  onPick: () async {
+                    final picked = await _pickDateTime(
+                      _publishStartsAt ?? DateTime.now(),
+                    );
+                    if (picked != null) {
+                      setState(() => _publishStartsAt = picked);
+                    }
+                  },
+                  onClear: () => setState(() => _publishStartsAt = null),
+                ),
+                const SizedBox(height: 8),
+                _scheduleTile(
+                  label: 'Selesai Publikasi (Opsional)',
+                  value: _publishEndsAt,
+                  onPick: () async {
+                    final picked = await _pickDateTime(
+                      _publishEndsAt ??
+                          (_publishStartsAt ?? DateTime.now())
+                              .add(const Duration(days: 7)),
+                    );
+                    if (picked != null) {
+                      setState(() => _publishEndsAt = picked);
+                    }
+                  },
+                  onClear: () => setState(() => _publishEndsAt = null),
                 ),
                 const SizedBox(height: AppSpacing.base),
                 Text(

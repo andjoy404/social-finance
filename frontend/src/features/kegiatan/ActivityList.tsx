@@ -33,7 +33,7 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { CommunityImage } from '@/components/CommunityImage'
-import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import { CommunityLocationAndLinksDisplay, CopyScheduleButton } from '@/components/CommunityFormExtras'
 import { ActivityModal } from './ActivityModal'
 
 function formatDateId(date: Date): string {
@@ -549,6 +549,9 @@ export function ActivityList() {
                   {formatTimeId(new Date(viewingActivity.starts_at))} WIB
                   {viewingActivity.ends_at && ` — ${formatTimeId(new Date(viewingActivity.ends_at))} WIB`}
                 </span>
+              </div>
+              <div style={{ marginTop: 4 }}>
+                <CopyScheduleButton startsAt={viewingActivity.starts_at} endsAt={viewingActivity.ends_at} />
               </div>
               {viewingActivity.location && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>

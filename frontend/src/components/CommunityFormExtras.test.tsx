@@ -4,6 +4,8 @@ import { ActivityModal } from '@/features/kegiatan/ActivityModal'
 import { AnnouncementModal } from '@/features/pengumuman/AnnouncementModal'
 import {
   CommunityLocationAndLinksDisplay,
+  CopyScheduleButton,
+  formatExecutionScheduleRange,
   validateAdditionalLinks,
   validateOrganizerContacts,
 } from '@/components/CommunityFormExtras'
@@ -510,5 +512,74 @@ describe('Community Enhancements — Web Forms & Display', () => {
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('https://example.com/daftar')
     })
+  })
+
+  it('formats execution schedule range in WIB and copies via single Copy Jadwal Kegiatan button', async () => {
+    const formatted = formatExecutionScheduleRange(
+      '2027-01-20T02:00:00Z',
+      '2027-01-20T08:00:00Z',
+    )
+    expect(formatted).toBe('20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB')
+
+    const startOnly = formatExecutionScheduleRange('2027-01-20T02:00:00Z', null)
+    expect(startOnly).toBe('20 Januari 2027, 09.00 WIB')
+
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    render(
+      <CopyScheduleButton
+        startsAt="2027-01-20T02:00:00Z"
+        endsAt="2027-01-20T08:00:00Z"
+      />,
+    )
+
+    const copyBtn = screen.getByRole('button', { name: /Copy Jadwal Kegiatan/i })
+    fireEvent.click(copyBtn)
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB')
+      expect(screen.getByText('Jadwal berhasil disalin')).toBeInTheDocument()
+    })
+  })
+
+  it('validates and submits independent publish_starts_at and publish_ends_at in ActivityModal', async () => {
+    const createSpy = vi.spyOn(api, 'apiCreateActivity').mockResolvedValue({} as any)
+    render(<ActivityModal onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    fireEvent.change(screen.getByPlaceholderText(/Contoh: Kerja Bakti Lingkungan/i), {
+      target: { value: 'Kerja Bakti Terjadwal' },
+    })
+    const startInput = document.querySelector('input[type="datetime-local"]') as HTMLInputElement
+    fireEvent.change(startInput, { target: { value: '2027-01-20T09:00' } })
+
+    const pubStart = screen.getByLabelText(/Mulai Publikasi/i)
+    const pubEnd = screen.getByLabelText(/Selesai Publikasi/i)
+
+    // Invalid range: end <= start
+    fireEvent.change(pubStart, { target: { value: '2027-01-15T10:00' } })
+    fireEvent.change(pubEnd, { target: { value: '2027-01-15T09:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kegiatan/i }))
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Selesai Publikasi harus lebih besar dari Mulai Publikasi/i),
+      ).toBeInTheDocument()
+    })
+    expect(createSpy).not.toHaveBeenCalled()
+
+    // Valid range: end > start
+    fireEvent.change(pubEnd, { target: { value: '2027-01-18T18:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kegiatan/i }))
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(1)
+    })
+    const sent = createSpy.mock.calls[0][1] as any
+    expect(sent.publish_starts_at).toBe(new Date('2027-01-15T10:00').toISOString())
+    expect(sent.publish_ends_at).toBe(new Date('2027-01-18T18:00').toISOString())
   })
 })

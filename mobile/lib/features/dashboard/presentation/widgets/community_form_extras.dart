@@ -136,6 +136,86 @@ validateCommunityOrganizerContacts(List<CommunityOrganizerContact> drafts) {
   return (contacts: out, error: null);
 }
 
+const List<String> _idFullMonths = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+];
+
+String _formatSingleWibDateTime(DateTime dt) {
+  final wib = dt.toUtc().add(const Duration(hours: 7));
+  final hh = wib.hour.toString().padLeft(2, '0');
+  final mm = wib.minute.toString().padLeft(2, '0');
+  return '${wib.day} ${_idFullMonths[wib.month - 1]} ${wib.year}, $hh.$mm';
+}
+
+/// Formats the execution schedule range (NEVER publication schedule) for clipboard copy:
+/// e.g. "20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB"
+String formatCommunityExecutionScheduleRange(
+  DateTime? startsAt,
+  DateTime? endsAt,
+) {
+  if (startsAt == null) return '';
+  final startText = _formatSingleWibDateTime(startsAt);
+  if (endsAt == null) return '$startText WIB';
+  return '$startText – ${_formatSingleWibDateTime(endsAt)} WIB';
+}
+
+/// Single button to copy the entire execution schedule range to clipboard.
+class CommunityCopyScheduleButton extends StatelessWidget {
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final Future<void> Function(String text)? onCopyText;
+
+  const CommunityCopyScheduleButton({
+    super.key,
+    required this.startsAt,
+    this.endsAt,
+    this.onCopyText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final formatted = formatCommunityExecutionScheduleRange(startsAt, endsAt);
+    if (formatted.isEmpty) return const SizedBox.shrink();
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: OutlinedButton.icon(
+        key: const Key('community-copy-schedule-btn'),
+        onPressed: () async {
+          if (onCopyText != null) {
+            await onCopyText!(formatted);
+          } else {
+            await Clipboard.setData(ClipboardData(text: formatted));
+          }
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Jadwal berhasil disalin'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+        },
+        icon: const Icon(Icons.copy_outlined, size: 16),
+        label: const Text('Copy Jadwal Kegiatan'),
+        style: OutlinedButton.styleFrom(
+          visualDensity: VisualDensity.compact,
+        ),
+      ),
+    );
+  }
+}
+
 /// Expandable multiline description field for Kegiatan and Pengumuman forms.
 /// Preserves the exact [TextEditingController] contents across expand/collapse.
 class ExpandableDescriptionField extends StatefulWidget {

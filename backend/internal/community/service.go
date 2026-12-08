@@ -70,6 +70,7 @@ type Service struct {
 	storage          storage.Service
 	onDutyReader     OnDutyReaderFunc
 	activityNotifier ActivityNotifier
+	nowFunc          func() time.Time
 }
 
 // NewService creates a new community Service.
@@ -77,7 +78,22 @@ func NewService(repo *Repository, store storage.Service) *Service {
 	return &Service{
 		repo:    repo,
 		storage: store,
+		nowFunc: time.Now,
 	}
+}
+
+// WithClock overrides the clock used for deterministic time-boundary tests.
+func (s *Service) WithClock(fn func() time.Time) {
+	if fn != nil {
+		s.nowFunc = fn
+	}
+}
+
+func (s *Service) now() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
 }
 
 // WithOnDutyReader attaches a security module reader for live on-duty officer status on Beranda.
@@ -301,6 +317,18 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		return nil, err
 	}
 
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
+
 	a := Activity{
 		RTID:              rtID,
 		Title:             strings.TrimSpace(req.Title),
@@ -308,6 +336,8 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		PosterURL:         req.PosterURL,
 		StartsAt:          startsAt,
 		EndsAt:            endsAt,
+		PublishStartsAt:   pubStartsAt,
+		PublishEndsAt:     pubEndsAt,
 		Location:          req.Location,
 		LocationLatitude:  locLat,
 		LocationLongitude: locLng,
@@ -400,11 +430,25 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 		return nil, err
 	}
 
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
+
 	existing.Title = strings.TrimSpace(req.Title)
 	existing.Description = req.Description
 	existing.PosterURL = req.PosterURL
 	existing.StartsAt = startsAt
 	existing.EndsAt = endsAt
+	existing.PublishStartsAt = pubStartsAt
+	existing.PublishEndsAt = pubEndsAt
 	existing.Location = req.Location
 	existing.LocationLatitude = locLat
 	existing.LocationLongitude = locLng
@@ -627,6 +671,8 @@ func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activit
 		"description":        a.Description,
 		"starts_at":          a.StartsAt,
 		"ends_at":            a.EndsAt,
+		"publish_starts_at":  a.PublishStartsAt,
+		"publish_ends_at":    a.PublishEndsAt,
 		"location":           a.Location,
 		"location_latitude":  a.LocationLatitude,
 		"location_longitude": a.LocationLongitude,
@@ -639,6 +685,8 @@ func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activit
 	})
 
 	link := fmt.Sprintf("/kegiatan/%s", a.ID)
+	// Beranda Banner visibility strictly follows independent Publication Schedule
+	// (publish_starts_at / publish_ends_at), NOT the activity execution schedule (starts_at / ends_at).
 	b := Banner{
 		RTID:            a.RTID,
 		SourceType:      "activity",
@@ -647,8 +695,8 @@ func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activit
 		Body:            a.Description,
 		ImageURL:        a.PosterURL,
 		DeepLink:        &link,
-		StartAt:         &a.StartsAt,
-		EndAt:           a.EndsAt,
+		StartAt:         a.PublishStartsAt,
+		EndAt:           a.PublishEndsAt,
 		Priority:        4,
 		DisplayOrder:    0,
 		IsPinned:        false,
@@ -773,6 +821,17 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 	if schedStart != nil && schedEnd != nil && !schedEnd.After(*schedStart) {
 		return nil, fmt.Errorf("%w: scheduled_end must be after scheduled_start", ErrValidation)
 	}
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
 
 	var styleJSON json.RawMessage
 	if req.StyleConfig != nil {
@@ -846,6 +905,8 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 		TemplateID:        req.TemplateID,
 		ScheduledStart:    schedStart,
 		ScheduledEnd:      schedEnd,
+		PublishStartsAt:   pubStartsAt,
+		PublishEndsAt:     pubEndsAt,
 		Priority:          priority,
 		DisplayOrder:      req.DisplayOrder,
 		Status:            status,
@@ -924,6 +985,17 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	if schedStart != nil && schedEnd != nil && !schedEnd.After(*schedStart) {
 		return nil, fmt.Errorf("%w: scheduled_end must be after scheduled_start", ErrValidation)
 	}
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
 
 	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
 	if err != nil {
@@ -955,6 +1027,8 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	existing.TemplateID = req.TemplateID
 	existing.ScheduledStart = schedStart
 	existing.ScheduledEnd = schedEnd
+	existing.PublishStartsAt = pubStartsAt
+	existing.PublishEndsAt = pubEndsAt
 	existing.Priority = priority
 	existing.DisplayOrder = req.DisplayOrder
 	existing.UpdatedBy = &userID
@@ -1133,6 +1207,17 @@ func (s *Service) syncAnnouncementBanner(ctx context.Context, tx *sql.Tx, an *An
 		sourceType = "iuran_reminder"
 	}
 
+	// Use independent Publication Schedule when provided; fall back to legacy
+	// scheduled_start / scheduled_end for older announcements without publish_* fields.
+	bannerStart := an.PublishStartsAt
+	if bannerStart == nil {
+		bannerStart = an.ScheduledStart
+	}
+	bannerEnd := an.PublishEndsAt
+	if bannerEnd == nil {
+		bannerEnd = an.ScheduledEnd
+	}
+
 	b := Banner{
 		RTID:            an.RTID,
 		SourceType:      sourceType,
@@ -1142,8 +1227,8 @@ func (s *Service) syncAnnouncementBanner(ctx context.Context, tx *sql.Tx, an *An
 		Body:            &an.Body,
 		ImageURL:        imgURL,
 		DeepLink:        an.DeepLink,
-		StartAt:         an.ScheduledStart,
-		EndAt:           an.ScheduledEnd,
+		StartAt:         bannerStart,
+		EndAt:           bannerEnd,
 		Priority:        an.Priority,
 		DisplayOrder:    an.DisplayOrder,
 		IsPinned:        an.Priority >= 10,
@@ -1179,7 +1264,7 @@ func (s *Service) GetBannerTemplateByID(ctx context.Context, rtID, id string) (*
 // -----------------------------------------------------------------------------
 
 func (s *Service) ListActiveBanners(ctx context.Context, rtID string) ([]Banner, error) {
-	banners, err := s.repo.ListActiveBanners(ctx, nil, rtID)
+	banners, err := s.repo.ListActiveBanners(ctx, nil, rtID, s.now())
 	if err != nil {
 		return nil, err
 	}

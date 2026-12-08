@@ -443,6 +443,13 @@ class _AnnouncementDetailScreenState
                       ],
                     ),
                   ],
+                  if (a.scheduledStart != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    CommunityCopyScheduleButton(
+                      startsAt: a.scheduledStart,
+                      endsAt: a.scheduledEnd,
+                    ),
+                  ],
                   if (isValidCommunityCoordinate(
                         a.locationLatitude,
                         a.locationLongitude,

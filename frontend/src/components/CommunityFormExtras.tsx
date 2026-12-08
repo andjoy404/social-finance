@@ -147,6 +147,175 @@ export function validateOrganizerContacts(contacts: CommunityOrganizerContact[])
   return { normalized, error: null }
 }
 
+export function formatLocalDateTimeInput(iso?: string | null): string {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const ID_MONTHS = [
+  'Januari',
+  'Februari',
+  'Maret',
+  'April',
+  'Mei',
+  'Juni',
+  'Juli',
+  'Agustus',
+  'September',
+  'Oktober',
+  'November',
+  'Desember',
+]
+
+function formatSingleWibDateTime(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  // Convert to WIB (UTC+7) deterministically regardless of host timezone
+  const wibMs = date.getTime() + 7 * 60 * 60 * 1000
+  const w = new Date(wibMs)
+  const day = w.getUTCDate()
+  const month = ID_MONTHS[w.getUTCMonth()]
+  const year = w.getUTCFullYear()
+  const hh = pad(w.getUTCHours())
+  const mm = pad(w.getUTCMinutes())
+  return `${day} ${month} ${year}, ${hh}.${mm}`
+}
+
+/**
+ * Formats the execution schedule range (NEVER publication schedule) for clipboard copy:
+ * e.g. "20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB"
+ */
+export function formatExecutionScheduleRange(
+  startsAt?: string | Date | null,
+  endsAt?: string | Date | null,
+): string {
+  if (!startsAt) return ''
+  const start = startsAt instanceof Date ? startsAt : new Date(startsAt)
+  if (Number.isNaN(start.getTime())) return ''
+  const startText = formatSingleWibDateTime(start)
+  if (!endsAt) return `${startText} WIB`
+  const end = endsAt instanceof Date ? endsAt : new Date(endsAt)
+  if (Number.isNaN(end.getTime())) return `${startText} WIB`
+  return `${startText} – ${formatSingleWibDateTime(end)} WIB`
+}
+
+export function CopyScheduleButton({
+  startsAt,
+  endsAt,
+}: {
+  startsAt?: string | Date | null
+  endsAt?: string | Date | null
+}) {
+  const [copied, setCopied] = useState(false)
+  const formatted = formatExecutionScheduleRange(startsAt, endsAt)
+  if (!formatted) return null
+
+  const handleCopy = async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(formatted)
+      }
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // Clipboard may be unavailable in restricted contexts
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className="sf-btn sf-btn-outline"
+      onClick={() => void handleCopy()}
+      style={{ fontSize: 12, padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+    >
+      <CopyOutlined />
+      <span>{copied ? 'Jadwal berhasil disalin' : 'Copy Jadwal Kegiatan'}</span>
+    </button>
+  )
+}
+
+export function PublishScheduleSection({
+  publishStartsAt,
+  publishEndsAt,
+  onChangeStart,
+  onChangeEnd,
+}: {
+  publishStartsAt: string
+  publishEndsAt: string
+  onChangeStart: (v: string) => void
+  onChangeEnd: (v: string) => void
+}) {
+  return (
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 10,
+        border: '1px solid var(--sf-border)',
+        background: 'var(--sf-bg)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div>
+        <div style={{ fontSize: 13, fontWeight: 600 }}>Jadwal Publikasi (Banner Beranda)</div>
+        <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginTop: 2 }}>
+          Atur kapan konten mulai dan berhenti tampil di Banner Beranda secara independen dari jadwal pelaksanaan.
+        </div>
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+        <div>
+          <label htmlFor="community-publish-starts-at" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+            Mulai Publikasi (Opsional)
+          </label>
+          <input
+            id="community-publish-starts-at"
+            type="datetime-local"
+            className="sf-form-input"
+            value={publishStartsAt}
+            onChange={(e) => onChangeStart(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--sf-border)',
+              background: 'var(--sf-surface)',
+              color: 'var(--sf-text)',
+              fontSize: 12,
+              boxSizing: 'border-box',
+            }}
+          />
+        </div>
+        <div>
+          <label htmlFor="community-publish-ends-at" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+            Selesai Publikasi (Opsional)
+          </label>
+          <input
+            id="community-publish-ends-at"
+            type="datetime-local"
+            className="sf-form-input"
+            value={publishEndsAt}
+            onChange={(e) => onChangeEnd(e.target.value)}
+            style={{
+              width: '100%',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--sf-border)',
+              background: 'var(--sf-surface)',
+              color: 'var(--sf-text)',
+              fontSize: 12,
+              boxSizing: 'border-box',
+            }}
+          />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 interface ExpandableDescriptionFieldProps {
   id?: string
   label: string

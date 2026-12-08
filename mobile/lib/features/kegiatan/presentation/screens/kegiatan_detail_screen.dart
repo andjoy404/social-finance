@@ -307,6 +307,13 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     'Berakhir',
                     _formatDateTime(a.endDate!),
                   ),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: CommunityCopyScheduleButton(
+                    startsAt: a.startDate,
+                    endsAt: a.endDate,
+                  ),
+                ),
                 if (a.location.isNotEmpty)
                   _infoRow(
                     context,

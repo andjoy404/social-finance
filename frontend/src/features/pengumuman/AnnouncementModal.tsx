@@ -15,6 +15,8 @@ import {
   ExpandableDescriptionField,
   GpsLocationPickerField,
   OrganizerContactsEditor,
+  PublishScheduleSection,
+  formatLocalDateTimeInput,
   type GpsLocationValue,
   validateAdditionalLinks,
   validateOrganizerContacts,
@@ -76,10 +78,16 @@ export function AnnouncementModal({
   const [priority, setPriority] = useState(announcement?.priority ?? initialTemplate?.default_priority ?? 10)
   const [displayOrder, setDisplayOrder] = useState(announcement?.display_order ?? 0)
   const [scheduledStart, setScheduledStart] = useState(
-    announcement?.scheduled_start ? new Date(announcement.scheduled_start).toISOString().slice(0, 16) : ''
+    formatLocalDateTimeInput(announcement?.scheduled_start)
   )
   const [scheduledEnd, setScheduledEnd] = useState(
-    announcement?.scheduled_end ? new Date(announcement.scheduled_end).toISOString().slice(0, 16) : ''
+    formatLocalDateTimeInput(announcement?.scheduled_end)
+  )
+  const [publishStartsAt, setPublishStartsAt] = useState(
+    formatLocalDateTimeInput(announcement?.publish_starts_at)
+  )
+  const [publishEndsAt, setPublishEndsAt] = useState(
+    formatLocalDateTimeInput(announcement?.publish_ends_at)
   )
   const [publishNow, setPublishNow] = useState(announcement?.status === 'active')
   const [saving, setSaving] = useState(false)
@@ -99,8 +107,10 @@ export function AnnouncementModal({
     organizerContacts: announcement?.organizer_contacts ? announcement.organizer_contacts.map((c) => ({ ...c })) : [],
     priority: announcement?.priority ?? initialTemplate?.default_priority ?? 10,
     displayOrder: announcement?.display_order ?? 0,
-    scheduledStart: announcement?.scheduled_start ? new Date(announcement.scheduled_start).toISOString().slice(0, 16) : '',
-    scheduledEnd: announcement?.scheduled_end ? new Date(announcement.scheduled_end).toISOString().slice(0, 16) : '',
+    scheduledStart: formatLocalDateTimeInput(announcement?.scheduled_start),
+    scheduledEnd: formatLocalDateTimeInput(announcement?.scheduled_end),
+    publishStartsAt: formatLocalDateTimeInput(announcement?.publish_starts_at),
+    publishEndsAt: formatLocalDateTimeInput(announcement?.publish_ends_at),
     publishNow: announcement?.status === 'active',
     styleConfig: initialStyleConfig,
   }).current
@@ -118,6 +128,8 @@ export function AnnouncementModal({
       displayOrder,
       scheduledStart,
       scheduledEnd,
+      publishStartsAt,
+      publishEndsAt,
       publishNow,
       styleConfig,
     },
@@ -177,6 +189,12 @@ export function AnnouncementModal({
         return
       }
     }
+    if (publishStartsAt && publishEndsAt) {
+      if (new Date(publishEndsAt).getTime() <= new Date(publishStartsAt).getTime()) {
+        setError('Selesai Publikasi harus lebih besar dari Mulai Publikasi')
+        return
+      }
+    }
 
     // Validate deep link if provided
     if (deepLink.trim()) {
@@ -227,6 +245,8 @@ export function AnnouncementModal({
         template_id: selectedTemplateId || null,
         scheduled_start: scheduledStart ? new Date(scheduledStart).toISOString() : null,
         scheduled_end: scheduledEnd ? new Date(scheduledEnd).toISOString() : null,
+        publish_starts_at: publishStartsAt ? new Date(publishStartsAt).toISOString() : null,
+        publish_ends_at: publishEndsAt ? new Date(publishEndsAt).toISOString() : null,
         priority: Number(priority),
         display_order: Number(displayOrder),
         style_config: styleConfig,
@@ -370,6 +390,13 @@ export function AnnouncementModal({
             placeholder="Tuliskan pesan lengkap pengumuman untuk warga..."
             expanded={bodyExpanded}
             onToggleExpand={() => setBodyExpanded((v) => !v)}
+          />
+
+          <PublishScheduleSection
+            publishStartsAt={publishStartsAt}
+            publishEndsAt={publishEndsAt}
+            onChangeStart={setPublishStartsAt}
+            onChangeEnd={setPublishEndsAt}
           />
 
           <OrganizerContactsEditor contacts={organizerContacts} onChange={setOrganizerContacts} />

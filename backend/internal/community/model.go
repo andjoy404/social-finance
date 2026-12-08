@@ -462,6 +462,8 @@ type Activity struct {
 	PosterURL         *string          `json:"poster_url,omitempty"`
 	StartsAt          time.Time        `json:"starts_at"`
 	EndsAt            *time.Time       `json:"ends_at,omitempty"`
+	PublishStartsAt   *time.Time       `json:"publish_starts_at,omitempty"`
+	PublishEndsAt     *time.Time       `json:"publish_ends_at,omitempty"`
 	Location          *string          `json:"location,omitempty"`
 	LocationLatitude  *float64         `json:"location_latitude,omitempty"`
 	LocationLongitude *float64         `json:"location_longitude,omitempty"`
@@ -487,6 +489,8 @@ type CreateActivityRequest struct {
 	PosterURL         *string            `json:"poster_url"`
 	StartsAt          string             `json:"starts_at"` // ISO8601
 	EndsAt            *string            `json:"ends_at"`   // ISO8601
+	PublishStartsAt   *string            `json:"publish_starts_at"`
+	PublishEndsAt     *string            `json:"publish_ends_at"`
 	Location          *string            `json:"location"`
 	LocationLatitude  *float64           `json:"location_latitude"`
 	LocationLongitude *float64           `json:"location_longitude"`
@@ -506,6 +510,8 @@ type UpdateActivityRequest struct {
 	PosterURL         *string            `json:"poster_url"`
 	StartsAt          string             `json:"starts_at"` // ISO8601
 	EndsAt            *string            `json:"ends_at"`   // ISO8601
+	PublishStartsAt   *string            `json:"publish_starts_at"`
+	PublishEndsAt     *string            `json:"publish_ends_at"`
 	Location          *string            `json:"location"`
 	LocationLatitude  *float64           `json:"location_latitude"`
 	LocationLongitude *float64           `json:"location_longitude"`
@@ -533,6 +539,8 @@ type Announcement struct {
 	TemplateID        *string            `json:"template_id,omitempty"`
 	ScheduledStart    *time.Time       `json:"scheduled_start,omitempty"`
 	ScheduledEnd      *time.Time       `json:"scheduled_end,omitempty"`
+	PublishStartsAt   *time.Time       `json:"publish_starts_at,omitempty"`
+	PublishEndsAt     *time.Time       `json:"publish_ends_at,omitempty"`
 	Priority          int              `json:"priority"`
 	DisplayOrder      int              `json:"display_order"`
 	Status            string           `json:"status"` // 'draft', 'scheduled', 'active', 'expired', 'archived'
@@ -560,6 +568,8 @@ type CreateAnnouncementRequest struct {
 	TemplateID        *string            `json:"template_id"`
 	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
 	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601
+	PublishStartsAt   *string            `json:"publish_starts_at"`
+	PublishEndsAt     *string            `json:"publish_ends_at"`
 	Priority          int                `json:"priority"`
 	DisplayOrder      int                `json:"display_order"`
 	PublishNow        bool               `json:"publish_now"`
@@ -580,6 +590,8 @@ type UpdateAnnouncementRequest struct {
 	TemplateID        *string            `json:"template_id"`
 	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
 	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601
+	PublishStartsAt   *string            `json:"publish_starts_at"`
+	PublishEndsAt     *string            `json:"publish_ends_at"`
 	Priority          int                `json:"priority"`
 	DisplayOrder      int                `json:"display_order"`
 	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`

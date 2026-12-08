@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
-import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import { CommunityLocationAndLinksDisplay, CopyScheduleButton } from '@/components/CommunityFormExtras'
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -222,6 +222,9 @@ export function ActivityDetail() {
                 {start.toLocaleDateString('id-ID', { dateStyle: 'full' })} •{' '}
                 {start.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
                 {end && <> — {end.toLocaleDateString('id-ID', { dateStyle: 'medium' })} {end.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB</>}
+              </div>
+              <div style={{ marginTop: 6 }}>
+                <CopyScheduleButton startsAt={activity.starts_at} endsAt={activity.ends_at} />
               </div>
             </div>
           </div>

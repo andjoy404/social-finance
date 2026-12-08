@@ -14,6 +14,8 @@ import {
   ExpandableDescriptionField,
   GpsLocationPickerField,
   OrganizerContactsEditor,
+  PublishScheduleSection,
+  formatLocalDateTimeInput,
   type GpsLocationValue,
   validateAdditionalLinks,
   validateOrganizerContacts,
@@ -44,10 +46,16 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
   const [title, setTitle] = useState(activity?.title || '')
   const [description, setDescription] = useState(activity?.description || '')
   const [startsAt, setStartsAt] = useState(
-    activity?.starts_at ? new Date(activity.starts_at).toISOString().slice(0, 16) : ''
+    formatLocalDateTimeInput(activity?.starts_at)
   )
   const [endsAt, setEndsAt] = useState(
-    activity?.ends_at ? new Date(activity.ends_at).toISOString().slice(0, 16) : ''
+    formatLocalDateTimeInput(activity?.ends_at)
+  )
+  const [publishStartsAt, setPublishStartsAt] = useState(
+    formatLocalDateTimeInput(activity?.publish_starts_at)
+  )
+  const [publishEndsAt, setPublishEndsAt] = useState(
+    formatLocalDateTimeInput(activity?.publish_ends_at)
   )
   const [location, setLocation] = useState(activity?.location || '')
   const [gpsLocation, setGpsLocation] = useState<GpsLocationValue>({
@@ -72,8 +80,10 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
   const initialSnapshot = useRef({
     title: activity?.title || '',
     description: activity?.description || '',
-    startsAt: activity?.starts_at ? new Date(activity.starts_at).toISOString().slice(0, 16) : '',
-    endsAt: activity?.ends_at ? new Date(activity.ends_at).toISOString().slice(0, 16) : '',
+    startsAt: formatLocalDateTimeInput(activity?.starts_at),
+    endsAt: formatLocalDateTimeInput(activity?.ends_at),
+    publishStartsAt: formatLocalDateTimeInput(activity?.publish_starts_at),
+    publishEndsAt: formatLocalDateTimeInput(activity?.publish_ends_at),
     location: activity?.location || '',
     gpsLocation: {
       latitude: activity?.location_latitude ?? null,
@@ -94,6 +104,8 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       description,
       startsAt,
       endsAt,
+      publishStartsAt,
+      publishEndsAt,
       location,
       gpsLocation,
       additionalLinks,
@@ -133,6 +145,12 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       setError('Judul dan waktu mulai wajib diisi')
       return
     }
+    if (publishStartsAt && publishEndsAt) {
+      if (new Date(publishEndsAt).getTime() <= new Date(publishStartsAt).getTime()) {
+        setError('Selesai Publikasi harus lebih besar dari Mulai Publikasi')
+        return
+      }
+    }
 
     const { normalized: validLinks, error: linksError } = validateAdditionalLinks(additionalLinks)
     if (linksError) {
@@ -165,6 +183,8 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
         poster_url: finalPoster,
         starts_at: new Date(startsAt).toISOString(),
         ends_at: endsAt ? new Date(endsAt).toISOString() : null,
+        publish_starts_at: publishStartsAt ? new Date(publishStartsAt).toISOString() : null,
+        publish_ends_at: publishEndsAt ? new Date(publishEndsAt).toISOString() : null,
         location: location.trim() || null,
         location_latitude: hasGps ? gpsLocation.latitude : null,
         location_longitude: hasGps ? gpsLocation.longitude : null,
@@ -376,6 +396,13 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
               />
             </div>
           </div>
+
+          <PublishScheduleSection
+            publishStartsAt={publishStartsAt}
+            publishEndsAt={publishEndsAt}
+            onChangeStart={setPublishStartsAt}
+            onChangeEnd={setPublishEndsAt}
+          />
 
           <OrganizerContactsEditor contacts={organizerContacts} onChange={setOrganizerContacts} />
 

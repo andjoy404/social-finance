@@ -626,4 +626,83 @@ void main() {
       expect(contacts[0].name, 'Sekretariat');
     });
   });
+
+  group('Publish schedule models & Copy Jadwal Kegiatan button', () {
+    test('parses publish_starts_at and publish_ends_at on Activity and Announcement', () {
+      final act = CommunityActivity.fromJson({
+        'id': 'a-pub-1',
+        'rt_id': 'rt1',
+        'title': 'Kegiatan Terjadwal',
+        'description': 'Deskripsi',
+        'location': 'Balai',
+        'starts_at': '2027-01-20T02:00:00Z',
+        'ends_at': '2027-01-20T08:00:00Z',
+        'publish_starts_at': '2027-01-10T01:00:00Z',
+        'publish_ends_at': '2027-01-19T12:00:00Z',
+        'status': 'upcoming',
+        'publication_status': 'published',
+        'created_at': '2027-01-01T00:00:00Z',
+        'updated_at': '2027-01-01T00:00:00Z',
+      });
+      expect(act.publishStartsAt, DateTime.utc(2027, 1, 10, 1, 0));
+      expect(act.publishEndsAt, DateTime.utc(2027, 1, 19, 12, 0));
+
+      final ann = CommunityAnnouncement.fromJson({
+        'id': 'n-pub-1',
+        'rt_id': 'rt1',
+        'title': 'Pengumuman Terjadwal',
+        'body': 'Isi',
+        'priority': 1,
+        'display_order': 0,
+        'status': 'active',
+        'publish_starts_at': '2027-01-10T01:00:00Z',
+        'publish_ends_at': '2027-01-19T12:00:00Z',
+        'created_at': '2027-01-01T00:00:00Z',
+        'updated_at': '2027-01-01T00:00:00Z',
+      });
+      expect(ann.publishStartsAt, DateTime.utc(2027, 1, 10, 1, 0));
+      expect(ann.publishEndsAt, DateTime.utc(2027, 1, 19, 12, 0));
+    });
+
+    test('formats execution schedule range deterministically in WIB', () {
+      expect(
+        formatCommunityExecutionScheduleRange(
+          DateTime.utc(2027, 1, 20, 2, 0),
+          DateTime.utc(2027, 1, 20, 8, 0),
+        ),
+        '20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB',
+      );
+      expect(
+        formatCommunityExecutionScheduleRange(
+          DateTime.utc(2027, 1, 20, 2, 0),
+          null,
+        ),
+        '20 Januari 2027, 09.00 WIB',
+      );
+    });
+
+    testWidgets('CommunityCopyScheduleButton copies execution range and shows feedback', (tester) async {
+      final copied = <String>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommunityCopyScheduleButton(
+              startsAt: DateTime.utc(2027, 1, 20, 2, 0),
+              endsAt: DateTime.utc(2027, 1, 20, 8, 0),
+              onCopyText: (value) async {
+                copied.add(value);
+              },
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('Copy Jadwal Kegiatan'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('community-copy-schedule-btn')));
+      await tester.pumpAndSettle();
+
+      expect(copied, ['20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB']);
+      expect(find.text('Jadwal berhasil disalin'), findsOneWidget);
+    });
+  });
 }
