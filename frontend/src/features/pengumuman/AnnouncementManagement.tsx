@@ -3,7 +3,11 @@ import { useAuth, canManageAnnouncements } from '@/app/AuthContext'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
-import { COMMUNITY_ICON_COLORS, CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
 import { Pagination } from '@/components/Pagination'
 import { SearchBox } from '@/components/SearchBox'
 import { FilterDropdown } from '@/components/FilterDropdown'
@@ -444,7 +448,18 @@ export function AnnouncementManagement() {
                             )}
                           </div>
                           {ann.body && (
-                            <div style={{ color: 'var(--sf-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12 }}>
+                            <div
+                              dir="auto"
+                              style={{
+                                color: 'var(--sf-text-muted)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontSize: 12,
+                                unicodeBidi: 'plaintext',
+                                textAlign: 'start',
+                              }}
+                            >
                               {ann.body}
                             </div>
                           )}
@@ -784,9 +799,7 @@ export function AnnouncementManagement() {
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}>
                 ISI PENGUMUMAN
               </div>
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-                {viewingAnnouncement.body}
-              </p>
+              <CommunityDescriptionDisplay text={viewingAnnouncement.body} lineHeight={1.6} />
             </div>
 
             {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end) && (

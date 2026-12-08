@@ -288,8 +288,8 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                 ),
                 const SizedBox(height: AppSpacing.base),
                 if (a.description.isNotEmpty) ...[
-                  Text(
-                    a.description,
+                  CommunityDescriptionText(
+                    text: a.description,
                     style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                   ),
                   const SizedBox(height: AppSpacing.base),

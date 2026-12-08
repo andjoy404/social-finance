@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
+import 'package:social_finance/core/utils/description_editor_utils.dart';
 import 'package:social_finance/core/utils/url_launcher_utils.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 import 'package:social_finance/features/dashboard/presentation/widgets/google_maps_parser.dart';
@@ -341,6 +342,47 @@ class ExpandableDescriptionField extends StatefulWidget {
 class _ExpandableDescriptionFieldState
     extends State<ExpandableDescriptionField> {
   bool _expanded = false;
+  late TextDirection _textDirection;
+
+  @override
+  void initState() {
+    super.initState();
+    _textDirection = detectActiveLineTextDirection(
+      widget.controller.text,
+      widget.controller.selection.isValid
+          ? widget.controller.selection.baseOffset
+          : widget.controller.text.length,
+    );
+    widget.controller.addListener(_syncTextDirection);
+  }
+
+  @override
+  void didUpdateWidget(covariant ExpandableDescriptionField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_syncTextDirection);
+      widget.controller.addListener(_syncTextDirection);
+      _syncTextDirection();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_syncTextDirection);
+    super.dispose();
+  }
+
+  void _syncTextDirection() {
+    final nextDir = detectActiveLineTextDirection(
+      widget.controller.text,
+      widget.controller.selection.isValid
+          ? widget.controller.selection.baseOffset
+          : widget.controller.text.length,
+    );
+    if (nextDir != _textDirection && mounted) {
+      setState(() => _textDirection = nextDir);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -378,16 +420,91 @@ class _ExpandableDescriptionFieldState
           controller: widget.controller,
           keyboardType: TextInputType.multiline,
           textInputAction: TextInputAction.newline,
+          textDirection: _textDirection,
+          textAlign: TextAlign.start,
+          inputFormatters: const [DescriptionListFormatter()],
           minLines: _expanded ? 12 : 5,
           maxLines: _expanded ? 18 : 8,
           decoration: InputDecoration(
             hintText: widget.hintText,
             alignLabelWithHint: true,
+            helperText:
+                'Mendukung Bahasa Arab (RTL otomatis), bullet (- ), dan nomor (1. ).',
+            helperMaxLines: 2,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Renders plain-text Kegiatan/Pengumuman descriptions with automatic per-paragraph
+/// LTR/RTL direction (UAX #9) and clean bullet/numbered list indentation.
+class CommunityDescriptionText extends StatelessWidget {
+  final String text;
+  final TextStyle? style;
+
+  const CommunityDescriptionText({
+    super.key,
+    required this.text,
+    this.style,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final blocks = parseDescriptionLines(text);
+    final effectiveStyle =
+        style ?? Theme.of(context).textTheme.bodyMedium?.copyWith(height: 1.6);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (int i = 0; i < blocks.length; i++) ...[
+          if (blocks[i].kind == DescriptionBlockKind.empty)
+            const SizedBox(height: 8)
+          else if (blocks[i].kind == DescriptionBlockKind.bullet ||
+              blocks[i].kind == DescriptionBlockKind.numbered)
+            Directionality(
+              textDirection: blocks[i].direction,
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8, bottom: 4),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      blocks[i].marker ?? '•',
+                      style: effectiveStyle?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        blocks[i].text,
+                        style: effectiveStyle,
+                        textAlign: TextAlign.start,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            Directionality(
+              textDirection: blocks[i].direction,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text(
+                  blocks[i].text,
+                  style: effectiveStyle,
+                  textAlign: TextAlign.start,
+                ),
+              ),
+            ),
+        ],
       ],
     );
   }

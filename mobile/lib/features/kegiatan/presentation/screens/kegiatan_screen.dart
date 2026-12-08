@@ -650,7 +650,10 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
                   const SizedBox(height: 12),
                   Text('Deskripsi:', style: theme.textTheme.titleSmall),
                   const SizedBox(height: 4),
-                  Text(act.description, style: theme.textTheme.bodyMedium),
+                  CommunityDescriptionText(
+                    text: act.description,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                  ),
                 ],
                 if (act.picName != null && act.picName!.isNotEmpty) ...[
                   const SizedBox(height: 12),

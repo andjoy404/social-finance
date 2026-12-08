@@ -366,8 +366,8 @@ class _AnnouncementDetailScreenState
                     ),
                   ],
                   const SizedBox(height: AppSpacing.base),
-                  Text(
-                    a.body,
+                  CommunityDescriptionText(
+                    text: a.body,
                     style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                   ),
                   if (_actionError != null) ...[

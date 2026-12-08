@@ -976,6 +976,7 @@ export function BannerStyleEditor({
 
               {currentShowDetail && (
                 <p
+                  dir="auto"
                   style={{
                     margin: 0,
                     fontSize: 12,
@@ -986,6 +987,8 @@ export function BannerStyleEditor({
                     WebkitLineClamp: 2,
                     WebkitBoxOrient: 'vertical',
                     overflow: 'hidden',
+                    unicodeBidi: 'plaintext',
+                    textAlign: 'start',
                   }}
                 >
                   {bodyPreview || 'Deskripsi banner...'}

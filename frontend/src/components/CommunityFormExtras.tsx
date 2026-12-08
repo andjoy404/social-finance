@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   AimOutlined,
   CheckCircleOutlined,
@@ -22,6 +23,11 @@ import {
   parseCoordinateNumber,
   parseGoogleMapsUrl,
 } from '@/components/googleMapsParser'
+import {
+  applyAutoListOnInput,
+  applyAutoListOnKeyDown,
+  parseDescriptionLines,
+} from '@/components/descriptionEditorUtils'
 
 function isValidCoordinate(lat: number, lon: number): boolean {
   return (
@@ -396,6 +402,52 @@ export function ExpandableDescriptionField({
   expanded,
   onToggleExpand,
 }: ExpandableDescriptionFieldProps) {
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const isPastingRef = useRef(false)
+
+  const scheduleCaret = (start: number, end: number) => {
+    const apply = () => {
+      const el = textareaRef.current
+      if (el && document.activeElement === el) {
+        el.setSelectionRange(start, end)
+      }
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(apply)
+    } else {
+      setTimeout(apply, 0)
+    }
+  }
+
+  const handleChange = (nextRaw: string, selectionStart: number) => {
+    const pasted = isPastingRef.current
+    isPastingRef.current = false
+    const result = applyAutoListOnInput(value, nextRaw, selectionStart, pasted)
+    onChange(result.value)
+    if (result.handled) {
+      scheduleCaret(result.selectionStart, result.selectionEnd)
+    }
+  }
+
+  const handleKeyDown = (e: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) {
+      return
+    }
+    if (e.key !== 'Enter' && e.key !== 'Backspace') {
+      return
+    }
+    const target = e.currentTarget
+    const selStart = target.selectionStart ?? value.length
+    const selEnd = target.selectionEnd ?? selStart
+    const result = applyAutoListOnKeyDown(value, selStart, selEnd, e.key)
+    if (!result.handled) {
+      return
+    }
+    e.preventDefault()
+    onChange(result.value)
+    scheduleCaret(result.selectionStart, result.selectionEnd)
+  }
+
   return (
     <div>
       <div
@@ -434,9 +486,15 @@ export function ExpandableDescriptionField({
         </button>
       </div>
       <textarea
+        ref={textareaRef}
         id={id}
+        dir="auto"
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onPaste={() => {
+          isPastingRef.current = true
+        }}
+        onChange={(e) => handleChange(e.target.value, e.target.selectionStart ?? e.target.value.length)}
+        onKeyDown={handleKeyDown}
         rows={expanded ? 14 : 6}
         placeholder={placeholder}
         required={required}
@@ -454,8 +512,107 @@ export function ExpandableDescriptionField({
           lineHeight: 1.6,
           fontFamily: 'inherit',
           overflowY: 'auto',
+          unicodeBidi: 'plaintext',
+          textAlign: 'start',
         }}
       />
+      <div style={{ marginTop: 4, fontSize: 11, color: 'var(--sf-text-muted)' }}>
+        Mendukung Bahasa Arab (RTL otomatis per paragraf), bullet (<code>- </code>), dan penomoran (<code>1. </code>).
+      </div>
+    </div>
+  )
+}
+
+interface CommunityDescriptionDisplayProps {
+  text: string
+  lineHeight?: number
+  fontSize?: number
+}
+
+/**
+ * Renders plain-text Kegiatan/Pengumuman descriptions safely (zero HTML injection)
+ * with automatic per-paragraph LTR/RTL detection (UAX #9) and clean bullet/numbered list layout.
+ */
+export function CommunityDescriptionDisplay({
+  text,
+  lineHeight = 1.65,
+  fontSize = 14,
+}: CommunityDescriptionDisplayProps) {
+  const blocks = parseDescriptionLines(text)
+  return (
+    <div
+      data-testid="community-description-display"
+      style={{
+        fontSize,
+        color: 'var(--sf-text)',
+        lineHeight,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        wordBreak: 'break-word',
+      }}
+    >
+      {blocks.map((block, idx) => {
+        if (block.kind === 'empty') {
+          return <div key={idx} style={{ height: 8 }} aria-hidden="true" />
+        }
+        if (block.kind === 'bullet') {
+          return (
+            <div
+              key={idx}
+              dir={block.dir}
+              data-description-kind="bullet"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                paddingInlineStart: 8,
+                textAlign: 'start',
+              }}
+            >
+              <span aria-hidden="true" style={{ flexShrink: 0, fontWeight: 700 }}>
+                •
+              </span>
+              <span style={{ flex: 1, unicodeBidi: 'plaintext' }}>{block.text}</span>
+            </div>
+          )
+        }
+        if (block.kind === 'numbered') {
+          return (
+            <div
+              key={idx}
+              dir={block.dir}
+              data-description-kind="numbered"
+              style={{
+                display: 'flex',
+                alignItems: 'flex-start',
+                gap: 8,
+                paddingInlineStart: 8,
+                textAlign: 'start',
+              }}
+            >
+              <span style={{ flexShrink: 0, fontWeight: 600, minWidth: 20 }}>
+                {block.marker}
+              </span>
+              <span style={{ flex: 1, unicodeBidi: 'plaintext' }}>{block.text}</span>
+            </div>
+          )
+        }
+        return (
+          <p
+            key={idx}
+            dir={block.dir}
+            data-description-kind="paragraph"
+            style={{
+              margin: 0,
+              unicodeBidi: 'plaintext',
+              textAlign: 'start',
+            }}
+          >
+            {block.text}
+          </p>
+        )
+      })}
     </div>
   )
 }

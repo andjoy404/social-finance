@@ -3,7 +3,11 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
-import { COMMUNITY_ICON_COLORS, CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -208,9 +212,7 @@ export function ActivityDetail() {
         </div>
 
         {activity.description && (
-          <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-            {activity.description}
-          </p>
+          <CommunityDescriptionDisplay text={activity.description} lineHeight={1.7} />
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, color: 'var(--sf-text)' }}>

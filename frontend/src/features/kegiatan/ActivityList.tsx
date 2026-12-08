@@ -33,7 +33,11 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { CommunityImage } from '@/components/CommunityImage'
-import { COMMUNITY_ICON_COLORS, CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
+import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
 import { ActivityModal } from './ActivityModal'
 
 function formatDateId(date: Date): string {
@@ -354,7 +358,18 @@ export function ActivityList() {
                             )}
                           </div>
                           {act.description && (
-                            <div style={{ color: 'var(--sf-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12 }}>
+                            <div
+                              dir="auto"
+                              style={{
+                                color: 'var(--sf-text-muted)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontSize: 12,
+                                unicodeBidi: 'plaintext',
+                                textAlign: 'start',
+                              }}
+                            >
                               {act.description}
                             </div>
                           )}
@@ -577,9 +592,7 @@ export function ActivityList() {
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}>
                   DESKRIPSI
                 </div>
-                <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-                  {viewingActivity.description}
-                </p>
+                <CommunityDescriptionDisplay text={viewingActivity.description} lineHeight={1.6} />
               </div>
             )}
 
