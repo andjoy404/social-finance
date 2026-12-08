@@ -52,13 +52,14 @@ const (
 var imageDecodeSem = make(chan struct{}, maxConcurrentImageDecodes)
 
 var (
-	ErrNotFound       = errors.New("storage: object not found")
-	ErrFileTooLarge   = errors.New("storage: file exceeds maximum allowed size (5MB)")
-	ErrInvalidFormat  = errors.New("storage: unsupported image format, only JPEG, PNG, and WebP are allowed")
-	ErrEmptyFile      = errors.New("storage: file is empty")
-	ErrImageTooLarge  = errors.New("storage: image dimensions exceed allowed limits")
-	ErrImageDecode    = errors.New("storage: unable to decode image")
-	ErrImageCorrupted = errors.New("storage: image data is invalid or corrupted")
+	ErrNotFound         = errors.New("storage: object not found")
+	ErrFileTooLarge     = errors.New("storage: file exceeds maximum allowed size (5MB)")
+	ErrInvalidFormat    = errors.New("storage: unsupported image format, only JPEG, PNG, and WebP are allowed")
+	ErrEmptyFile        = errors.New("storage: file is empty")
+	ErrImageTooLarge    = errors.New("storage: image dimensions exceed allowed limits")
+	ErrImageDecode      = errors.New("storage: unable to decode image")
+	ErrImageCorrupted   = errors.New("storage: image data is invalid or corrupted")
+	ErrBackupInProgress = errors.New("storage: system backup is in progress")
 )
 
 var allowedMimeTypes = map[string]string{
@@ -72,6 +73,12 @@ type ObjectMetadata struct {
 	OriginalName string
 	ContentType  string
 	Size         int64
+	OriginalSize int64
+	Width        int
+	Height       int
+	HasAlpha     bool
+	SHA256       string
+	IsOptimized  bool
 	UploadedAt   time.Time
 }
 
@@ -96,19 +103,46 @@ type Service interface {
 }
 
 type S3Config struct {
-	Endpoint        string
-	AccessKeyID     string
-	SecretAccessKey string
-	BucketName      string
-	UseSSL          bool
-	Region          string
-	MaxFileSize     int64
+	Endpoint          string
+	AccessKeyID       string
+	SecretAccessKey   string
+	BucketName        string
+	ArchiveBucketName string
+	BackupBucketName  string
+	UseSSL            bool
+	Region            string
+	MaxFileSize       int64
 }
 
 type S3Storage struct {
-	client      *minio.Client
-	bucketName  string
-	maxFileSize int64
+	client        *minio.Client
+	bucketName    string
+	archiveBucket string
+	backupBucket  string
+	maxFileSize   int64
+	registry      *Registry
+}
+
+// ListIncompleteMultipartUploads exposes a read-only inventory of unfinished
+// S3 multipart operations. Callers must scope the prefix to their own staging namespace.
+func (s *S3Storage) ListIncompleteMultipartUploads(ctx context.Context, bucket, prefix string) ([]minio.ObjectMultipartInfo, error) {
+	if bucket == "" || strings.Contains(prefix, "..") || strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "\\") {
+		return nil, ErrNotFound
+	}
+	var uploads []minio.ObjectMultipartInfo
+	for upload := range s.client.ListIncompleteUploads(ctx, bucket, prefix, true) {
+		if upload.Err != nil {
+			return nil, fmt.Errorf("list incomplete uploads %s/%s: %w", bucket, prefix, upload.Err)
+		}
+		uploads = append(uploads, upload)
+	}
+	return uploads, nil
+}
+
+// SetRegistry attaches the PostgreSQL storage metadata registry so uploads,
+// archived-file checks (410 Gone), and backup-window delete deferral run automatically.
+func (s *S3Storage) SetRegistry(reg *Registry) {
+	s.registry = reg
 }
 
 func NewS3Storage(cfg S3Config) (*S3Storage, error) {
@@ -130,6 +164,14 @@ func NewS3Storage(cfg S3Config) (*S3Storage, error) {
 	if bucketName == "" {
 		bucketName = DefaultBucketName
 	}
+	archiveBucket := cfg.ArchiveBucketName
+	if archiveBucket == "" {
+		archiveBucket = DefaultArchiveBucketName
+	}
+	backupBucket := cfg.BackupBucketName
+	if backupBucket == "" {
+		backupBucket = DefaultBackupBucketName
+	}
 
 	maxSize := cfg.MaxFileSize
 	if maxSize <= 0 {
@@ -137,66 +179,165 @@ func NewS3Storage(cfg S3Config) (*S3Storage, error) {
 	}
 
 	return &S3Storage{
-		client:      client,
-		bucketName:  bucketName,
-		maxFileSize: maxSize,
+		client:        client,
+		bucketName:    bucketName,
+		archiveBucket: archiveBucket,
+		backupBucket:  backupBucket,
+		maxFileSize:   maxSize,
 	}, nil
 }
 
 func (s *S3Storage) InitBucket(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
+	return s.InitAllBuckets(ctx)
+}
 
-	exists, err := s.client.BucketExists(ctx, s.bucketName)
+func (s *S3Storage) checkArchived(ctx context.Context, key string) error {
+	if s.registry == nil {
+		return nil
+	}
+	archived, err := s.registry.IsKeyArchived(ctx, key)
 	if err != nil {
-		return fmt.Errorf("check bucket %s: %w", s.bucketName, err)
+		slog.Warn("archived tier lookup failed", "key", key, "error", err)
+		return nil
 	}
-
-	if !exists {
-		err = s.client.MakeBucket(ctx, s.bucketName, minio.MakeBucketOptions{})
-		if err != nil {
-			return fmt.Errorf("make bucket %s: %w", s.bucketName, err)
-		}
+	if archived {
+		return ErrFileArchived
 	}
-
 	return nil
 }
 
-func (s *S3Storage) UploadProof(ctx context.Context, rtID, paymentID, filename string, r io.Reader, size int64) (*ObjectMetadata, error) {
+func (s *S3Storage) removeActiveOrDefer(ctx context.Context, key string) error {
+	if s.registry != nil {
+		release, locked, err := s.registry.TryLockBackupMutation(ctx)
+		if err != nil {
+			return fmt.Errorf("acquire backup consistency lock: %w", err)
+		}
+		if locked {
+			defer release()
+			delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+			defer cancel()
+			if err := s.client.RemoveObject(delCtx, s.bucketName, key, minio.RemoveObjectOptions{}); err != nil {
+				return fmt.Errorf("remove object: %w", err)
+			}
+			if err := s.registry.MarkObjectDeleted(ctx, s.bucketName, key); err != nil {
+				return fmt.Errorf("mark removed object in registry: %w", err)
+			}
+			return nil
+		}
+		if err := s.registry.QueueDeferredDelete(ctx, s.bucketName, key, "backup_in_progress"); err != nil {
+			return fmt.Errorf("defer active object deletion: %w", err)
+		}
+		slog.Info("deferred active object delete during system backup", "key", key)
+		return nil
+	}
+	delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if err := s.client.RemoveObject(delCtx, s.bucketName, key, minio.RemoveObjectOptions{}); err != nil {
+		return fmt.Errorf("remove object: %w", err)
+	}
+	if s.registry != nil {
+		if err := s.registry.MarkObjectDeleted(ctx, s.bucketName, key); err != nil {
+			return fmt.Errorf("mark removed object in registry: %w", err)
+		}
+	}
+	return nil
+}
+
+func (s *S3Storage) acquireBackupMutation(ctx context.Context) (func(), error) {
+	if s.registry == nil {
+		return func() {}, nil
+	}
+	release, ok, err := s.registry.TryLockBackupMutation(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquire backup consistency lock: %w", err)
+	}
+	if !ok {
+		return nil, ErrBackupInProgress
+	}
+	return release, nil
+}
+
+func normalizeCommunityCategory(category string) string {
+	switch strings.ToLower(strings.TrimSpace(category)) {
+	case "activity", "announcement", "banner", "profile", "avatar", "resident", "patrol", "paket", "guest-book", "guest_book":
+		if category == "guest_book" {
+			return "guest-book"
+		}
+		return strings.ToLower(strings.TrimSpace(category))
+	default:
+		return "general"
+	}
+}
+
+func (s *S3Storage) readLimitedUpload(r io.Reader, size int64) ([]byte, error) {
 	if size <= 0 {
 		return nil, ErrEmptyFile
 	}
 	if size > s.maxFileSize {
 		return nil, ErrFileTooLarge
 	}
-
-	// Read first 512 bytes to sniff content type
-	header := make([]byte, 512)
-	n, err := io.ReadFull(r, header)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("read header: %w", err)
+	data, err := io.ReadAll(io.LimitReader(r, s.maxFileSize+1))
+	if err != nil {
+		return nil, fmt.Errorf("read upload body: %w", err)
 	}
-	if n == 0 {
+	if len(data) == 0 {
 		return nil, ErrEmptyFile
 	}
+	if int64(len(data)) > s.maxFileSize {
+		return nil, ErrFileTooLarge
+	}
+	return data, nil
+}
 
-	contentType := http.DetectContentType(header[:n])
-	// Also detect webp if not recognized by standard http.DetectContentType
-	if contentType == "application/octet-stream" && n >= 12 {
-		if string(header[0:4]) == "RIFF" && string(header[8:12]) == "WEBP" {
-			contentType = "image/webp"
+func (s *S3Storage) prepareImage(ctx context.Context, raw []byte, profile OptimizationProfile, makeThumb bool) (*OptimizedImage, error) {
+	enabled := true
+	if s.registry != nil {
+		var err error
+		enabled, err = s.registry.ImageOptimizationEnabled(ctx)
+		if err != nil {
+			return nil, err
 		}
 	}
-
-	ext, ok := allowedMimeTypes[contentType]
-	if !ok {
-		return nil, ErrInvalidFormat
+	if enabled {
+		return OptimizeImage(ctx, raw, profile, makeThumb)
 	}
 
-	// Recombine header with remaining body
-	fullReader := io.MultiReader(bytes.NewReader(header[:n]), r)
+	validated, err := OptimizeImage(ctx, raw, profile, false)
+	if err != nil {
+		return nil, err
+	}
+	mimeType, err := DetectImageMIME(raw)
+	if err != nil {
+		return nil, err
+	}
+	validated.Data = raw
+	validated.ContentType = mimeType
+	validated.Ext = allowedMimeTypes[mimeType]
+	validated.Size = int64(len(raw))
+	validated.OriginalSize = int64(len(raw))
+	validated.SHA256 = SHA256Hex(raw)
+	validated.IsOptimized = false
+	validated.ThumbData = nil
+	validated.ThumbType = ""
+	validated.ThumbExt = ""
+	validated.ThumbSize = 0
+	validated.ThumbSHA256 = ""
+	validated.ThumbWidth = 0
+	validated.ThumbHeight = 0
+	return validated, nil
+}
 
-	// Generate safe, unguessable key
+func (s *S3Storage) UploadProof(ctx context.Context, rtID, paymentID, filename string, r io.Reader, size int64) (*ObjectMetadata, error) {
+	raw, err := s.readLimitedUpload(r, size)
+	if err != nil {
+		return nil, err
+	}
+
+	opt, err := s.prepareImage(ctx, raw, ProfileProof, false)
+	if err != nil {
+		return nil, err
+	}
+
 	sanitizedName := filepath.Base(filename)
 	sanitizedName = strings.ReplaceAll(sanitizedName, "/", "_")
 	sanitizedName = strings.ReplaceAll(sanitizedName, "\\", "_")
@@ -205,37 +346,62 @@ func (s *S3Storage) UploadProof(ctx context.Context, rtID, paymentID, filename s
 	_, _ = rand.Read(randomBytes)
 	randomHex := hex.EncodeToString(randomBytes)
 
-	now := time.Now()
-	key := fmt.Sprintf("proofs/%s/%s_%d_%s%s", rtID, paymentID, now.UnixNano(), randomHex, ext)
+	now := time.Now().UTC()
+	key := fmt.Sprintf("proofs/%s/%s_%d_%s%s", rtID, paymentID, now.UnixNano(), randomHex, opt.Ext)
 
 	uploadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, fullReader, size, minio.PutObjectOptions{
-		ContentType: contentType,
+	release, err := s.acquireBackupMutation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, bytes.NewReader(opt.Data), opt.Size, minio.PutObjectOptions{
+		ContentType: opt.ContentType,
 		UserMetadata: map[string]string{
 			"original-name": sanitizedName,
 			"rt-id":         rtID,
 			"payment-id":    paymentID,
+			"sha256":        opt.SHA256,
 		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("put object: %w", err)
 	}
 
-	return &ObjectMetadata{
+	meta := &ObjectMetadata{
 		Key:          key,
 		OriginalName: sanitizedName,
-		ContentType:  contentType,
-		Size:         size,
+		ContentType:  opt.ContentType,
+		Size:         opt.Size,
+		OriginalSize: opt.OriginalSize,
+		Width:        opt.Width,
+		Height:       opt.Height,
+		HasAlpha:     opt.HasAlpha,
+		SHA256:       opt.SHA256,
+		IsOptimized:  true,
 		UploadedAt:   now,
-	}, nil
+	}
+
+	if s.registry != nil {
+		if regErr := s.registry.RegisterProofObject(ctx, rtID, paymentID, meta, s.bucketName); regErr != nil {
+			_ = s.client.RemoveObject(context.Background(), s.bucketName, key, minio.RemoveObjectOptions{})
+			return nil, fmt.Errorf("register proof metadata: %w", regErr)
+		}
+	}
+
+	return meta, nil
 }
 
 func (s *S3Storage) GetProof(ctx context.Context, key string) (*ObjectReader, error) {
 	// Defense against path traversal or arbitrary keys
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "proofs/") {
 		return nil, ErrNotFound
+	}
+	if err := s.checkArchived(ctx, key); err != nil {
+		return nil, err
 	}
 
 	getCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -266,50 +432,20 @@ func (s *S3Storage) DeleteProof(ctx context.Context, key string) error {
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "proofs/") {
 		return ErrNotFound
 	}
-
-	delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	err := s.client.RemoveObject(delCtx, s.bucketName, key, minio.RemoveObjectOptions{})
-	if err != nil {
-		return fmt.Errorf("remove object: %w", err)
-	}
-	return nil
+	return s.removeActiveOrDefer(ctx, key)
 }
 
 func (s *S3Storage) UploadCommunityImage(ctx context.Context, rtID, category, filename string, r io.Reader, size int64) (*ObjectMetadata, error) {
-	if category != "activity" && category != "announcement" && category != "banner" && category != "profile" && category != "avatar" && category != "resident" {
-		category = "general"
-	}
-	if size <= 0 {
-		return nil, ErrEmptyFile
-	}
-	if size > s.maxFileSize {
-		return nil, ErrFileTooLarge
+	category = normalizeCommunityCategory(category)
+	raw, err := s.readLimitedUpload(r, size)
+	if err != nil {
+		return nil, err
 	}
 
-	header := make([]byte, 512)
-	n, err := io.ReadFull(r, header)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("read header: %w", err)
+	opt, err := s.prepareImage(ctx, raw, ProfileForCategory(category), false)
+	if err != nil {
+		return nil, err
 	}
-	if n == 0 {
-		return nil, ErrEmptyFile
-	}
-
-	contentType := http.DetectContentType(header[:n])
-	if contentType == "application/octet-stream" && n >= 12 {
-		if string(header[0:4]) == "RIFF" && string(header[8:12]) == "WEBP" {
-			contentType = "image/webp"
-		}
-	}
-
-	ext, ok := allowedMimeTypes[contentType]
-	if !ok {
-		return nil, ErrInvalidFormat
-	}
-
-	fullReader := io.MultiReader(bytes.NewReader(header[:n]), r)
 
 	sanitizedName := filepath.Base(filename)
 	sanitizedName = strings.ReplaceAll(sanitizedName, "/", "_")
@@ -321,66 +457,86 @@ func (s *S3Storage) UploadCommunityImage(ctx context.Context, rtID, category, fi
 	}
 	randomHex := hex.EncodeToString(randomBytes)
 
-	now := time.Now()
-	key := fmt.Sprintf("community/%s/%s/%d_%s%s", rtID, category, now.UnixNano(), randomHex, ext)
+	now := time.Now().UTC()
+	key := fmt.Sprintf("community/%s/%s/%d_%s%s", rtID, category, now.UnixNano(), randomHex, opt.Ext)
 
 	uploadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, fullReader, size, minio.PutObjectOptions{
-		ContentType: contentType,
+	release, err := s.acquireBackupMutation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, bytes.NewReader(opt.Data), opt.Size, minio.PutObjectOptions{
+		ContentType: opt.ContentType,
 		UserMetadata: map[string]string{
 			"original-name": sanitizedName,
 			"rt-id":         rtID,
 			"category":      category,
+			"sha256":        opt.SHA256,
 		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("put object: %w", err)
 	}
 
+	if s.registry != nil {
+		mod, sub, normCat := TaxonomyForCategory(category)
+		if _, regErr := s.registry.RegisterObject(ctx, ObjectRecord{
+			OwnerScope:        "rt",
+			RTID:              rtID,
+			ModuleCode:        mod,
+			SubmenuCode:       sub,
+			Category:          normCat,
+			EntityType:        normCat,
+			ActiveBucket:      s.bucketName,
+			ObjectKey:         key,
+			OriginalFilename:  sanitizedName,
+			MimeType:          opt.ContentType,
+			IsImage:           true,
+			Width:             opt.Width,
+			Height:            opt.Height,
+			HasAlpha:          opt.HasAlpha,
+			SizeBytes:         opt.Size,
+			OriginalSizeBytes: opt.OriginalSize,
+			SHA256Checksum:    opt.SHA256,
+			IsOptimized:       true,
+			StorageTier:       "active",
+			UploadedAt:        now,
+		}); regErr != nil {
+			_ = s.client.RemoveObject(context.Background(), s.bucketName, key, minio.RemoveObjectOptions{})
+			return nil, fmt.Errorf("register uploaded community image: %w", regErr)
+		}
+	}
+
 	return &ObjectMetadata{
 		Key:          key,
 		OriginalName: sanitizedName,
-		ContentType:  contentType,
-		Size:         size,
+		ContentType:  opt.ContentType,
+		Size:         opt.Size,
+		OriginalSize: opt.OriginalSize,
+		Width:        opt.Width,
+		Height:       opt.Height,
+		HasAlpha:     opt.HasAlpha,
+		SHA256:       opt.SHA256,
+		IsOptimized:  true,
 		UploadedAt:   now,
 	}, nil
 }
 
 func (s *S3Storage) UploadCommunityImageWithThumb(ctx context.Context, rtID, category, filename string, r io.Reader, size int64, makeThumb bool) (*ImageUploadResult, error) {
-	if category != "activity" && category != "announcement" && category != "banner" && category != "profile" && category != "avatar" && category != "resident" {
-		category = "general"
-	}
-	if size <= 0 {
-		return nil, ErrEmptyFile
-	}
-	if size > s.maxFileSize {
-		return nil, ErrFileTooLarge
+	category = normalizeCommunityCategory(category)
+	raw, err := s.readLimitedUpload(r, size)
+	if err != nil {
+		return nil, err
 	}
 
-	header := make([]byte, 512)
-	n, err := io.ReadFull(r, header)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("read header: %w", err)
+	opt, err := s.prepareImage(ctx, raw, ProfileForCategory(category), makeThumb)
+	if err != nil {
+		return nil, err
 	}
-	if n == 0 {
-		return nil, ErrEmptyFile
-	}
-
-	contentType := http.DetectContentType(header[:n])
-	if contentType == "application/octet-stream" && n >= 12 {
-		if string(header[0:4]) == "RIFF" && string(header[8:12]) == "WEBP" {
-			contentType = "image/webp"
-		}
-	}
-
-	ext, ok := allowedMimeTypes[contentType]
-	if !ok {
-		return nil, ErrInvalidFormat
-	}
-
-	fullReader := io.MultiReader(bytes.NewReader(header[:n]), r)
 
 	sanitizedName := filepath.Base(filename)
 	sanitizedName = strings.ReplaceAll(sanitizedName, "/", "_")
@@ -393,90 +549,133 @@ func (s *S3Storage) UploadCommunityImageWithThumb(ctx context.Context, rtID, cat
 	}
 	randomHex := hex.EncodeToString(randomBytes)
 
-	now := time.Now()
+	now := time.Now().UTC()
 	baseKey := fmt.Sprintf("community/%s/%s/%d_%s", rtID, category, now.UnixNano(), randomHex)
+	origKey := baseKey + opt.Ext
 
-	origKey := baseKey + ext
-	origMetadata := &ObjectMetadata{
-		Key:          origKey,
-		OriginalName: sanitizedName,
-		ContentType:  contentType,
-		Size:         size,
-		UploadedAt:   now,
-	}
+	uploadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 
-	// Read entire body into a buffer so we can both decode and re-upload.
-	body := new(bytes.Buffer)
-	if _, err := body.ReadFrom(io.LimitReader(fullReader, size)); err != nil {
-		return nil, fmt.Errorf("read body: %w", err)
-	}
-	origBody := body.Bytes()
-	if int64(len(origBody)) != size {
-		return nil, fmt.Errorf("read body: expected %d bytes, got %d", size, len(origBody))
-	}
-
-	// Bound concurrent decode+thumbnail work to limit peak memory usage.
-	imageDecodeSem <- struct{}{}
-	defer func() { <-imageDecodeSem }()
-
-	// Check dimensions/pixel count before full decode to mitigate decompression bombs,
-	// then fully decode with EXIF orientation handling.
-	img, err := decodeAndValidateImage(origBody)
+	release, err := s.acquireBackupMutation(ctx)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 
-	// Upload original (full resolution, unmodified bytes) image first.
-	if _, err := s.client.PutObject(ctx, s.bucketName, origKey, bytes.NewReader(origBody), int64(len(origBody)), minio.PutObjectOptions{
-		ContentType: contentType,
+	// Store ONLY the optimized image (original raw image is NOT retained).
+	if _, err := s.client.PutObject(uploadCtx, s.bucketName, origKey, bytes.NewReader(opt.Data), opt.Size, minio.PutObjectOptions{
+		ContentType: opt.ContentType,
 		UserMetadata: map[string]string{
 			"original-name": sanitizedName,
 			"rt-id":         rtID,
 			"category":      category,
+			"sha256":        opt.SHA256,
 		},
 	}); err != nil {
-		return nil, fmt.Errorf("upload object: %w", err)
+		return nil, fmt.Errorf("upload optimized image: %w", err)
 	}
 
 	var thumbKey string
-	if makeThumb {
-		thumbKey = baseKey + "_thumb.jpg"
-		thumbImg, err := s.makeThumbnail(img)
-		if err != nil {
-			if remErr := s.client.RemoveObject(ctx, s.bucketName, origKey, minio.RemoveObjectOptions{}); remErr != nil {
-				slog.Warn("thumbnail cleanup failed",
-					"operation", "delete_original_after_thumbnail_create_failure",
-					"object_key", origKey,
-					"rt_id", rtID,
-					"error", remErr,
-				)
-			}
-			return nil, fmt.Errorf("create thumbnail: %w", err)
-		}
-		if _, err := s.client.PutObject(ctx, s.bucketName, thumbKey, bytes.NewReader(thumbImg), int64(len(thumbImg)), minio.PutObjectOptions{
-			ContentType: "image/jpeg",
+	if makeThumb && len(opt.ThumbData) > 0 {
+		thumbKey = baseKey + "_thumb" + opt.ThumbExt
+		if _, err := s.client.PutObject(uploadCtx, s.bucketName, thumbKey, bytes.NewReader(opt.ThumbData), opt.ThumbSize, minio.PutObjectOptions{
+			ContentType: opt.ThumbType,
 			UserMetadata: map[string]string{
 				"original-name": sanitizedName,
 				"rt-id":         rtID,
 				"category":      category,
+				"sha256":        opt.ThumbSHA256,
 			},
 		}); err != nil {
-			if remErr := s.client.RemoveObject(ctx, s.bucketName, origKey, minio.RemoveObjectOptions{}); remErr != nil {
-				slog.Warn("thumbnail cleanup failed",
-					"operation", "delete_original_after_thumbnail_upload_failure",
-					"object_key", origKey,
-					"rt_id", rtID,
-					"error", remErr,
-				)
+			if remErr := s.client.RemoveObject(context.Background(), s.bucketName, origKey, minio.RemoveObjectOptions{}); remErr != nil {
+				slog.Warn("thumbnail cleanup failed", "object_key", origKey, "rt_id", rtID, "error", remErr)
 			}
 			return nil, fmt.Errorf("upload thumbnail: %w", err)
 		}
 	}
 
+	if s.registry != nil {
+		mod, sub, normCat := TaxonomyForCategory(category)
+		isProfile := normCat == "profile"
+		if _, regErr := s.registry.RegisterObject(ctx, ObjectRecord{
+			OwnerScope:        "rt",
+			RTID:              rtID,
+			ModuleCode:        mod,
+			SubmenuCode:       sub,
+			Category:          normCat,
+			EntityType:        "resident",
+			ActiveBucket:      s.bucketName,
+			ObjectKey:         origKey,
+			OriginalFilename:  sanitizedName,
+			MimeType:          opt.ContentType,
+			IsImage:           true,
+			Width:             opt.Width,
+			Height:            opt.Height,
+			HasAlpha:          opt.HasAlpha,
+			SizeBytes:         opt.Size,
+			OriginalSizeBytes: opt.OriginalSize,
+			SHA256Checksum:    opt.SHA256,
+			IsOptimized:       true,
+			StorageTier:       "active",
+			IsArchiveExempt:   isProfile,
+			ExemptReason:      "active_resident_profile",
+			UploadedAt:        now,
+		}); regErr != nil {
+			_ = s.client.RemoveObject(context.Background(), s.bucketName, origKey, minio.RemoveObjectOptions{})
+			if thumbKey != "" {
+				_ = s.client.RemoveObject(context.Background(), s.bucketName, thumbKey, minio.RemoveObjectOptions{})
+			}
+			return nil, fmt.Errorf("register optimized image metadata: %w", regErr)
+		}
+		if thumbKey != "" {
+			if _, regErr := s.registry.RegisterObject(ctx, ObjectRecord{
+				OwnerScope:       "rt",
+				RTID:             rtID,
+				ModuleCode:       mod,
+				SubmenuCode:      sub,
+				Category:         "profile_thumb",
+				EntityType:       "resident",
+				ActiveBucket:     s.bucketName,
+				ObjectKey:        thumbKey,
+				OriginalFilename: sanitizedName,
+				MimeType:         opt.ThumbType,
+				IsImage:          true,
+				Width:            opt.ThumbWidth,
+				Height:           opt.ThumbHeight,
+				HasAlpha:         opt.HasAlpha,
+				SizeBytes:        opt.ThumbSize,
+				SHA256Checksum:   opt.ThumbSHA256,
+				IsOptimized:      true,
+				StorageTier:      "active",
+				IsArchiveExempt:  isProfile,
+				ExemptReason:     "active_resident_profile",
+				UploadedAt:       now,
+			}); regErr != nil {
+				_ = s.client.RemoveObject(context.Background(), s.bucketName, origKey, minio.RemoveObjectOptions{})
+				_ = s.client.RemoveObject(context.Background(), s.bucketName, thumbKey, minio.RemoveObjectOptions{})
+				return nil, fmt.Errorf("register thumbnail metadata: %w", regErr)
+			}
+		}
+	}
+
+	origMetadata := ObjectMetadata{
+		Key:          origKey,
+		OriginalName: sanitizedName,
+		ContentType:  opt.ContentType,
+		Size:         opt.Size,
+		OriginalSize: opt.OriginalSize,
+		Width:        opt.Width,
+		Height:       opt.Height,
+		HasAlpha:     opt.HasAlpha,
+		SHA256:       opt.SHA256,
+		IsOptimized:  true,
+		UploadedAt:   now,
+	}
+
 	return &ImageUploadResult{
 		OriginalKey: origKey,
 		ThumbKey:    thumbKey,
-		Original:    *origMetadata,
+		Original:    origMetadata,
 	}, nil
 }
 
@@ -565,6 +764,9 @@ func (s *S3Storage) GetCommunityImage(ctx context.Context, key string) (*ObjectR
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "community/") {
 		return nil, ErrNotFound
 	}
+	if err := s.checkArchived(ctx, key); err != nil {
+		return nil, err
+	}
 
 	getCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -594,50 +796,22 @@ func (s *S3Storage) DeleteCommunityImage(ctx context.Context, key string) error 
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "community/") {
 		return ErrNotFound
 	}
-
-	delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	err := s.client.RemoveObject(delCtx, s.bucketName, key, minio.RemoveObjectOptions{})
-	if err != nil {
-		return fmt.Errorf("remove object: %w", err)
-	}
-	return nil
+	return s.removeActiveOrDefer(ctx, key)
 }
 
 func (s *S3Storage) UploadNotificationImage(ctx context.Context, rtID, eventType, filename string, r io.Reader, size int64) (*ObjectMetadata, error) {
 	if eventType != "waste_truck_arrival" && eventType != "manual_push" && eventType != "manual_push_rt_perangkat" && eventType != "rw_cash_in" && eventType != "rw_cash_out" && eventType != "rw_manual" {
 		return nil, errors.New("storage: images only allowed for waste_truck_arrival, manual_push, manual_push_rt_perangkat, rw_cash_in, rw_cash_out, or rw_manual")
 	}
-	if size <= 0 {
-		return nil, ErrEmptyFile
-	}
-	if size > s.maxFileSize {
-		return nil, ErrFileTooLarge
+	raw, err := s.readLimitedUpload(r, size)
+	if err != nil {
+		return nil, err
 	}
 
-	header := make([]byte, 512)
-	n, err := io.ReadFull(r, header)
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("read header: %w", err)
+	opt, err := s.prepareImage(ctx, raw, ProfileOperational, false)
+	if err != nil {
+		return nil, err
 	}
-	if n == 0 {
-		return nil, ErrEmptyFile
-	}
-
-	contentType := http.DetectContentType(header[:n])
-	if contentType == "application/octet-stream" && n >= 12 {
-		if string(header[0:4]) == "RIFF" && string(header[8:12]) == "WEBP" {
-			contentType = "image/webp"
-		}
-	}
-
-	ext, ok := allowedMimeTypes[contentType]
-	if !ok {
-		return nil, ErrInvalidFormat
-	}
-
-	fullReader := io.MultiReader(bytes.NewReader(header[:n]), r)
 
 	sanitizedName := filepath.Base(filename)
 	sanitizedName = strings.ReplaceAll(sanitizedName, "/", "_")
@@ -650,39 +824,90 @@ func (s *S3Storage) UploadNotificationImage(ctx context.Context, rtID, eventType
 	}
 	randomHex := hex.EncodeToString(randomBytes)
 
-	now := time.Now()
+	now := time.Now().UTC()
 	var category string
+	isRW := false
 	if eventType == "waste_truck_arrival" {
 		category = "waste-truck"
 	} else if eventType == "rw_cash_in" || eventType == "rw_cash_out" {
 		category = "rw-kas"
+		isRW = true
 	} else if eventType == "rw_manual" {
 		category = "rw-manual"
+		isRW = true
 	} else {
 		category = "manual"
 	}
-	key := fmt.Sprintf("notifications/%s/%s/%d_%s%s", category, rtID, now.UnixNano(), randomHex, ext)
+	key := fmt.Sprintf("notifications/%s/%s/%d_%s%s", category, rtID, now.UnixNano(), randomHex, opt.Ext)
 
 	uploadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, fullReader, size, minio.PutObjectOptions{
-		ContentType: contentType,
+	release, err := s.acquireBackupMutation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
+	_, err = s.client.PutObject(uploadCtx, s.bucketName, key, bytes.NewReader(opt.Data), opt.Size, minio.PutObjectOptions{
+		ContentType: opt.ContentType,
 		UserMetadata: map[string]string{
 			"original-name": sanitizedName,
 			"rt-id":         rtID,
 			"event-type":    eventType,
+			"sha256":        opt.SHA256,
 		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("put object: %w", err)
 	}
 
+	if s.registry != nil {
+		mod, sub, normCat := TaxonomyForCategory(category)
+		rec := ObjectRecord{
+			OwnerScope:        "rt",
+			RTID:              rtID,
+			ModuleCode:        mod,
+			SubmenuCode:       sub,
+			Category:          normCat,
+			EntityType:        "notification_image",
+			ActiveBucket:      s.bucketName,
+			ObjectKey:         key,
+			OriginalFilename:  sanitizedName,
+			MimeType:          opt.ContentType,
+			IsImage:           true,
+			Width:             opt.Width,
+			Height:            opt.Height,
+			HasAlpha:          opt.HasAlpha,
+			SizeBytes:         opt.Size,
+			OriginalSizeBytes: opt.OriginalSize,
+			SHA256Checksum:    opt.SHA256,
+			IsOptimized:       true,
+			StorageTier:       "active",
+			UploadedAt:        now,
+		}
+		if isRW {
+			rec.OwnerScope = "rw"
+			rec.RWID = rtID
+			rec.RTID = ""
+		}
+		if _, regErr := s.registry.RegisterObject(ctx, rec); regErr != nil {
+			_ = s.client.RemoveObject(context.Background(), s.bucketName, key, minio.RemoveObjectOptions{})
+			return nil, fmt.Errorf("register notification image metadata: %w", regErr)
+		}
+	}
+
 	return &ObjectMetadata{
 		Key:          key,
 		OriginalName: sanitizedName,
-		ContentType:  contentType,
-		Size:         size,
+		ContentType:  opt.ContentType,
+		Size:         opt.Size,
+		OriginalSize: opt.OriginalSize,
+		Width:        opt.Width,
+		Height:       opt.Height,
+		HasAlpha:     opt.HasAlpha,
+		SHA256:       opt.SHA256,
+		IsOptimized:  true,
 		UploadedAt:   now,
 	}, nil
 }
@@ -690,6 +915,9 @@ func (s *S3Storage) UploadNotificationImage(ctx context.Context, rtID, eventType
 func (s *S3Storage) GetNotificationImage(ctx context.Context, key string) (*ObjectReader, error) {
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "notifications/") {
 		return nil, ErrNotFound
+	}
+	if err := s.checkArchived(ctx, key); err != nil {
+		return nil, err
 	}
 
 	getCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -720,13 +948,5 @@ func (s *S3Storage) DeleteNotificationImage(ctx context.Context, key string) err
 	if strings.Contains(key, "..") || !strings.HasPrefix(key, "notifications/") {
 		return ErrNotFound
 	}
-
-	delCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-
-	err := s.client.RemoveObject(delCtx, s.bucketName, key, minio.RemoveObjectOptions{})
-	if err != nil {
-		return fmt.Errorf("remove object: %w", err)
-	}
-	return nil
+	return s.removeActiveOrDefer(ctx, key)
 }

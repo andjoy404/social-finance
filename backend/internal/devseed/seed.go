@@ -202,8 +202,9 @@ func RunTx(ctx context.Context, tx *sql.Tx, appEnv string) (*SeedSummary, error)
 	// seed --seed-dev intentionally skips creating super_admin users.
 
 	// 1c. If a Super Admin user already exists, idempotently ensure active membership in canonical RT 002.
+	// Exclude synthetic E2E system-only super-admin fixtures (e2e.*) so E2E isolation tests remain clean.
 	var saUserID string
-	errSA := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE system_role = 'super_admin' ORDER BY created_at ASC LIMIT 1`).Scan(&saUserID)
+	errSA := tx.QueryRowContext(ctx, `SELECT id FROM users WHERE system_role = 'super_admin' AND email NOT LIKE 'e2e.%' ORDER BY created_at ASC LIMIT 1`).Scan(&saUserID)
 	if errSA == nil && saUserID != "" {
 		rt002ID, errRT := ResolveCanonicalUrenaRT(ctx, tx)
 		if errRT != nil && !errors.Is(errRT, sql.ErrNoRows) {
@@ -759,9 +760,19 @@ func RunTx(ctx context.Context, tx *sql.Tx, appEnv string) (*SeedSummary, error)
 		},
 		"keamanan":    {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "security.attendance", "security.schedule.read"},
 		"sosial":      {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "finance.read"},
-		"operasional": {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read", "finance.read"},
+		"operasional": {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
 		"kebersihan":  {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
 		"anggota":     {"warga.read", "reports.read", "activities.read", "announcements.read", "banner_templates.read", "organization.read"},
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM position_permissions pp
+		USING permission_types pt
+		WHERE pp.permission_id = pt.id
+		  AND pp.position IN ('operasional', 'kebersihan_pembangunan')
+		  AND pt.code = 'finance.read'
+	`); err != nil {
+		return nil, fmt.Errorf("revoke obsolete finance.read permission from operasional: %w", err)
 	}
 
 	for position, codes := range positionPermissions {

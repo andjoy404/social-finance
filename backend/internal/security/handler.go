@@ -1141,6 +1141,7 @@ func (h *Handler) UploadGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1200,6 +1201,10 @@ func (h *Handler) GetGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}
@@ -1473,6 +1478,7 @@ func (h *Handler) UploadPatrolPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1519,6 +1525,10 @@ func (h *Handler) GetPatrolPhoto(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}
@@ -1682,6 +1692,7 @@ func (h *Handler) UploadPaketPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1737,6 +1748,10 @@ func (h *Handler) GetPaketPhoto(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}

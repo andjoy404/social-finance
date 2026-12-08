@@ -121,45 +121,62 @@ func createFreshMigratedDB(t *testing.T) freshDBSetup {
 
 	migrationsDir := findMigrationsDir(t)
 
-	host := envOr("DB_HOST", "localhost")
-	port := envOr("DB_PORT", "5432")
-	user := envOr("DB_USER", "social_finance")
-	pass := envOr("DB_PASSWORD", "social_finance_dev_password")
-	ssl := envOr("DB_SSLMODE", "disable")
+	host := strings.TrimSpace(os.Getenv("TEST_DB_HOST"))
+	port := strings.TrimSpace(os.Getenv("TEST_DB_PORT"))
+	user := strings.TrimSpace(os.Getenv("TEST_DB_USER"))
+	pass := os.Getenv("TEST_DB_PASSWORD")
+	ssl := strings.TrimSpace(os.Getenv("TEST_DB_SSLMODE"))
+	if os.Getenv("TEST_DB_DISPOSABLE") != "1" || host != "127.0.0.1" || port == "" || port == "5432" || user == "" || pass == "" || ssl == "" {
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: fresh bootstrap requires explicit disposable TEST_DB_* settings (host=%q port=%q user_set=%t)", host, port, user != "")
+	}
 
 	adminDSN := fmt.Sprintf("postgres://%s:%s@%s:%s/postgres?sslmode=%s", user, pass, host, port, ssl)
-
 	admin, err := sql.Open("pgx", adminDSN)
 	if err != nil {
 		t.Fatalf("open admin pool: %v", err)
 	}
-	defer admin.Close()
-
+	// Register admin.Close() FIRST so LIFO cleanup always closes the admin
+	// connection on skip, failure, or after DROP DATABASE completes.
+	t.Cleanup(func() {
+		if err := admin.Close(); err != nil {
+			t.Errorf("cleanup: close fresh-bootstrap admin connection: %v", err)
+		}
+	})
 	if _, err := admin.ExecContext(context.Background(), "SELECT 1"); err != nil {
 		t.Skipf("cannot connect to maintenance DB for fresh-bootstrap test: %v", err)
 	}
 
-	dbName := fmt.Sprintf("social_finance_boot_test_%d", time.Now().UnixNano())
+	dbName := fmt.Sprintf("phase4g_boot_test_%d", time.Now().UnixNano())
 	if _, err := admin.ExecContext(context.Background(), `CREATE DATABASE "`+dbName+`"`); err != nil {
 		t.Skipf("cannot create fresh test database (likely missing privileges): %v", err)
 	}
 
+	// Registered after admin.Close() and before any test pools/handlers, so LIFO
+	// executes: test pool/handler cleanup -> DROP DATABASE (bounded timeout) -> admin.Close().
 	t.Cleanup(func() {
-		admin2, err := sql.Open("pgx", adminDSN)
-		if err != nil {
-			t.Logf("cleanup: cannot open admin pool to drop %s: %v", dbName, err)
-			return
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if _, err := admin.ExecContext(cleanupCtx, `DROP DATABASE IF EXISTS "`+dbName+`" WITH (FORCE)`); err != nil {
+			t.Errorf("cleanup: drop disposable database %s: %v", dbName, err)
 		}
-		_, _ = admin2.ExecContext(context.Background(), `DROP DATABASE IF EXISTS "`+dbName+`" WITH (FORCE)`)
-		_ = admin2.Close()
 	})
 
 	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s", user, pass, host, port, dbName, ssl)
+	markerDB, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open disposable marker DB: %v", err)
+	}
+	if _, err := markerDB.ExecContext(context.Background(), `CREATE TABLE public.phase4g_disposable_marker (marker_key text PRIMARY KEY, marker_value text NOT NULL); INSERT INTO public.phase4g_disposable_marker VALUES ('fixture_target','DISPOSABLE_FIXTURE_DB')`); err != nil {
+		_ = markerDB.Close()
+		t.Fatalf("mark fresh DB disposable: %v", err)
+	}
+	_ = markerDB.Close()
 	raw, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open fresh pool: %v", err)
 	}
 	if err := raw.Ping(); err != nil {
+		_ = raw.Close()
 		t.Fatalf("ping fresh pool: %v", err)
 	}
 	applied := applyAllMigrations(t, raw, migrationsDir)
@@ -198,23 +215,12 @@ func openFreshPool(t *testing.T, fresh freshDBSetup) *database.Pool {
 
 func setFreshBootstrapEnv(t *testing.T, fresh freshDBSetup, email string) {
 	t.Helper()
-	os.Setenv("DB_HOST", fresh.host)
-	os.Setenv("DB_PORT", fresh.port)
-	os.Setenv("DB_USER", fresh.user)
-	os.Setenv("DB_PASSWORD", fresh.pass)
-	os.Setenv("DB_NAME", fresh.dbName)
-	os.Setenv("DB_SSLMODE", fresh.ssl)
-	os.Setenv("BOOTSTRAP_EMAIL", email)
-	os.Setenv("BOOTSTRAP_PASSWORD", "FreshBootstrap123!")
-	os.Setenv("BOOTSTRAP_NAME", "Super Admin Fresh")
-	t.Cleanup(func() {
-		for _, k := range []string{
-			"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE",
-			"BOOTSTRAP_EMAIL", "BOOTSTRAP_PASSWORD", "BOOTSTRAP_NAME",
-		} {
-			os.Unsetenv(k)
-		}
-	})
+	for key, value := range map[string]string{"DB_HOST": fresh.host, "DB_PORT": fresh.port, "DB_USER": fresh.user, "DB_PASSWORD": fresh.pass, "DB_NAME": fresh.dbName, "DB_SSLMODE": fresh.ssl} {
+		t.Setenv(key, value)
+	}
+	t.Setenv("BOOTSTRAP_EMAIL", email)
+	t.Setenv("BOOTSTRAP_PASSWORD", "FreshBootstrap123!")
+	t.Setenv("BOOTSTRAP_NAME", "Super Admin Fresh")
 }
 
 func TestBootstrap_Fresh_EmptyDatabase(t *testing.T) {

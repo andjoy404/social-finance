@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -117,6 +118,7 @@ class _SecurityManagementScreenState
   final List<_PaketItemDraft> _paketDraftItems = [_PaketItemDraft()];
   bool _submittingPaket = false;
   String _paketFilterStatus = '';
+  bool _exportingPaket = false;
 
   Map<String, dynamic>? get _user =>
       ref.read(authRepositoryProvider)?.valueOrNull;
@@ -4188,6 +4190,42 @@ class _SecurityManagementScreenState
     );
   }
 
+  Future<void> _exportPaketReports({required bool isPdf}) async {
+    if (_exportingPaket) return;
+    setState(() => _exportingPaket = true);
+    try {
+      final api = ref.read(securityApiClientProvider);
+      final bytes = isPdf
+          ? await api.exportPaketReportsPdf(status: _paketFilterStatus)
+          : await api.exportPaketReportsXlsx(status: _paketFilterStatus);
+      final ext = isPdf ? 'pdf' : 'xlsx';
+      final fileBase = 'Laporan-Paket-semua-periode';
+      final saved = await FileSaver.instance.saveAs(
+        name: fileBase,
+        bytes: bytes,
+        mimeType: isPdf ? MimeType.pdf : MimeType.microsoftExcel,
+        fileExtension: ext,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved != null
+                ? '${ext.toUpperCase()} berhasil disimpan: $fileBase.$ext'
+                : 'Penyimpanan ${ext.toUpperCase()} dibatalkan.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal mengekspor Paket: $e')));
+    } finally {
+      if (mounted) setState(() => _exportingPaket = false);
+    }
+  }
+
   Widget _paketListTab() {
     final theme = Theme.of(context);
     final filtered = _paketReports.where((r) {
@@ -4225,6 +4263,64 @@ class _SecurityManagementScreenState
                 selected: _paketFilterStatus == 'sudah_diambil',
                 onSelected: (_) =>
                     setState(() => _paketFilterStatus = 'sudah_diambil'),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  key: const Key('paket-report-export-pdf'),
+                  onPressed: _exportingPaket
+                      ? null
+                      : () => _exportPaketReports(isPdf: true),
+                  icon: _exportingPaket
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.picture_as_pdf, size: 16),
+                  label: Text(_exportingPaket ? 'Membuat PDF…' : 'PDF'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  key: const Key('paket-report-export-xlsx'),
+                  onPressed: _exportingPaket
+                      ? null
+                      : () => _exportPaketReports(isPdf: false),
+                  icon: _exportingPaket
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.table_chart, size: 16),
+                  label: Text(_exportingPaket ? 'Membuat XLSX…' : 'XLSX'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
             ],
           ),

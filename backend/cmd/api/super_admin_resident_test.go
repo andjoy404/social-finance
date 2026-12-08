@@ -344,16 +344,28 @@ func TestSuperAdminResident_CrossTenantIsolation_Returns404(t *testing.T) {
 		t.Fatalf("insert resident in RT 002: %v", err)
 	}
 
-	// Try to access resident of RT 002 while Super Admin has RT 001 context in X-RT-ID
-	req := httptest.NewRequest(http.MethodGet, "/api/v1/residents/"+resID, nil)
-	req.Header.Set("Authorization", "Bearer "+saToken)
-	req.Header.Set("X-RT-ID", rt003ID)
+	for _, scope := range []struct {
+		name string
+		set  func(*http.Request)
+	}{
+		{name: "X-RT-ID", set: func(r *http.Request) { r.Header.Set("X-RT-ID", rt003ID) }},
+		{name: "rt_id query", set: func(r *http.Request) {
+			q := r.URL.Query()
+			q.Set("rt_id", rt003ID)
+			r.URL.RawQuery = q.Encode()
+		}},
+	} {
+		t.Run(scope.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/residents/"+resID, nil)
+			req.Header.Set("Authorization", "Bearer "+saToken)
+			scope.set(req)
 
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusNotFound {
-		t.Fatalf("GET /api/v1/residents/%s with wrong RT context expected 404, got %d: %s", resID, rec.Code, rec.Body.String())
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+			if rec.Code != http.StatusNotFound {
+				t.Fatalf("GET /api/v1/residents/%s with wrong RT context expected 404, got %d: %s", resID, rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 

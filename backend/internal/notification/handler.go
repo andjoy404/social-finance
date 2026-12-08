@@ -427,11 +427,16 @@ func (h *Handler) UploadImage(w http.ResponseWriter, r *http.Request) {
 
 	meta, err := h.storage.UploadNotificationImage(r.Context(), rtID, eventType, fileHeader.Filename, file, fileHeader.Size)
 	if err != nil {
+		if storage.IsUploadValidationError(err) {
+			httpx.WriteValidationError(w, err.Error(), nil)
+			return
+		}
+		if storage.IsUploadTemporaryError(err) {
+			httpx.ErrorJSON(w, http.StatusServiceUnavailable, "image_processor_busy", "image processing is temporarily unavailable")
+			return
+		}
 		errMsg := strings.ToLower(err.Error())
-		if errors.Is(err, storage.ErrEmptyFile) ||
-			errors.Is(err, storage.ErrFileTooLarge) ||
-			errors.Is(err, storage.ErrInvalidFormat) ||
-			strings.Contains(errMsg, "unsupported file format") ||
+		if strings.Contains(errMsg, "unsupported file format") ||
 			strings.Contains(errMsg, "file is empty") ||
 			strings.Contains(errMsg, "exceeds maximum") {
 			httpx.WriteValidationError(w, err.Error(), nil)
@@ -543,6 +548,10 @@ func (h *Handler) GetImage(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.storage.GetNotificationImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.WriteError(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		if errors.Is(err, storage.ErrNotFound) {
 			httpx.WriteNotFound(w, "image not found")
 			return

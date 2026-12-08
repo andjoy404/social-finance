@@ -37,7 +37,7 @@ func setupFLRouter(t *testing.T, rtIDs []string) (*database.Pool, http.Handler) 
 		RTIDs: rtIDs,
 		RWIDs: nil,
 	}
-	return pool, buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	return pool, buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 }
 
 // createRTUser membuat user dengan user_rt_memberships pada rtID dan JWT token

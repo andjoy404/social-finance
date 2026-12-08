@@ -401,6 +401,91 @@ class SecurityApiClient {
     }
   }
 
+  Future<Uint8List> _downloadReportBytes(
+    String path, {
+    required Map<String, dynamic> queryParameters,
+    required String fallbackError,
+  }) async {
+    try {
+      final res = await apiClient.dio.get<List<int>>(
+        path,
+        queryParameters: queryParameters,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = res.data;
+      if (data == null || data.isEmpty) {
+        throw SecurityApiException(fallbackError);
+      }
+      return Uint8List.fromList(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, fallbackError);
+    }
+  }
+
+  Future<Uint8List> exportGuestBooksXlsx({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/guest-books/export/xlsx',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Buku Tamu (XLSX)',
+  );
+
+  Future<Uint8List> exportGuestBooksPdf({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/guest-books/export/pdf',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Buku Tamu (PDF)',
+  );
+
+  Future<Uint8List> exportPaketReportsXlsx({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/paket/reports/export/xlsx',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Laporan Paket (XLSX)',
+  );
+
+  Future<Uint8List> exportPaketReportsPdf({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/paket/reports/export/pdf',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Laporan Paket (PDF)',
+  );
+
   Future<GuestBookPage> listManagerGuestBooks({
     String? search,
     int page = 1,

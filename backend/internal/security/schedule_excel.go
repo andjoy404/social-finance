@@ -633,14 +633,15 @@ func (s *Service) ParseAndValidateScheduleXLSX(ctx context.Context, rtID string,
 				} else {
 					// Check attendance lock for dates with recorded attendance
 					var lockedCount int
-					_ = s.repo.pool.Raw().QueryRowContext(ctx, `
+					if err := s.repo.pool.Raw().QueryRowContext(ctx, `
 						SELECT COUNT(*)
 						FROM security_schedules s
 						LEFT JOIN security_attendance_records ar ON ar.schedule_id = s.id
 						WHERE s.rt_id = $1 AND s.assignment_id = $2::uuid
-						  AND s.shift_date >= $3::date
 						  AND (ar.checked_in_at IS NOT NULL OR ar.checked_out_at IS NOT NULL OR (ar.status IS NOT NULL AND ar.status <> 'belum_hadir'))
-					`, rtID, existingAssignmentID, today.Format("2006-01-02")).Scan(&lockedCount)
+					`, rtID, existingAssignmentID).Scan(&lockedCount); err != nil {
+						excelRow.Errors = append(excelRow.Errors, fmt.Sprintf("Cek riwayat absensi jadwal: %v", err))
+					}
 
 					if lockedCount > 0 {
 						excelRow.Errors = append(excelRow.Errors, "Jadwal memiliki riwayat absensi aktif dan tidak dapat diubah")

@@ -140,6 +140,12 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     icon: Icons.menu_book_outlined,
     activeIcon: Icons.menu_book,
   );
+  static const _backupTab = _NavRoute(
+    path: '/home/backup',
+    label: 'Backup',
+    icon: Icons.storage_outlined,
+    activeIcon: Icons.storage,
+  );
   static const _patroliTab = _NavRoute(
     path: '/home/patroli',
     label: 'Patroli',
@@ -498,6 +504,10 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
         if (canGuestBook) _securityGuestBookTab,
         if (canPatrol) _patroliTab,
         if (canPaket) _paketTab,
+        if (isSuperAdminUser(user) ||
+            userHasPermission(user, 'backup.overview.read') ||
+            userHasPermission(user, 'backup.archive.read'))
+          _backupTab,
         // Guaranteed trailing 4 items in exact order:
         // 1. Pengumuman
         // 2. Kegiatan

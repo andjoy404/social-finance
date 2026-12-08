@@ -8,6 +8,8 @@ import {
   ReloadOutlined,
   UserOutlined,
   LoadingOutlined,
+  FilePdfOutlined,
+  FileExcelOutlined,
 } from '@ant-design/icons'
 import { useAuth, hasPermission } from '@/app/AuthContext'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal'
@@ -25,7 +27,9 @@ import {
   apiUpdatePaketItemStatus,
   apiSearchWargaMasked,
   apiMarkSecurityReadReceipt,
+  apiExportPaketReports,
 } from './securityApi'
+import { triggerBrowserBlobDownload, friendlyExportErrorMessage } from './gpsUtils'
 import { SecurityImage, SecurityPhotoLightbox, LightboxPhoto } from './SecurityImage'
 import { formatJakartaDateTime } from '@/utils/jakartaTime'
 import { useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
@@ -67,6 +71,9 @@ export function PaketPage() {
   const [totalCount, setTotalCount] = useState(0)
   const [statusFilter, setStatusFilter] = useState<'all' | 'dititipkan' | 'sudah_diambil' | 'dibatalkan'>('all')
   const [searchQuery, setSearchQuery] = useState('')
+  const [exportDateFrom, setExportDateFrom] = useState('')
+  const [exportDateTo, setExportDateTo] = useState('')
+  const [exportingFormat, setExportingFormat] = useState<'pdf' | 'xlsx' | null>(null)
 
   // Detail Modal
   const [selectedReport, setSelectedReport] = useState<PaketReport | null>(null)
@@ -124,6 +131,43 @@ export function PaketPage() {
     }
     setActiveTab(next)
   }
+
+  const handleExportPaket = useCallback(
+    async (format: 'pdf' | 'xlsx') => {
+      if (exportingFormat !== null || !canRead) return
+      if (exportDateFrom && exportDateTo && exportDateFrom > exportDateTo) {
+        setError('Tanggal mulai tidak boleh lebih besar dari tanggal selesai.')
+        return
+      }
+      setExportingFormat(format)
+      setError(null)
+      setCreateSuccess(null)
+      try {
+        const exportStatus =
+          statusFilter === 'dititipkan' || statusFilter === 'sudah_diambil'
+            ? statusFilter
+            : undefined
+        const res = await apiExportPaketReports(format, {
+          status: exportStatus,
+          search: searchQuery.trim() || undefined,
+          date_from: exportDateFrom || undefined,
+          date_to: exportDateTo || undefined,
+        })
+        triggerBrowserBlobDownload(res.blob, res.filename)
+        setCreateSuccess(`Laporan Paket berhasil diunduh: ${res.filename}`)
+      } catch (err) {
+        setError(
+          friendlyExportErrorMessage(
+            err,
+            `Gagal mengekspor laporan Paket (${format.toUpperCase()}).`,
+          ),
+        )
+      } finally {
+        setExportingFormat(null)
+      }
+    },
+    [exportingFormat, canRead, statusFilter, searchQuery, exportDateFrom, exportDateTo],
+  )
 
   const closePickupModal = () => {
     void pickupGuard.guardedClose(() => {
@@ -507,12 +551,44 @@ export function PaketPage() {
         <div className="sf-content-surface">
           {/* Toolbar */}
           <div className="sf-list-toolbar">
-            <div className="sf-list-toolbar-left">
+            <div className="sf-list-toolbar-left" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
               <SearchBox
                 value={searchQuery}
                 onChange={setSearchQuery}
                 onSearch={handleSearch}
                 placeholder="Cari penerima / deskripsi..."
+              />
+              <input
+                type="date"
+                aria-label="Tanggal mulai export paket"
+                data-testid="paket-date-from"
+                value={exportDateFrom}
+                onChange={(e) => setExportDateFrom(e.target.value)}
+                style={{
+                  height: 32,
+                  padding: '0 8px',
+                  fontSize: 12,
+                  borderRadius: 6,
+                  border: '1px solid var(--sf-border)',
+                  background: 'var(--sf-surface)',
+                  color: 'var(--sf-text)',
+                }}
+              />
+              <input
+                type="date"
+                aria-label="Tanggal selesai export paket"
+                data-testid="paket-date-to"
+                value={exportDateTo}
+                onChange={(e) => setExportDateTo(e.target.value)}
+                style={{
+                  height: 32,
+                  padding: '0 8px',
+                  fontSize: 12,
+                  borderRadius: 6,
+                  border: '1px solid var(--sf-border)',
+                  background: 'var(--sf-surface)',
+                  color: 'var(--sf-text)',
+                }}
               />
             </div>
             <div className="sf-list-toolbar-right" style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -532,6 +608,56 @@ export function PaketPage() {
                   {opt.label}
                 </button>
               ))}
+              {canRead && (
+                <>
+                  <button
+                    type="button"
+                    data-testid="paket-export-pdf"
+                    disabled={exportingFormat !== null || loading}
+                    onClick={() => void handleExportPaket('pdf')}
+                    style={{
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      borderRadius: 6,
+                      border: '1px solid #dc2626',
+                      background: '#dc2626',
+                      color: '#ffffff',
+                      cursor: exportingFormat !== null || loading ? 'not-allowed' : 'pointer',
+                      opacity: exportingFormat !== null || loading ? 0.65 : 1,
+                    }}
+                  >
+                    <FilePdfOutlined style={{ fontSize: 13 }} />
+                    {exportingFormat === 'pdf' ? 'Mengekspor...' : 'Export PDF'}
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="paket-export-xlsx"
+                    disabled={exportingFormat !== null || loading}
+                    onClick={() => void handleExportPaket('xlsx')}
+                    style={{
+                      padding: '6px 14px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      borderRadius: 6,
+                      border: '1px solid #16a34a',
+                      background: '#16a34a',
+                      color: '#ffffff',
+                      cursor: exportingFormat !== null || loading ? 'not-allowed' : 'pointer',
+                      opacity: exportingFormat !== null || loading ? 0.65 : 1,
+                    }}
+                  >
+                    <FileExcelOutlined style={{ fontSize: 13 }} />
+                    {exportingFormat === 'xlsx' ? 'Mengekspor...' : 'Export XLSX'}
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="sf-btn-secondary"

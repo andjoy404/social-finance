@@ -1369,13 +1369,7 @@ func (h *Handler) CreatePayment(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			defer file.Close()
 			if header.Size > 0 {
-				proofTarget := ""
-				if in.BillID != nil {
-					proofTarget = *in.BillID
-				} else if in.DueID != nil {
-					proofTarget = "donation-" + *in.DueID
-				}
-				meta, err := h.storage.UploadProof(r.Context(), ac.RTID, proofTarget, header.Filename, file, header.Size)
+				meta, err := h.storage.UploadProof(r.Context(), ac.RTID, "", header.Filename, file, header.Size)
 				if err != nil {
 					httpx.WriteValidationError(targetW, err.Error(), nil)
 					return
@@ -1668,8 +1662,12 @@ func (h *Handler) UploadPaymentProof(w http.ResponseWriter, r *http.Request) {
 
 	meta, err := h.storage.UploadProof(r.Context(), ac.RTID, paymentID, header.Filename, file, header.Size)
 	if err != nil {
-		if errors.Is(err, storage.ErrInvalidFormat) || errors.Is(err, storage.ErrFileTooLarge) || errors.Is(err, storage.ErrEmptyFile) {
+		if storage.IsUploadValidationError(err) {
 			httpx.WriteValidationError(w, err.Error(), nil)
+			return
+		}
+		if storage.IsUploadTemporaryError(err) {
+			httpx.ErrorJSON(w, http.StatusServiceUnavailable, "image_processor_busy", "image processing is temporarily unavailable")
 			return
 		}
 		httpx.WriteInternalServerError(w, "failed to upload proof to storage")
@@ -1764,6 +1762,10 @@ func (h *Handler) GetPaymentProof(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.storage.GetProof(r.Context(), *p.ProofPath)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		if errors.Is(err, storage.ErrNotFound) {
 			httpx.WriteNotFound(w, "proof file not found in storage")
 			return
@@ -2574,4 +2576,3 @@ func (h *Handler) ReversePayment(w http.ResponseWriter, r *http.Request) {
 		"transaction": revTx,
 	})
 }
-

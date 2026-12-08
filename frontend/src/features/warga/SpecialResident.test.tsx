@@ -29,11 +29,13 @@ const superAdminUser = {
 
 let activeMockUser = ketuaUser
 
-vi.mock('@/app/AuthContext', () => ({
-  useAuth: () => ({
-    user: activeMockUser,
-  }),
-}))
+vi.mock('@/app/AuthContext', async () => {
+  const actual = await vi.importActual<typeof import('@/app/AuthContext')>('@/app/AuthContext')
+  return {
+    ...actual,
+    useAuth: () => ({ user: activeMockUser }),
+  }
+})
 
 vi.mock('@/app/api', async () => {
   const actual = await vi.importActual<typeof import('@/app/api')>('@/app/api')

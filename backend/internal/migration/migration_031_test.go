@@ -114,7 +114,12 @@ func TestMigration031RestorePermissionCatalog(t *testing.T) {
 		}
 		defer tx.Rollback()
 
-		// Temporarily allow legacy positions for migration 031 compatibility.
+		// Isolate legacy catalog state from positions introduced by later migrations.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM position_permissions"); err != nil {
+			t.Fatalf("clear position_permissions for legacy migration fixture: %v", err)
+		}
+
+		// Temporarily allow only positions present when migration 031 was introduced.
 		if _, err := tx.ExecContext(ctx, `
 			ALTER TABLE position_permissions DROP CONSTRAINT IF EXISTS position_permissions_position_check;
 			ALTER TABLE position_permissions ADD CONSTRAINT position_permissions_position_check

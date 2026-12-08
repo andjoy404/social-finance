@@ -1,4 +1,5 @@
 import '@testing-library/jest-dom/vitest'
+import { afterEach } from 'vitest'
 
 /**
  * Prevent AbortSignal.timeout from firing during tests.
@@ -17,5 +18,30 @@ if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'functi
     writable: true,
     configurable: true,
     enumerable: false,
+  })
+}
+
+/**
+ * Vitest 5 + jsdom implements URL.createObjectURL via makeCompatBlob, which
+ * reads Node's internal `_buffer` property and crashes on jsdom File/Blob
+ * instances (`TypeError: Cannot read properties of undefined (reading '_buffer')`).
+ * Provide a deterministic, spyable in-memory implementation for tests.
+ */
+if (typeof URL !== 'undefined') {
+  let blobUrlSeq = 0
+  Object.defineProperty(URL, 'createObjectURL', {
+    value: () => `blob:vitest-mock-${++blobUrlSeq}`,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    value: () => {},
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  })
+  afterEach(() => {
+    blobUrlSeq = 0
   })
 }

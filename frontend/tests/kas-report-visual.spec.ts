@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test'
+import { test } from '@playwright/test'
 
 test.describe('Kas Report Visual Verification', () => {
   // Start the Vite dev server

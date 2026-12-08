@@ -1,5 +1,5 @@
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom'
-import { useAuth, isAllowedRT, isSuperAdminUser } from '@/app/AuthContext'
+import { useAuth, isAllowedRT, isSuperAdminUser, canAccessBackupMenu } from '@/app/AuthContext'
 import { Login } from '@/features/auth/Login'
 import { Dashboard } from '@/features/dashboard/Dashboard'
 import { AppLayout } from '@/layouts/AppLayout'
@@ -28,9 +28,11 @@ import { ActivityDetail } from '@/features/kegiatan/ActivityDetail'
 import { AnnouncementManagement } from '@/features/pengumuman/AnnouncementManagement'
 import { KelolaKeamananPage } from '@/features/keamanan/KelolaKeamananPage'
 import { BukuTamuPage } from '@/features/keamanan/BukuTamuPage'
+import { AbsensiKeamananPage } from '@/features/keamanan/AbsensiKeamananPage'
 import { PatrolPage } from '@/features/keamanan/PatrolPage'
 import { PaketPage } from '@/features/keamanan/PaketPage'
 import { PaketDetailPage } from '@/features/keamanan/PaketDetailPage'
+import { BackupPage } from '@/features/backup/BackupPage'
 import { hasPermission } from '@/app/AuthContext'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
@@ -47,6 +49,17 @@ function SuperAdminRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to="/login" replace />
   }
   if (!isSuperAdminUser(user)) {
+    return <Navigate to="/" replace />
+  }
+  return <>{children}</>
+}
+
+function BackupAccessRoute({ children }: { children: React.ReactNode }) {
+  const { user, isAuthenticated } = useAuth()
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />
+  }
+  if (!canAccessBackupMenu(user)) {
     return <Navigate to="/" replace />
   }
   return <>{children}</>
@@ -111,6 +124,7 @@ function GuestBookRoute({ children }: { children: React.ReactNode }) {
   const canAccess =
     isSuperAdmin ||
     jabatan === 'ketua' ||
+    jabatan === 'keamanan' ||
     hasPermission(user, 'security.guest_book')
   if (!canAccess) {
     return <Navigate to="/" replace />
@@ -175,7 +189,9 @@ export function getOfficerRouteDestination(
       pathname === '/patroli' ||
       pathname.startsWith('/patroli/') ||
       pathname === '/paket' ||
-      pathname.startsWith('/paket/')
+      pathname.startsWith('/paket/') ||
+      pathname === '/absensi' ||
+      pathname === '/buku-tamu'
     : pathname === '/monitoring'
   return allowed ? null : defaultPath
 }
@@ -271,6 +287,10 @@ export function App() {
         <Route
           path="rw"
           element={<SuperAdminRoute><RwList /></SuperAdminRoute>}
+        />
+        <Route
+          path="backup"
+          element={<BackupAccessRoute><BackupPage /></BackupAccessRoute>}
         />
         <Route
           path="rt"
@@ -423,6 +443,14 @@ export function App() {
             <GuestBookRoute>
               <BukuTamuPage />
             </GuestBookRoute>
+          }
+        />
+        <Route
+          path="absensi"
+          element={
+            <ProtectedRoute>
+              <AbsensiKeamananPage />
+            </ProtectedRoute>
           }
         />
         <Route

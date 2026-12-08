@@ -1953,6 +1953,19 @@ func TestSuperAdminReadAccessNoRegression(t *testing.T) {
 
 	setupSystemOnlyIdentity(t, "user-sa-read", "sa-read@example.com")
 	rt002ID := "a95c1cb5-2f67-4ea5-9197-bfec537b6d7b"
+	res, err := pool.Raw().ExecContext(context.Background(), `
+		INSERT INTO rts (id, name, rw, rt, address, head_name, is_active)
+		VALUES ($1::uuid, 'RT 002 SA Read Test', '016', '092', 'Test Address', 'Ketua Test', true)
+		ON CONFLICT (id) DO NOTHING
+	`, rt002ID)
+	if err != nil {
+		t.Fatalf("ensure whitelisted RT fixture: %v", err)
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM rts WHERE id = $1::uuid`, rt002ID)
+		})
+	}
 	token := makeToken(TokenClaims{
 		UserID:  testUUID("user-sa-read"),
 		SysRole: "super_admin",

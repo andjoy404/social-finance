@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"testing"
 	"time"
@@ -25,7 +29,7 @@ func TestFinance_E2E(t *testing.T) {
 	timestamp := time.Now().UnixNano()
 	catName := fmt.Sprintf("Fin-Cat-%d", timestamp%100000)
 	dueName := fmt.Sprintf("Fin-Due-%d", timestamp%100000)
-	period := fmt.Sprintf("2026-%02d", (timestamp%12)+1)
+	period := time.Now().Format("2006-01")
 
 	var catID string
 	var dueID string
@@ -121,18 +125,55 @@ func TestFinance_E2E(t *testing.T) {
 	// F5: Payment Creation & Verification
 	t.Run("F5_Payment_Creation_And_Verification", func(t *testing.T) {
 		// Staff recorded payment by Bendahara A
-		payload := map[string]any{
+		// Payment creation requires an attached proof image. Build a tiny synthetic PNG
+		// in-memory and exercise the real multipart upload path against disposable storage.
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		for key, value := range map[string]string{
 			"bill_id": billID,
 			"amount":  "75000",
 			"method":  "CASH",
 			"notes":   "Cash received by treasurer",
+		} {
+			if err := writer.WriteField(key, value); err != nil {
+				t.Fatalf("write payment field %q: %v", key, err)
+			}
 		}
-		resp, body := doRequest(t, http.MethodPost, "/api/v1/payments", tokenBendaharaA, payload)
+		proofPart, err := writer.CreateFormFile("file", "e2e-proof.png")
+		if err != nil {
+			t.Fatalf("create payment proof part: %v", err)
+		}
+		proofImage := image.NewRGBA(image.Rect(0, 0, 2, 2))
+		proofImage.Set(0, 0, color.RGBA{R: 20, G: 120, B: 60, A: 255})
+		if err := png.Encode(proofPart, proofImage); err != nil {
+			t.Fatalf("encode synthetic payment proof: %v", err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatalf("close payment multipart body: %v", err)
+		}
+		req, err := http.NewRequest(http.MethodPost, baseURL+"/api/v1/payments", body)
+		if err != nil {
+			t.Fatalf("create payment request: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tokenBendaharaA)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		client := &http.Client{Timeout: 10 * time.Second}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("submit staff payment with proof: %v", err)
+		}
+		responseBody, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read payment response: %v", err)
+		}
 		if resp.StatusCode != http.StatusCreated {
-			t.Fatalf("staff payment create: %d: %s", resp.StatusCode, string(body))
+			t.Fatalf("staff payment create: %d: %s", resp.StatusCode, string(responseBody))
 		}
 		var p map[string]any
-		json.Unmarshal(body, &p)
+		if err := json.Unmarshal(responseBody, &p); err != nil {
+			t.Fatalf("decode payment response: %v", err)
+		}
 		paymentID := p["id"].(string)
 		_ = paymentID
 		if p["status"] != "APPROVED" {

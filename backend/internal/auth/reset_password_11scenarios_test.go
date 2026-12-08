@@ -33,10 +33,20 @@ func TestResetPassword11Scenarios(t *testing.T) {
 
 	// 1. Setup RT
 	var rtID string
-	err := pool.Raw().QueryRow(`SELECT id FROM rts LIMIT 1`).Scan(&rtID)
+	err := pool.Raw().QueryRow(`SELECT id FROM rts ORDER BY id LIMIT 1`).Scan(&rtID)
 	if err != nil {
 		t.Fatalf("query rt: %v", err)
 	}
+
+	// Ensure deterministic single-RT memberships for scenario users across runs.
+	_, _ = pool.Raw().Exec(`
+		DELETE FROM user_rt_memberships
+		WHERE user_id IN (
+			'a1111111-1111-1111-1111-111111111111',
+			'a2222222-2222-2222-2222-222222222222',
+			'b2222222-2222-2222-2222-222222222222'
+		) AND rt_id <> $1::uuid
+	`, rtID)
 
 	// 2. Setup Pengurus Officer
 	pengurusID := "a1111111-1111-1111-1111-111111111111"

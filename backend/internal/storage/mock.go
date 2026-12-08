@@ -16,14 +16,17 @@ import (
 )
 
 type MockStorage struct {
-	mu          sync.RWMutex
-	objects     map[string][]byte
-	metadata    map[string]*ObjectMetadata
-	MaxFileSize int64
-	InitErr     error
-	UploadErr   error
-	GetErr      error
-	DeleteErr   error
+	mu           sync.RWMutex
+	objects      map[string][]byte
+	metadata     map[string]*ObjectMetadata
+	extraBuckets map[string]map[string][]byte
+	extraMeta    map[string]map[string]*BucketStat
+	multiparts   map[string]*mockMultipart
+	MaxFileSize  int64
+	InitErr      error
+	UploadErr    error
+	GetErr       error
+	DeleteErr    error
 }
 
 func NewMockStorage() *MockStorage {
@@ -332,9 +335,7 @@ func (m *MockStorage) UploadCommunityImageWithThumb(ctx context.Context, rtID, c
 	if m.UploadErr != nil {
 		return nil, m.UploadErr
 	}
-	if category != "activity" && category != "announcement" && category != "banner" && category != "profile" && category != "avatar" && category != "resident" {
-		category = "general"
-	}
+	category = normalizeCommunityCategory(category)
 	if size <= 0 {
 		return nil, ErrEmptyFile
 	}
@@ -354,75 +355,61 @@ func (m *MockStorage) UploadCommunityImageWithThumb(ctx context.Context, rtID, c
 		return nil, fmt.Errorf("read body: expected %d bytes, got %d", size, len(data))
 	}
 
-	headerLen := len(data)
-	if headerLen > 512 {
-		headerLen = 512
-	}
-	contentType := http.DetectContentType(data[:headerLen])
-	if contentType == "application/octet-stream" && len(data) >= 12 {
-		if string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
-			contentType = "image/webp"
-		}
-	}
-
-	ext, ok := allowedMimeTypes[contentType]
-	if !ok {
-		return nil, ErrInvalidFormat
-	}
-
-	sanitizedName := filepath.Base(filename)
-	randomBytes := make([]byte, 16)
-	_, _ = rand.Read(randomBytes)
-	randomHex := hex.EncodeToString(randomBytes)
-
-	now := time.Now()
-	baseKey := fmt.Sprintf("community/%s/%s/%d_%s", rtID, category, now.UnixNano(), randomHex)
-	origKey := baseKey + ext
-
-	imageDecodeSem <- struct{}{}
-	defer func() { <-imageDecodeSem }()
-	img, err := decodeAndValidateImage(data)
+	opt, err := OptimizeImage(ctx, data, ProfileForCategory(category), makeThumb)
 	if err != nil {
 		return nil, err
 	}
 
+	sanitizedName := filepath.Base(filename)
+	sanitizedName = strings.ReplaceAll(sanitizedName, "/", "_")
+	sanitizedName = strings.ReplaceAll(sanitizedName, "\\", "_")
+	randomBytes := make([]byte, 16)
+	if _, err := rand.Read(randomBytes); err != nil {
+		return nil, fmt.Errorf("generate object key random component: %w", err)
+	}
+	randomHex := hex.EncodeToString(randomBytes)
+
+	now := time.Now().UTC()
+	baseKey := fmt.Sprintf("community/%s/%s/%d_%s", rtID, category, now.UnixNano(), randomHex)
+	origKey := baseKey + opt.Ext
+
 	origMeta := &ObjectMetadata{
 		Key:          origKey,
 		OriginalName: sanitizedName,
-		ContentType:  contentType,
-		Size:         int64(len(data)),
+		ContentType:  opt.ContentType,
+		Size:         opt.Size,
+		OriginalSize: opt.OriginalSize,
+		Width:        opt.Width,
+		Height:       opt.Height,
+		HasAlpha:     opt.HasAlpha,
+		SHA256:       opt.SHA256,
+		IsOptimized:  true,
 		UploadedAt:   now,
 	}
 
 	m.mu.Lock()
-	m.objects[origKey] = append([]byte(nil), data...)
+	m.objects[origKey] = append([]byte(nil), opt.Data...)
 	m.metadata[origKey] = origMeta
-	m.mu.Unlock()
-
 	res := &ImageUploadResult{OriginalKey: origKey, Original: *origMeta}
-	if makeThumb {
-		thumbBytes, err := makeThumbnailJPEG(img)
-		if err != nil {
-			m.mu.Lock()
-			delete(m.objects, origKey)
-			delete(m.metadata, origKey)
-			m.mu.Unlock()
-			return nil, err
-		}
-		thumbKey := baseKey + "_thumb.jpg"
+	if makeThumb && len(opt.ThumbData) > 0 {
+		thumbKey := baseKey + "_thumb" + opt.ThumbExt
 		thumbMeta := &ObjectMetadata{
 			Key:          thumbKey,
 			OriginalName: sanitizedName,
-			ContentType:  "image/jpeg",
-			Size:         int64(len(thumbBytes)),
+			ContentType:  opt.ThumbType,
+			Size:         opt.ThumbSize,
+			Width:        opt.ThumbWidth,
+			Height:       opt.ThumbHeight,
+			HasAlpha:     opt.HasAlpha,
+			SHA256:       opt.ThumbSHA256,
+			IsOptimized:  true,
 			UploadedAt:   now,
 		}
-		m.mu.Lock()
-		m.objects[thumbKey] = thumbBytes
+		m.objects[thumbKey] = append([]byte(nil), opt.ThumbData...)
 		m.metadata[thumbKey] = thumbMeta
-		m.mu.Unlock()
 		res.ThumbKey = thumbKey
 	}
+	m.mu.Unlock()
 	return res, nil
 }
 

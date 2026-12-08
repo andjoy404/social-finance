@@ -233,6 +233,26 @@ export function hasPermission(user: AuthUser | null | undefined, permission: str
   return (user.effectivePermissions ?? []).includes(permission)
 }
 
+/**
+ * Determines whether the user may see and navigate to the Backup module.
+ * - SuperAdmin: full access (Tenant Backup + System Backup/Recovery).
+ * - Active Ketua RT (with backup.* permission or active RT jabatan='ketua'):
+ *   RT-scoped Backup RT & Archive access only (System Backup/Recovery remain hidden & backend-blocked).
+ * - All other roles (bendahara, wakil_ketua, sekretaris, warga, anggota, keamanan, kebersihan): denied.
+ */
+export function canAccessBackupMenu(user: AuthUser | null | undefined): boolean {
+  if (!user) return false
+  if (isSuperAdminUser(user)) return true
+  if (
+    hasPermission(user, 'backup.overview.read') ||
+    hasPermission(user, 'backup.archive.read')
+  ) {
+    return true
+  }
+  const hasActiveRT = Boolean((user.rtId ?? user.rt?.id ?? '').trim())
+  return isKetuaRTUser(user) && hasActiveRT
+}
+
 /** Activities management: create, update, publish, cancel, or delete drafts. */
 export function canManageActivities(user: AuthUser | null | undefined): boolean {
   return hasPermission(user, 'activities.create') || hasPermission(user, 'activities.update')

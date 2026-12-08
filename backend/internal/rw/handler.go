@@ -393,8 +393,12 @@ func (h *Handler) UploadProof(w http.ResponseWriter, r *http.Request) {
 
 	meta, err := h.storage.UploadProof(r.Context(), rwID, txID, header.Filename, file, header.Size)
 	if err != nil {
-		if errors.Is(err, storage.ErrInvalidFormat) || errors.Is(err, storage.ErrFileTooLarge) || errors.Is(err, storage.ErrEmptyFile) {
+		if storage.IsUploadValidationError(err) {
 			httpx.WriteValidationError(w, err.Error(), nil)
+			return
+		}
+		if storage.IsUploadTemporaryError(err) {
+			httpx.ErrorJSON(w, http.StatusServiceUnavailable, "image_processor_busy", "image processing is temporarily unavailable")
 			return
 		}
 		httpx.ErrorJSON(w, http.StatusInternalServerError, "internal_error", "failed to upload proof")
@@ -443,6 +447,10 @@ func (h *Handler) GetProof(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.storage.GetProof(r.Context(), proofPath)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		if errors.Is(err, storage.ErrNotFound) {
 			httpx.ErrorJSON(w, http.StatusNotFound, "not_found", "proof image not found")
 			return
@@ -1485,11 +1493,11 @@ func (h *Handler) GetRTRs(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 
 	type rtItem struct {
-		ID     string `json:"id"`
-		Name   string `json:"name"`
-		RT     string `json:"rt"`
-		RWID   string `json:"rw_id"`
-		Label  string `json:"label"`
+		ID    string `json:"id"`
+		Name  string `json:"name"`
+		RT    string `json:"rt"`
+		RWID  string `json:"rw_id"`
+		Label string `json:"label"`
 	}
 
 	var rts []rtItem
@@ -1511,7 +1519,8 @@ func (h *Handler) GetRTRs(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (h *Handler) handleError(w http.ResponseWriter, err error) {	switch {
+func (h *Handler) handleError(w http.ResponseWriter, err error) {
+	switch {
 	case errors.Is(err, ErrRWAccessDenied):
 		httpx.ErrorJSON(w, http.StatusForbidden, "forbidden", "rw access denied")
 	case errors.Is(err, ErrPermissionDenied):

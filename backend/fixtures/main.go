@@ -86,6 +86,13 @@ func main() {
 	if err := db.QueryRow("SELECT current_database(), current_user").Scan(&currentDB, &currentUser); err != nil {
 		log.Fatal("probe database identity:", err)
 	}
+	var fixtureMarker string
+	markerErr := db.QueryRowContext(context.Background(), `
+		SELECT marker_value FROM phase4d_disposable_marker WHERE marker_key = 'fixture_target'
+	`).Scan(&fixtureMarker)
+	if markerErr != nil && markerErr != sql.ErrNoRows {
+		log.Fatal("probe disposable database marker:", markerErr)
+	}
 
 	guardCfg := fixtureguard.FixtureTargetConfig{
 		AllowFixture:   confirmed,
@@ -96,8 +103,8 @@ func main() {
 	observed := fixtureguard.ObservedDBIdentity{
 		Database:      currentDB,
 		User:          currentUser,
-		MarkerPresent: false,
-		MarkerValue:   "",
+		MarkerPresent: markerErr == nil,
+		MarkerValue:   fixtureMarker,
 	}
 	if err := fixtureguard.ValidateFixtureTarget(guardCfg, observed); err != nil {
 		log.Fatal("HARD SAFETY GUARD BLOCKED:", err)

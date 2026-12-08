@@ -644,7 +644,6 @@ const knownEventNames: Record<string, string> = {
       .catch(() => setActivities([]))
     return () => { cancelled = true }
     // intentionally depend on modal visibility + event type to avoid over-fetching
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showScheduleModal, scheduleForm.event_type])
 
   const handleOpenScheduleCreate = () => {

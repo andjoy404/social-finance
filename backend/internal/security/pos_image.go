@@ -1,6 +1,7 @@
 package security
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	httpx "social-finance/internal/http"
+	"social-finance/internal/storage"
 )
 
 // Device-scoped resident avatar access.
@@ -100,6 +102,10 @@ func (h *Handler) PosImage(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(ctx, key)
 	if err != nil || reader == nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.WriteError(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteError(w, http.StatusNotFound, "not_found", "image not found")
 		return
 	}

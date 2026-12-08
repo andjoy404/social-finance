@@ -979,6 +979,10 @@ func effectivePermissions(ctx context.Context, tx *sql.Tx, pool *database.Pool, 
 		{code: "paket.create", roleAllows: false},
 		{code: "paket.read", roleAllows: false},
 		{code: "paket.status_change", roleAllows: false},
+		{code: "backup.overview.read", roleAllows: false},
+		{code: "backup.archive.read", roleAllows: false},
+		{code: "backup.archive.restore", roleAllows: false},
+		{code: "backup.activity.read", roleAllows: false},
 	}
 
 	resolver := NewPermissionResolver(pool)

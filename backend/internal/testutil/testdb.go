@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// DefaultTestDBName is the dedicated test database name.
+	// DefaultTestDBName is the canonical disposable Go test database.
 	DefaultTestDBName = "social_finance_test"
 
 	// ForbiddenDBName is the production / real development database that automated tests must never touch.
@@ -39,49 +39,90 @@ func EnsureTestDBName(t TB, dbName string) {
 	}
 }
 
-// GetTestDBName returns the validated test database name, defaulting to social_finance_test.
-// If DB_NAME or TEST_DB_NAME is set to social_finance, it rejects it immediately.
+// GetTestDBName requires an explicit isolated database name. It never falls back
+// to the developer database, .env defaults, or a shared social_finance_test DB.
 func GetTestDBName(t *testing.T) string {
 	t.Helper()
-	dbName := os.Getenv("TEST_DB_NAME")
+	dbName := strings.TrimSpace(os.Getenv("TEST_DB_NAME"))
 	if dbName == "" {
-		envDB := os.Getenv("DB_NAME")
-		if envDB != "" && strings.Contains(strings.ToLower(envDB), "test") {
-			dbName = envDB
-		} else {
-			dbName = DefaultTestDBName
-		}
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: TEST_DB_NAME must explicitly name a disposable test database")
 	}
 	EnsureTestDBName(t, dbName)
 	return dbName
+}
+
+func testDatabaseConfig(t *testing.T) (host, port, dbName, user, password, sslMode string) {
+	t.Helper()
+	if os.Getenv("TEST_DB_DISPOSABLE") != "1" {
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: set TEST_DB_DISPOSABLE=1 using make test-go-disposable")
+	}
+	dbName = strings.TrimSpace(os.Getenv("TEST_DB_NAME"))
+	host = strings.TrimSpace(os.Getenv("TEST_DB_HOST"))
+	port = strings.TrimSpace(os.Getenv("TEST_DB_PORT"))
+	user = strings.TrimSpace(os.Getenv("TEST_DB_USER"))
+	password = os.Getenv("TEST_DB_PASSWORD")
+	sslMode = strings.TrimSpace(os.Getenv("TEST_DB_SSLMODE"))
+	if dbName == "" || user == "" || password == "" || sslMode == "" || host == "" || port == "" {
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: incomplete disposable test DB configuration")
+	}
+	if host != "127.0.0.1" || port == "5432" {
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: unsafe disposable DB endpoint %s:%s (must be 127.0.0.1 on non-5432 port)", host, port)
+	}
+	if strings.EqualFold(user, "social_finance") {
+		t.Fatalf("HARD SAFETY GUARD BLOCKED: disposable tests must use a dedicated test role, not persistent role %q", user)
+	}
+	EnsureTestDBName(t, dbName)
+	return
+}
+
+// ConfigureApplicationDBEnv binds config.Load callers to the explicit test target.
+func ConfigureApplicationDBEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("APP_ENV", "test")
+	for _, pair := range [][2]string{{"DB_HOST", "TEST_DB_HOST"}, {"DB_PORT", "TEST_DB_PORT"}, {"DB_USER", "TEST_DB_USER"}, {"DB_PASSWORD", "TEST_DB_PASSWORD"}, {"DB_NAME", "TEST_DB_NAME"}, {"DB_SSLMODE", "TEST_DB_SSLMODE"}} {
+		value := strings.TrimSpace(os.Getenv(pair[1]))
+		if value == "" {
+			t.Fatalf("HARD SAFETY GUARD BLOCKED: %s required for application test", pair[1])
+		}
+		t.Setenv(pair[0], value)
+	}
+	if os.Getenv("TEST_DB_DISPOSABLE") != "1" || os.Getenv("TEST_DB_PORT") == "5432" {
+		t.Fatal("HARD SAFETY GUARD BLOCKED: application test must use disposable PostgreSQL")
+	}
+}
+
+type testIdentityQuerier interface{ QueryRow(string, ...any) *sql.Row }
+
+func verifyTestIdentity(db testIdentityQuerier, expectedDB, expectedUser string, requireMarker bool) error {
+	var actualDB, actualUser string
+	if err := db.QueryRow("SELECT current_database(), current_user").Scan(&actualDB, &actualUser); err != nil {
+		return fmt.Errorf("test DB identity probe failed: %w", err)
+	}
+	trimmed := strings.TrimSpace(strings.ToLower(actualDB))
+	if trimmed == ForbiddenDBName || !strings.Contains(trimmed, "test") || actualDB != expectedDB || actualUser != expectedUser {
+		return fmt.Errorf("HARD SAFETY GUARD BLOCKED: connected database/user %s/%s differs from expected disposable %s/%s", actualDB, actualUser, expectedDB, expectedUser)
+	}
+	if requireMarker {
+		var marker string
+		if err := db.QueryRow(`SELECT marker_value FROM phase4g_disposable_marker WHERE marker_key='fixture_target'`).Scan(&marker); err != nil || marker != "DISPOSABLE_FIXTURE_DB" {
+			return fmt.Errorf("HARD SAFETY GUARD BLOCKED: disposable DB marker invalid: %q err=%v", marker, err)
+		}
+	}
+	return nil
+}
+
+func testDatabaseIdentity(t *testing.T, db testIdentityQuerier, expectedDB, expectedUser string) {
+	t.Helper()
+	if err := verifyTestIdentity(db, expectedDB, expectedUser, os.Getenv("TEST_DB_DISPOSABLE") == "1"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // GetTestPool creates a connection pool connected exclusively to the test database,
 // verifying via current_database() at runtime that it is connected to the test database.
 func GetTestPool(t *testing.T) *database.Pool {
 	t.Helper()
-	dbName := GetTestDBName(t)
-
-	dbHost := os.Getenv("DB_HOST")
-	if dbHost == "" {
-		dbHost = "localhost"
-	}
-	dbPort := os.Getenv("DB_PORT")
-	if dbPort == "" {
-		dbPort = "5432"
-	}
-	dbUser := os.Getenv("DB_USER")
-	if dbUser == "" {
-		dbUser = "social_finance"
-	}
-	dbPass := os.Getenv("DB_PASSWORD")
-	if dbPass == "" {
-		dbPass = "social_finance_dev_password"
-	}
-	dbSSLMode := os.Getenv("DB_SSLMODE")
-	if dbSSLMode == "" {
-		dbSSLMode = "prefer"
-	}
+	dbHost, dbPort, dbName, dbUser, dbPass, dbSSLMode := testDatabaseConfig(t)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -98,14 +139,11 @@ func GetTestPool(t *testing.T) *database.Pool {
 		t.Fatalf("failed to create test DB pool for %s: %v", dbName, err)
 	}
 
-	// Runtime hard safety check: verify PostgreSQL current_database() directly from the server.
-	var currentDB string
-	err = pool.Raw().QueryRowContext(ctx, "SELECT current_database()").Scan(&currentDB)
-	if err != nil {
+	// Runtime safety check validates database, role, and disposable marker.
+	if err := verifyTestIdentity(pool.Raw(), dbName, dbUser, os.Getenv("TEST_DB_DISPOSABLE") == "1"); err != nil {
 		pool.Close()
-		t.Fatalf("failed to query current_database(): %v", err)
+		t.Fatal(err)
 	}
-	EnsureTestDBName(t, currentDB)
 
 	t.Cleanup(func() {
 		pool.Close()
@@ -117,28 +155,7 @@ func GetTestPool(t *testing.T) *database.Pool {
 // GetTestSQLDB returns a standard *sql.DB connection to the test database.
 func GetTestSQLDB(t *testing.T) *sql.DB {
 	t.Helper()
-	dbName := GetTestDBName(t)
-
-	dbHost := os.Getenv("DB_HOST")
-	if dbHost == "" {
-		dbHost = "localhost"
-	}
-	dbPort := os.Getenv("DB_PORT")
-	if dbPort == "" {
-		dbPort = "5432"
-	}
-	dbUser := os.Getenv("DB_USER")
-	if dbUser == "" {
-		dbUser = "social_finance"
-	}
-	dbPass := os.Getenv("DB_PASSWORD")
-	if dbPass == "" {
-		dbPass = "social_finance_dev_password"
-	}
-	dbSSLMode := os.Getenv("DB_SSLMODE")
-	if dbSSLMode == "" {
-		dbSSLMode = "prefer"
-	}
+	dbHost, dbPort, dbName, dbUser, dbPass, dbSSLMode := testDatabaseConfig(t)
 
 	dsn := fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s",
 		dbUser, dbPass, dbHost, dbPort, dbName, dbSSLMode)
@@ -147,13 +164,11 @@ func GetTestSQLDB(t *testing.T) *sql.DB {
 		t.Fatalf("open test db %s: %v", dbName, err)
 	}
 
-	// Runtime hard safety check
-	var currentDB string
-	if err := db.QueryRow("SELECT current_database()").Scan(&currentDB); err != nil {
+	// Runtime safety check validates database, role, and disposable marker.
+	if err := verifyTestIdentity(db, dbName, dbUser, os.Getenv("TEST_DB_DISPOSABLE") == "1"); err != nil {
 		db.Close()
-		t.Fatalf("ping/query current_database() on test db: %v", err)
+		t.Fatal(err)
 	}
-	EnsureTestDBName(t, currentDB)
 
 	t.Cleanup(func() {
 		db.Close()

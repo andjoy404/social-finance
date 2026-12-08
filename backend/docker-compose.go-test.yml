@@ -1,0 +1,111 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${TEST_DB_NAME:?required}
+      POSTGRES_USER: ${TEST_DB_USER:?required}
+      POSTGRES_PASSWORD: ${TEST_DB_PASSWORD:?required}
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:${TEST_DB_PORT:?required}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - go_test_pgdata:/var/lib/postgresql/data
+    networks: [go-test]
+
+  rustfs:
+    image: rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    environment:
+      RUSTFS_ACCESS_KEY: ${TEST_RUSTFS_ROOT_ACCESS_KEY:?required}
+      RUSTFS_SECRET_KEY: ${TEST_RUSTFS_ROOT_SECRET_KEY:?required}
+      RUSTFS_ROOT_USER: ${TEST_RUSTFS_ROOT_ACCESS_KEY:?required}
+      RUSTFS_ROOT_PASSWORD: ${TEST_RUSTFS_ROOT_SECRET_KEY:?required}
+      MINIO_ROOT_USER: ${TEST_RUSTFS_ROOT_ACCESS_KEY:?required}
+      MINIO_ROOT_PASSWORD: ${TEST_RUSTFS_ROOT_SECRET_KEY:?required}
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:${TEST_RUSTFS_PORT:?required}:9000"
+      - "127.0.0.1:${TEST_RUSTFS_CONSOLE_PORT:?required}:9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    volumes:
+      - go_test_rustfs_data:/data
+    networks: [go-test]
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.migrate
+    environment:
+      DB_USER: ${TEST_DB_USER:?required}
+      DB_PASSWORD: ${TEST_DB_PASSWORD:?required}
+      DB_NAME: ${TEST_DB_NAME:?required}
+      DB_SSLMODE: disable
+      TZ: Asia/Jakarta
+    command: ["up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./migrations:/migrations:ro
+    networks: [go-test]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    environment:
+      APP_ENV: test
+      HTTP_PORT: 8080
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${TEST_DB_NAME:?required}
+      DB_USER: ${TEST_DB_USER:?required}
+      DB_PASSWORD: ${TEST_DB_PASSWORD:?required}
+      DB_SSLMODE: disable
+      JWT_SECRET: ${TEST_JWT_SECRET:?required}
+      JWT_EXPIRY: 900
+      REFRESH_EXPIRY: 604800
+      BOOTSTRAP_EMAIL: ${TEST_BOOTSTRAP_EMAIL:?required}
+      BOOTSTRAP_PASSWORD: ${TEST_BOOTSTRAP_PASSWORD:?required}
+      BOOTSTRAP_NAME: Phase 4G Disposable Test Admin
+      RUSTFS_ENDPOINT: rustfs:9000
+      RUSTFS_ACCESS_KEY: ${TEST_RUSTFS_ROOT_ACCESS_KEY:?required}
+      RUSTFS_SECRET_KEY: ${TEST_RUSTFS_ROOT_SECRET_KEY:?required}
+      RUSTFS_BUCKET: ${TEST_RUSTFS_BUCKET:?required}
+      RUSTFS_ARCHIVE_BUCKET: ${TEST_RUSTFS_ARCHIVE_BUCKET:?required}
+      RUSTFS_BACKUP_BUCKET: ${TEST_RUSTFS_BACKUP_BUCKET:?required}
+      RUSTFS_USE_SSL: "false"
+      BACKUP_SIGNING_KEY: ${TEST_BACKUP_SIGNING_KEY:?required}
+      APP_VERSION: phase4g-disposable
+      FCM_PROJECT_ID: phase4g-test-project
+      FCM_CREDENTIALS_FILE: ""
+      FCM_CREDENTIALS: ""
+      PUBLIC_BASE_URL: ""
+      API_PUBLIC_URL: ""
+      SCOPED_RT_IDS: ${TEST_SCOPED_RT_IDS:-}
+      SCOPED_RW_IDS: ${TEST_SCOPED_RW_IDS:-}
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:${TEST_API_PORT:?required}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rustfs:
+        condition: service_healthy
+    networks: [go-test]
+
+volumes:
+  go_test_pgdata:
+  go_test_rustfs_data:
+
+networks:
+  go-test:
+    driver: bridge

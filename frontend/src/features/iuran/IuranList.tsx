@@ -439,7 +439,7 @@ export function IuranList() {
         currentPage++
       }
       setAllPeriodesSet(periodes)
-    } catch (err) {
+    } catch {
       // Silently ignore — dropdown akan menampilkan periode yang tersedia
     }
   }, [debouncedSearch, statusValue, pembayaranValue, jenisValue, activeTab, mapBill])

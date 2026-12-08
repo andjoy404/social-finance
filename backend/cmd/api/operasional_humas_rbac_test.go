@@ -32,7 +32,7 @@ func setupTestApp(t *testing.T, pool *database.Pool, rtID string, rwIDs ...strin
 		RTIDs: []string{rtID},
 		RWIDs: rwIDs,
 	}
-	return buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	return buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 }
 
 func createTestUserToken(t *testing.T, userID, membershipID, rtID string, role auth.Role, jabatan auth.Jabatan) string {

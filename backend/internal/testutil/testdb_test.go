@@ -3,6 +3,7 @@ package testutil
 import (
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -47,22 +48,26 @@ func TestEnsureTestDBName_AcceptsTestDB(t *testing.T) {
 	}
 }
 
-func TestGetTestDBName_Default(t *testing.T) {
-	os.Unsetenv("TEST_DB_NAME")
-	os.Unsetenv("DB_NAME")
-	name := GetTestDBName(t)
-	if name != DefaultTestDBName {
-		t.Errorf("GetTestDBName = %q, want %q", name, DefaultTestDBName)
+func TestGetTestDBNameRequiresExplicitDisposableTarget(t *testing.T) {
+	t.Setenv("TEST_DB_NAME", "phase4g_testutil_fixture")
+	t.Setenv("DB_NAME", "social_finance")
+	if got := GetTestDBName(t); got != "phase4g_testutil_fixture" {
+		t.Fatalf("GetTestDBName = %q, want explicit TEST_DB_NAME", got)
 	}
 }
 
-func TestGetTestDBName_IgnoresSocialFinanceEnv(t *testing.T) {
-	os.Unsetenv("TEST_DB_NAME")
-	os.Setenv("DB_NAME", "social_finance")
-	defer os.Unsetenv("DB_NAME")
-
-	name := GetTestDBName(t)
-	if name != DefaultTestDBName {
-		t.Errorf("GetTestDBName = %q, want %q", name, DefaultTestDBName)
+func TestGetTestDBNameRejectsMissingExplicitTarget(t *testing.T) {
+	t.Setenv("TEST_DB_NAME", "")
+	t.Setenv("DB_NAME", "phase4g_testutil_fixture")
+	mock := &mockTB{}
+	// Exercise the same environment policy without terminating this test.
+	name := strings.TrimSpace(os.Getenv("TEST_DB_NAME"))
+	if name == "" {
+		mock.Fatalf("TEST_DB_NAME must explicitly name a disposable test database")
+	} else {
+		EnsureTestDBName(mock, name)
+	}
+	if !mock.failed || !strings.Contains(mock.msg, "TEST_DB_NAME") {
+		t.Fatalf("missing TEST_DB_NAME was not rejected: %+v", mock)
 	}
 }

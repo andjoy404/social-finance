@@ -1,42 +1,203 @@
+# Social Finance Urena — Unified Docker Compose Manifest (Production & Local LAN)
+# Usage:
+#   1. Copy .env.example to .env and fill ALL required secrets (never commit .env).
+#      For local LAN access, set BACKEND_BIND_IP=0.0.0.0 and/or FRONTEND_BIND_IP=0.0.0.0 in .env.
+#      For production behind Nginx/Caddy reverse proxy, keep the default 127.0.0.1 loopback bind.
+#   2. Run database migrations explicitly (never auto-run on app restart):
+#        docker compose -f docker-compose.yml --profile migrate run --rm migrate up
+#   3. Build and start the stack:
+#        docker compose -f docker-compose.yml up -d --build
+#
+# Security guarantees:
+#   - Single unified manifest using production Dockerfiles only (zero Dockerfile.dev, Air, or source bind mounts).
+#   - PostgreSQL and RustFS are NOT exposed on host ports (internal Docker network only).
+#   - Dedicated non-root IAM identities for backend (sf-api) and backup-worker (sf-backup) via rustfs-init.
+#   - All critical secrets are required with zero insecure fallback defaults.
+
 services:
+  postgres:
+    restart: unless-stopped
+    image: postgres:16-alpine
+    container_name: social-finance-postgres
+    environment:
+      - POSTGRES_DB=${DB_NAME:?DB_NAME is required}
+      - POSTGRES_USER=${DB_USER:?DB_USER is required}
+      - POSTGRES_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
+      - TZ=Asia/Jakarta
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - social-finance-internal
+
+  rustfs:
+    restart: unless-stopped
+    image: rustfs/rustfs@sha256:ed9210d6411d77ffceb70d94b964a3cb7d225983368bc25bebe01e995293dcc2
+    container_name: social-finance-rustfs
+    environment:
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ROOT_ACCESS_KEY:?RUSTFS_ROOT_ACCESS_KEY is required}
+      - RUSTFS_SECRET_KEY=${RUSTFS_ROOT_SECRET_KEY:?RUSTFS_ROOT_SECRET_KEY is required}
+      - RUSTFS_ROOT_USER=${RUSTFS_ROOT_ACCESS_KEY:?RUSTFS_ROOT_ACCESS_KEY is required}
+      - RUSTFS_ROOT_PASSWORD=${RUSTFS_ROOT_SECRET_KEY:?RUSTFS_ROOT_SECRET_KEY is required}
+      - MINIO_ROOT_USER=${RUSTFS_ROOT_ACCESS_KEY:?RUSTFS_ROOT_ACCESS_KEY is required}
+      - MINIO_ROOT_PASSWORD=${RUSTFS_ROOT_SECRET_KEY:?RUSTFS_ROOT_SECRET_KEY is required}
+      - TZ=Asia/Jakarta
+    volumes:
+      - rustfs_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 768M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+    networks:
+      - social-finance-internal
+
+  rustfs-init:
+    restart: "no"
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: ${BACKEND_IMAGE:-social-finance-backend:urena}
+    container_name: social-finance-rustfs-init
+    environment:
+      - APP_ENV=${APP_ENV:-production}
+      - DB_HOST=postgres
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_NAME=${DB_NAME:?DB_NAME is required}
+      - DB_USER=${DB_USER:?DB_USER is required}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
+      - DB_SSLMODE=${DB_SSLMODE:-prefer}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - BACKUP_SIGNING_KEY=${BACKUP_SIGNING_KEY:?BACKUP_SIGNING_KEY is required}
+      - RUSTFS_ENDPOINT=${RUSTFS_ENDPOINT:-rustfs:9000}
+      - RUSTFS_ACCESS_KEY=${RUSTFS_ROOT_ACCESS_KEY:?RUSTFS_ROOT_ACCESS_KEY is required}
+      - RUSTFS_SECRET_KEY=${RUSTFS_ROOT_SECRET_KEY:?RUSTFS_ROOT_SECRET_KEY is required}
+      - RUSTFS_API_ACCESS_KEY=${RUSTFS_API_ACCESS_KEY:?RUSTFS_API_ACCESS_KEY must be a non-root IAM user}
+      - RUSTFS_API_SECRET_KEY=${RUSTFS_API_SECRET_KEY:?RUSTFS_API_SECRET_KEY is required}
+      - RUSTFS_BACKUP_ACCESS_KEY=${RUSTFS_BACKUP_ACCESS_KEY:?RUSTFS_BACKUP_ACCESS_KEY must be a non-root IAM user}
+      - RUSTFS_BACKUP_SECRET_KEY=${RUSTFS_BACKUP_SECRET_KEY:?RUSTFS_BACKUP_SECRET_KEY is required}
+      - RUSTFS_BUCKET=${RUSTFS_BUCKET:-social-finance-payment-proofs}
+      - RUSTFS_ARCHIVE_BUCKET=${RUSTFS_ARCHIVE_BUCKET:-social-finance-archive}
+      - RUSTFS_BACKUP_BUCKET=${RUSTFS_BACKUP_BUCKET:-social-finance-backups}
+      - RUSTFS_USE_SSL=${RUSTFS_USE_SSL:-false}
+      - APP_VERSION=${APP_VERSION:-urena}
+      - TZ=Asia/Jakarta
+    command: ["--init-storage"]
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - social-finance-internal
+
+  migrate:
+    restart: "no"
+    profiles:
+      - migrate
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.migrate
+    image: ${MIGRATE_IMAGE:-social-finance-migrate:urena}
+    container_name: social-finance-migrate
+    environment:
+      - DB_HOST=postgres
+      - DB_PORT=${DB_PORT:-5432}
+      - DB_USER=${DB_USER:?DB_USER is required}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
+      - DB_NAME=${DB_NAME:?DB_NAME is required}
+      - DB_SSLMODE=${DB_SSLMODE:-disable}
+      - TZ=Asia/Jakarta
+    command: ["up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./backend/migrations:/migrations:ro
+    networks:
+      - social-finance-internal
+
   backend:
     restart: unless-stopped
     build:
       context: ./backend
-      dockerfile: Dockerfile.dev
+      dockerfile: Dockerfile
+    image: ${BACKEND_IMAGE:-social-finance-backend:urena}
     container_name: social-finance-backend
-    working_dir: /app
     volumes:
-      - ./backend:/app
-      - ${FCM_CREDENTIALS_FILE:-./secret/fcm-service-account.json}:/run/secrets/fcm-service-account.json:ro
+      - ${FCM_CREDENTIALS_FILE:?FCM_CREDENTIALS_FILE path is required}:/run/secrets/fcm-service-account.json:ro
     ports:
-      - "8080:8080"
+      - "${BACKEND_BIND_IP:-127.0.0.1}:${BACKEND_PORT:-8080}:8080"
     environment:
-      - APP_ENV=${APP_ENV:-development}
-      - HTTP_PORT=${HTTP_PORT:-8080}
+      - APP_ENV=${APP_ENV:-production}
+      - HTTP_PORT=8080
       - DB_HOST=postgres
       - DB_PORT=${DB_PORT:-5432}
-      - DB_NAME=${DB_NAME:-social_finance}
-      - DB_USER=${DB_USER:-social_finance}
-      - DB_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
+      - DB_NAME=${DB_NAME:?DB_NAME is required}
+      - DB_USER=${DB_USER:?DB_USER is required}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - DB_SSLMODE=${DB_SSLMODE:-prefer}
-      - JWT_SECRET=${JWT_SECRET}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
       - JWT_EXPIRY=${JWT_EXPIRY:-900}
       - REFRESH_EXPIRY=${REFRESH_EXPIRY:-604800}
-      - BOOTSTRAP_EMAIL=${BOOTSTRAP_EMAIL}
-      - BOOTSTRAP_PASSWORD=${BOOTSTRAP_PASSWORD}
+      - LOG_LEVEL=${LOG_LEVEL:-info}
+      - BOOTSTRAP_EMAIL=${BOOTSTRAP_EMAIL:-}
+      - BOOTSTRAP_PASSWORD=${BOOTSTRAP_PASSWORD:-}
       - BOOTSTRAP_NAME=${BOOTSTRAP_NAME:-Super Admin}
       - RUSTFS_ENDPOINT=${RUSTFS_ENDPOINT:-rustfs:9000}
-      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:-rustfsadmin123}
+      - RUSTFS_ACCESS_KEY=${RUSTFS_API_ACCESS_KEY:?RUSTFS_API_ACCESS_KEY must be a non-root IAM user}
+      - RUSTFS_SECRET_KEY=${RUSTFS_API_SECRET_KEY:?RUSTFS_API_SECRET_KEY is required}
       - RUSTFS_BUCKET=${RUSTFS_BUCKET:-social-finance-payment-proofs}
+      - RUSTFS_ARCHIVE_BUCKET=${RUSTFS_ARCHIVE_BUCKET:-social-finance-archive}
+      - RUSTFS_BACKUP_BUCKET=${RUSTFS_BACKUP_BUCKET:-social-finance-backups}
       - RUSTFS_USE_SSL=${RUSTFS_USE_SSL:-false}
+      - BACKUP_SIGNING_KEY=${BACKUP_SIGNING_KEY:?BACKUP_SIGNING_KEY is required}
+      - RECOVERY_TARGET_DB_NAME=${RECOVERY_TARGET_DB_NAME:-}
+      - RECOVERY_TARGET_ACTIVE_BUCKET=${RECOVERY_TARGET_ACTIVE_BUCKET:-}
+      - RECOVERY_TARGET_ARCHIVE_BUCKET=${RECOVERY_TARGET_ARCHIVE_BUCKET:-}
+      - RECOVERY_DB_HOST=${RECOVERY_DB_HOST:-}
+      - RECOVERY_DB_PORT=${RECOVERY_DB_PORT:-}
+      - RECOVERY_DB_USER=${RECOVERY_DB_USER:-}
+      - RECOVERY_DB_PASSWORD=${RECOVERY_DB_PASSWORD:-}
+      - RECOVERY_DB_SSLMODE=${RECOVERY_DB_SSLMODE:-}
+      - RECOVERY_RUSTFS_ENDPOINT=${RECOVERY_RUSTFS_ENDPOINT:-}
+      - RECOVERY_RUSTFS_ACCESS_KEY=${RECOVERY_RUSTFS_ACCESS_KEY:-}
+      - RECOVERY_RUSTFS_SECRET_KEY=${RECOVERY_RUSTFS_SECRET_KEY:-}
+      - RECOVERY_RUSTFS_USE_SSL=${RECOVERY_RUSTFS_USE_SSL:-false}
+      - APP_VERSION=${APP_VERSION:-urena}
       - FCM_CREDENTIALS_FILE=/run/secrets/fcm-service-account.json
-      - FCM_PROJECT_ID=${FCM_PROJECT_ID:-social-finance-urena}
+      - FCM_PROJECT_ID=${FCM_PROJECT_ID:?FCM_PROJECT_ID is required}
       - FCM_CREDENTIALS=${FCM_CREDENTIALS:-}
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
+      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:?PUBLIC_BASE_URL is required}
       - API_PUBLIC_URL=${API_PUBLIC_URL:-}
-      - SCOPED_RT_IDS=${SCOPED_RT_IDS:-}
+      - SCOPED_RT_IDS=${SCOPED_RT_IDS:?SCOPED_RT_IDS is required}
       - SCOPED_RW_IDS=${SCOPED_RW_IDS:-}
       - TZ=Asia/Jakarta
     depends_on:
@@ -46,178 +207,86 @@ services:
         condition: service_healthy
       rustfs-init:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     networks:
       - social-finance-internal
 
-  backend-test:
+  backup-worker:
     restart: unless-stopped
-    profiles:
-      - test
     build:
       context: ./backend
-      dockerfile: Dockerfile.dev
-    container_name: social-finance-backend-test
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-      - ${FCM_CREDENTIALS_FILE:-./secret/social-finance-urena-93df7226d69d.json}:/run/secrets/fcm-service-account.json:ro
-    ports:
-      - "8082:8080"
+      dockerfile: Dockerfile.worker
+    image: ${WORKER_IMAGE:-social-finance-backup-worker:urena}
+    container_name: social-finance-backup-worker
     environment:
-      - APP_ENV=test
-      - HTTP_PORT=8080
+      - APP_ENV=${APP_ENV:-production}
       - DB_HOST=postgres
       - DB_PORT=${DB_PORT:-5432}
-      - DB_NAME=social_finance_test
-      - DB_USER=${DB_USER:-social_finance}
-      - DB_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
+      - DB_NAME=${DB_NAME:?DB_NAME is required}
+      - DB_USER=${DB_USER:?DB_USER is required}
+      - DB_PASSWORD=${DB_PASSWORD:?DB_PASSWORD is required}
       - DB_SSLMODE=${DB_SSLMODE:-prefer}
-      - JWT_SECRET=${JWT_SECRET}
-      - JWT_EXPIRY=${JWT_EXPIRY:-900}
-      - REFRESH_EXPIRY=${REFRESH_EXPIRY:-604800}
-      - BOOTSTRAP_EMAIL=${BOOTSTRAP_EMAIL}
-      - BOOTSTRAP_PASSWORD=${BOOTSTRAP_PASSWORD}
-      - BOOTSTRAP_NAME=${BOOTSTRAP_NAME:-Super Admin}
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - BACKUP_SIGNING_KEY=${BACKUP_SIGNING_KEY:?BACKUP_SIGNING_KEY is required}
+      - RECOVERY_TARGET_DB_NAME=${RECOVERY_TARGET_DB_NAME:-}
+      - RECOVERY_TARGET_ACTIVE_BUCKET=${RECOVERY_TARGET_ACTIVE_BUCKET:-}
+      - RECOVERY_TARGET_ARCHIVE_BUCKET=${RECOVERY_TARGET_ARCHIVE_BUCKET:-}
+      - RECOVERY_DB_HOST=${RECOVERY_DB_HOST:-}
+      - RECOVERY_DB_PORT=${RECOVERY_DB_PORT:-}
+      - RECOVERY_DB_USER=${RECOVERY_DB_USER:-}
+      - RECOVERY_DB_PASSWORD=${RECOVERY_DB_PASSWORD:-}
+      - RECOVERY_DB_SSLMODE=${RECOVERY_DB_SSLMODE:-}
+      - RECOVERY_RUSTFS_ENDPOINT=${RECOVERY_RUSTFS_ENDPOINT:-}
+      - RECOVERY_RUSTFS_ACCESS_KEY=${RECOVERY_RUSTFS_ACCESS_KEY:-}
+      - RECOVERY_RUSTFS_SECRET_KEY=${RECOVERY_RUSTFS_SECRET_KEY:-}
+      - RECOVERY_RUSTFS_USE_SSL=${RECOVERY_RUSTFS_USE_SSL:-false}
+      - APP_VERSION=${APP_VERSION:-urena}
       - RUSTFS_ENDPOINT=${RUSTFS_ENDPOINT:-rustfs:9000}
-      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:-rustfsadmin123}
+      - RUSTFS_ACCESS_KEY=${RUSTFS_BACKUP_ACCESS_KEY:?RUSTFS_BACKUP_ACCESS_KEY must be a non-root IAM user}
+      - RUSTFS_SECRET_KEY=${RUSTFS_BACKUP_SECRET_KEY:?RUSTFS_BACKUP_SECRET_KEY is required}
       - RUSTFS_BUCKET=${RUSTFS_BUCKET:-social-finance-payment-proofs}
+      - RUSTFS_ARCHIVE_BUCKET=${RUSTFS_ARCHIVE_BUCKET:-social-finance-archive}
+      - RUSTFS_BACKUP_BUCKET=${RUSTFS_BACKUP_BUCKET:-social-finance-backups}
       - RUSTFS_USE_SSL=${RUSTFS_USE_SSL:-false}
-      - FCM_CREDENTIALS_FILE=/run/secrets/fcm-service-account.json
-      - FCM_PROJECT_ID=${FCM_PROJECT_ID:-social-finance-urena}
-      - FCM_CREDENTIALS=${FCM_CREDENTIALS:-}
-      - PUBLIC_BASE_URL=${PUBLIC_BASE_URL:-}
-      - API_PUBLIC_URL=${API_PUBLIC_URL:-}
-      - SCOPED_RT_IDS=${SCOPED_RT_IDS:-}
-      - SCOPED_RW_IDS=${SCOPED_RW_IDS:-}
       - TZ=Asia/Jakarta
     depends_on:
       postgres:
         condition: service_healthy
       rustfs:
         condition: service_healthy
-    networks:
-      - social-finance-internal
-
-  postgres:
-    restart: unless-stopped
-    image: postgres:16-alpine
-    container_name: social-finance-postgres
-    environment:
-      - POSTGRES_DB=${DB_NAME:-social_finance}
-      - POSTGRES_USER=${DB_USER:-social_finance}
-      - POSTGRES_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
-      - TZ=Asia/Jakarta
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./backend/scripts/init-test-db.sh:/docker-entrypoint-initdb.d/01-init-test-db.sh:ro
-    ports:
-      - "127.0.0.1:5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks:
-      - social-finance-internal
-
-  rustfs:
-    restart: unless-stopped
-    image: rustfs/rustfs:latest
-    container_name: social-finance-rustfs
-    environment:
-      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:-rustfsadmin123}
-      - RUSTFS_ROOT_USER=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - RUSTFS_ROOT_PASSWORD=${RUSTFS_SECRET_KEY:-rustfsadmin123}
-      - MINIO_ROOT_USER=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - MINIO_ROOT_PASSWORD=${RUSTFS_SECRET_KEY:-rustfsadmin123}
-      - TZ=Asia/Jakarta
-    volumes:
-      - rustfs_data:/data
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks:
-      - social-finance-internal
-
-  rustfs-init:
-    restart: "no"
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.dev
-    container_name: social-finance-rustfs-init
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-    environment:
-      - APP_ENV=development
-      - DB_HOST=postgres
-      - DB_PORT=${DB_PORT:-5432}
-      - DB_NAME=${DB_NAME:-social_finance}
-      - DB_USER=${DB_USER:-social_finance}
-      - DB_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
-      - DB_SSLMODE=${DB_SSLMODE:-prefer}
-      - RUSTFS_ENDPOINT=${RUSTFS_ENDPOINT:-rustfs:9000}
-      - RUSTFS_ACCESS_KEY=${RUSTFS_ACCESS_KEY:-rustfsadmin}
-      - RUSTFS_SECRET_KEY=${RUSTFS_SECRET_KEY:-rustfsadmin123}
-      - RUSTFS_BUCKET=${RUSTFS_BUCKET:-social-finance-payment-proofs}
-      - RUSTFS_USE_SSL=${RUSTFS_USE_SSL:-false}
-      - TZ=Asia/Jakarta
-    command: ["/tmp/build/api", "--init-storage"]
-    depends_on:
-      rustfs:
-        condition: service_healthy
-    networks:
-      - social-finance-internal
-
-  migrate:
-    restart: "no"
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.migrate
-    container_name: social-finance-migrate
-    environment:
-      - DB_USER=${DB_USER:-social_finance}
-      - DB_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
-      - DB_NAME=${DB_NAME:-social_finance}
-      - DB_SSLMODE=${DB_SSLMODE:-disable}
-      - TZ=Asia/Jakarta
-    command: ["up"]
-    depends_on:
-      postgres:
-        condition: service_healthy
-    volumes:
-      - ./backend/migrations:/migrations
-    networks:
-      - social-finance-internal
-
-  seed:
-    restart: "no"
-    profiles:
-      - seed
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.dev
-    container_name: social-finance-seed
-    working_dir: /app
-    volumes:
-      - ./backend:/app
-    environment:
-      - APP_ENV=development
-      - DB_HOST=postgres
-      - DB_PORT=${DB_PORT:-5432}
-      - DB_NAME=${DB_NAME:-social_finance}
-      - DB_USER=${DB_USER:-social_finance}
-      - DB_PASSWORD=${DB_PASSWORD:-social_finance_dev_password}
-      - DB_SSLMODE=${DB_SSLMODE:-prefer}
-      - TZ=Asia/Jakarta
-    command: ["/tmp/build/api", "--seed-dev"]
-    depends_on:
-      migrate:
+      rustfs-init:
         condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/backup-worker.heartbeat && [ $$(( $$(date +%s) - $$(cat /tmp/backup-worker.heartbeat) )) -lt 180 ] && pg_isready -h \"$$DB_HOST\" -p \"$$DB_PORT\" -U \"$$DB_USER\" -d \"$$DB_NAME\""]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 768M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     networks:
       - social-finance-internal
 
@@ -226,14 +295,25 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+    image: ${FRONTEND_IMAGE:-social-finance-frontend:urena}
     container_name: social-finance-frontend
     environment:
       - TZ=Asia/Jakarta
     ports:
-      - "8081:80"
+      - "${FRONTEND_BIND_IP:-127.0.0.1}:${FRONTEND_PORT:-8081}:80"
     depends_on:
       backend:
-        condition: service_started
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 128M
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     networks:
       - social-finance-internal
 

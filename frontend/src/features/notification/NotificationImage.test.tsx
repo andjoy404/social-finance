@@ -192,6 +192,26 @@ describe('NotificationImage component', () => {
     expect(screen.queryByRole('button', { name: /muat ulang/i })).not.toBeInTheDocument()
   })
 
+  it('does not offer retry for permanently archived images', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 410,
+      text: () => Promise.resolve(JSON.stringify({ error: { code: 'file_archived', message: 'Archived' } })),
+    })
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    render(
+      <NotificationImage
+        src="/api/v1/notifications/images/notifications/manual/rt-1/archived.png"
+        alt="Archived attachment"
+      />,
+    )
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/arsip permanen/i)
+    expect(screen.queryByRole('button', { name: /muat ulang/i })).not.toBeInTheDocument()
+  })
+
   it('prevents race conditions and revokes previous object URL when src changes', async () => {
     let resolveFirst!: (res: unknown) => void
     let resolveSecond!: (res: unknown) => void

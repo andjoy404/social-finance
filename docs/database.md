@@ -189,6 +189,23 @@ Indexes:
 
 ## 3. Current Schema (Phase 3)
 
+### 3.0 Backup and Archive RW scope (migration 102)
+
+Migration `102_archive_rw_scope_and_fk_indexes` is additive. It adds `rw_id`
+foreign keys to `archive_restore_sessions` and `archive_job_items`, backfills
+the values where the archive catalog provides an unambiguous RW owner, and
+adds the seven previously missing foreign-key indexes:
+
+- `storage_object_references(rt_id)` and `(rw_id)`
+- `archive_restore_items(file_archive_id)` and `(rt_id)`
+- `backup_activity_logs(rw_id)`
+- `backup_import_sessions(uploaded_by)`
+- `system_backups(duplicate_of_backup_id)`
+
+It also indexes the two new RW scope columns for scoped restore-session and
+archive-job queries. Migration 097–101 files remain unchanged. The 102 down
+migration refuses to discard non-null RW scope values.
+
 ### 3.1 Household Management
 
 #### `households` (Phase 3)
@@ -1222,3 +1239,18 @@ Indexes:
 | `checkout_device_id` | `uuid` | NULL, FK → `security_devices.id` ON DELETE SET NULL | Check-out Pos device |
 | `created_at` | `timestamptz` | NOT NULL, default `now()` | |
 | `updated_at` | `timestamptz` | NOT NULL, default `now()` | |
+
+
+---
+
+## Backup, File Archive & Storage Registry Tables (Migrations `097`–`100`)
+
+Added 15 additive tables without altering existing ledger or domain tables (see `docs/backup-system.md` for full lifecycle and operational documentation):
+
+- **`097_storage_objects_and_references`:** `storage_objects`, `storage_object_references`, `storage_deferred_deletes`.
+- **`098_file_archive_and_retention`:** `storage_retention_configs`, `file_archives`, `archive_jobs`, `archive_job_items`, `archive_restore_sessions`, `archive_restore_items`.
+- **`099_system_backup_and_imports`:** `system_backup_configs`, `system_backups`, `system_backup_components`, `backup_import_sessions`, `system_recovery_plans`, `backup_activity_logs`.
+- **`100_backup_permissions`:** Seeds `backup.*` permission codes in `permission_types` and grants RT-scoped archive/overview/restore/activity permissions strictly to `ketua`.
+- **`101_backup_code_partial_uniqueness`:** Replaces global uniqueness on `system_backups.backup_code` and `idempotency_key` with active-row uniqueness, allowing a deleted backup to be imported again without allowing duplicate active catalog entries.
+
+The down migrations for 097–099 refuse to drop their registry/archive/backup metadata when persisted operational records exist. They may only be used to roll back an empty module; take and verify an independent database snapshot before any rollback.

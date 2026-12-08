@@ -21,6 +21,8 @@ describe('special officer route access', () => {
     expect(getOfficerRouteDestination('keamanan', '/patroli/bundle-1')).toBeNull()
     expect(getOfficerRouteDestination('keamanan', '/paket')).toBeNull()
     expect(getOfficerRouteDestination('keamanan', '/paket/report-1')).toBeNull()
+    expect(getOfficerRouteDestination('keamanan', '/absensi')).toBeNull()
+    expect(getOfficerRouteDestination('keamanan', '/buku-tamu')).toBeNull()
   })
 
   it('redirects anggota and anggota_rt to RW Dashboard and allows notifikasi', () => {

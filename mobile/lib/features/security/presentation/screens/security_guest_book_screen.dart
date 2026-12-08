@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -31,6 +32,7 @@ class _SecurityGuestBookScreenState
   Timer? _guestTicker;
   bool _loading = true;
   bool _refreshing = false;
+  bool _exporting = false;
   String? _error;
   GuestBookAccessStatus? _accessStatus;
   List<GuestBookEntry> _entries = [];
@@ -818,6 +820,57 @@ class _SecurityGuestBookScreenState
     }
   }
 
+  Future<void> _exportGuestBooks({required bool isPdf}) async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final api = ref.read(securityApiClientProvider);
+      final bytes = isPdf
+          ? await api.exportGuestBooksPdf(
+              search: _search.text,
+              status: _status,
+            )
+          : await api.exportGuestBooksXlsx(
+              search: _search.text,
+              status: _status,
+            );
+      final ext = isPdf ? 'pdf' : 'xlsx';
+      final fileBase = 'Laporan-Buku-Tamu-semua-periode';
+      final saved = await FileSaver.instance.saveAs(
+        name: fileBase,
+        bytes: bytes,
+        mimeType: isPdf ? MimeType.pdf : MimeType.microsoftExcel,
+        fileExtension: ext,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved != null
+                ? '${ext.toUpperCase()} berhasil disimpan: $fileBase.$ext'
+                : 'Penyimpanan ${ext.toUpperCase()} dibatalkan.',
+          ),
+        ),
+      );
+    } on SecurityApiException catch (e) {
+      if (!mounted) return;
+      if (e.isGuestBookAccessDenied) {
+        _revokeAccessLocally(e.message, reason: e.code ?? 'not_on_duty');
+        return;
+      }
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal mengekspor laporan: $e')));
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
   Widget _line(String label, String value) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Text('$label: $value'),
@@ -950,6 +1003,62 @@ class _SecurityGuestBookScreenState
                     setState(() => _status = v ?? '');
                     _load(page: 1);
                   },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        key: const Key('guest-book-export-pdf'),
+                        onPressed: _exporting
+                            ? null
+                            : () => _exportGuestBooks(isPdf: true),
+                        icon: _exporting
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.picture_as_pdf, size: 16),
+                        label: Text(_exporting ? 'Membuat PDF…' : 'PDF'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.danger,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        key: const Key('guest-book-export-xlsx'),
+                        onPressed: _exporting
+                            ? null
+                            : () => _exportGuestBooks(isPdf: false),
+                        icon: _exporting
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(Icons.table_chart, size: 16),
+                        label: Text(_exporting ? 'Membuat XLSX…' : 'XLSX'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.success,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),

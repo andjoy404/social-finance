@@ -58,6 +58,7 @@ import '../features/notification/presentation/screens/notification_detail_screen
 import '../features/notification/presentation/screens/notification_management_screen.dart';
 import '../features/notification/presentation/screens/security_waste_truck_screen.dart';
 import '../features/monitoring/presentation/screens/monitoring_screen.dart';
+import '../features/backup/presentation/screens/backup_screen.dart';
 import '../features/security/presentation/providers/security_providers.dart';
 import '../features/security/presentation/screens/pos_activation_screen.dart';
 import '../features/security/presentation/screens/pos_kiosk_screen.dart';
@@ -214,7 +215,9 @@ String normalizeNotificationTarget(
   }
 
   if (type == 'patrol_bundle_submitted' || title.contains('Laporan Patroli')) {
-    var bundleId = cleanString(payload?['bundle_id'] ?? existingQuery['bundle_id']);
+    var bundleId = cleanString(
+      payload?['bundle_id'] ?? existingQuery['bundle_id'],
+    );
     if (bundleId.isEmpty && payload?['dedup_key'] != null) {
       final parts = cleanString(payload!['dedup_key']).split(':');
       if (parts.length >= 2 && parts[0] == 'patrol') {
@@ -226,8 +229,11 @@ String normalizeNotificationTarget(
   }
 
   // Correction submission notification — navigate to security corrections
-  if (type == 'correction_submitted' || title.contains('Pengajuan Koreksi Absensi')) {
-    var correctionId = cleanString(payload?['correction_id'] ?? existingQuery['correction_id']);
+  if (type == 'correction_submitted' ||
+      title.contains('Pengajuan Koreksi Absensi')) {
+    var correctionId = cleanString(
+      payload?['correction_id'] ?? existingQuery['correction_id'],
+    );
     if (correctionId.isEmpty && payload?['dedup_key'] != null) {
       final parts = cleanString(payload!['dedup_key']).split(':');
       if (parts.length >= 2 && parts[0] == 'correction') {
@@ -246,28 +252,30 @@ String normalizeNotificationTarget(
       title.contains('Paket Telah Diserahkan')) {
     var reportId = cleanString(
       payload?['report_id'] ??
-      payload?['paket_id'] ??
-      payload?['package_id'] ??
-      existingQuery['report_id'] ??
-      existingQuery['paket_id'] ??
-      existingQuery['package_id'],
+          payload?['paket_id'] ??
+          payload?['package_id'] ??
+          existingQuery['report_id'] ??
+          existingQuery['paket_id'] ??
+          existingQuery['package_id'],
     );
     if (reportId.isEmpty && payload?['dedup_key'] != null) {
       final parts = cleanString(payload!['dedup_key']).split(':');
       if (parts.length >= 2 &&
           (parts[0] == 'paket_ketua' ||
-           parts[0] == 'paket_recv' ||
-           parts[0] == 'paket_pickup' ||
-           parts[0] == 'paket_diserahkan')) {
+              parts[0] == 'paket_recv' ||
+              parts[0] == 'paket_pickup' ||
+              parts[0] == 'paket_diserahkan')) {
         reportId = parts[1];
       }
     }
     final dedupKey = payload?['dedup_key']?.toString() ?? '';
-    final isKetua = title.contains('Laporan Paket Masuk') ||
+    final isKetua =
+        title.contains('Laporan Paket Masuk') ||
         title.contains('Paket Telah Diserahkan') ||
         dedupKey.startsWith('paket_ketua') ||
         dedupKey.startsWith('paket_diserahkan');
-    final isWarga = title.contains('Paket Baru Dititipkan') ||
+    final isWarga =
+        title.contains('Paket Baru Dititipkan') ||
         title.contains('Paket Telah Diambil') ||
         dedupKey.startsWith('paket_recv') ||
         dedupKey.startsWith('paket_pickup');
@@ -830,9 +838,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
           final dedupSeed = (notifIdStr != null && notifIdStr.trim().isNotEmpty)
               ? 'nid:${notifIdStr.trim()}'
               : (message.messageId != null &&
-                      message.messageId!.trim().isNotEmpty)
-                  ? 'mid:${message.messageId!.trim()}'
-                  : '$title:$body';
+                    message.messageId!.trim().isNotEmpty)
+              ? 'mid:${message.messageId!.trim()}'
+              : '$title:$body';
           final deterministicId = dedupSeed.hashCode & 0x7FFFFFFF;
           final displayResult = await notifService.showHeadsUpNotification(
             title: title,
@@ -978,7 +986,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                       (activeUser['rt'] is Map ? activeUser['rt']['id'] : null))
                   ?.toString()
                   .trim();
-          _ref.read(pushNotificationServiceProvider).syncNativeNotificationAuth(
+          _ref
+              .read(pushNotificationServiceProvider)
+              .syncNativeNotificationAuth(
                 accessToken: apiClient.token,
                 rtId: activeRtId,
                 baseUrl: apiClient.baseUrl,
@@ -1061,16 +1071,19 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                   ?.whereType<String>()
                   .toSet() ??
               <String>{};
+          if (loc == '/home/backup' && !canAccessBackup(user)) {
+            return '/home';
+          }
           if (loc == '/home/security-management' &&
-              (jabatan == 'sekretaris' || (
-              jabatan != 'keamanan' &&
-              !perms.contains('security.schedule.read') &&
-              !perms.contains('security.schedule.write') &&
-              !perms.contains('security.device.manage') &&
-              !perms.contains('security.correction') &&
-              !perms.contains('security.guest_book') &&
-              !perms.contains('patrol.read') &&
-              !perms.contains('paket.read')))) {
+              (jabatan == 'sekretaris' ||
+                  (jabatan != 'keamanan' &&
+                      !perms.contains('security.schedule.read') &&
+                      !perms.contains('security.schedule.write') &&
+                      !perms.contains('security.device.manage') &&
+                      !perms.contains('security.correction') &&
+                      !perms.contains('security.guest_book') &&
+                      !perms.contains('patrol.read') &&
+                      !perms.contains('paket.read')))) {
             final reportId = state.uri.queryParameters['report_id'];
             if (reportId != null && reportId.isNotEmpty) {
               return '/home/paket/detail/$reportId';
@@ -1128,8 +1141,14 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
           }
 
           // Anggota RT: redirect to RW Dashboard, not Beranda.
-          final role = (user?['role'] ?? '').toString().split('.').last.trim().toLowerCase();
-          final isPengurus = user?['role'] == AppRole.pengurus || role == 'pengurus';
+          final role = (user?['role'] ?? '')
+              .toString()
+              .split('.')
+              .last
+              .trim()
+              .toLowerCase();
+          final isPengurus =
+              user?['role'] == AppRole.pengurus || role == 'pengurus';
           final isAnggotaRT =
               jabatan == 'anggota_rt' || (jabatan == 'anggota' && isPengurus);
           if (isAnggotaRT) {
@@ -1207,7 +1226,9 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
           if (isHumasUser(user)) {
             if (loc == '/home/keuangan') {
               final rwId = _getEffectiveRwIdFromUser(user);
-              return rwId.isNotEmpty ? '/rw/$rwId/keuangan?tab=beranda' : '/home';
+              return rwId.isNotEmpty
+                  ? '/rw/$rwId/keuangan?tab=beranda'
+                  : '/home';
             }
             if (loc.startsWith('/home/kas')) {
               final rwId = _getEffectiveRwIdFromUser(user);
@@ -1422,6 +1443,11 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
               builder: (context, state) => const KeuanganScreen(),
             ),
             GoRoute(
+              path: '/home/backup',
+              name: 'backup',
+              builder: (context, state) => const BackupScreen(),
+            ),
+            GoRoute(
               path: '/home/kegiatan',
               name: 'kegiatan',
               builder: (context, state) => const KegiatanScreen(),
@@ -1572,7 +1598,8 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                     .toLowerCase();
                 final subtab = state.uri.queryParameters['subtab'];
                 final bundleId = state.uri.queryParameters['bundle_id'];
-                final useManagePatrol = jabatan != 'keamanan' &&
+                final useManagePatrol =
+                    jabatan != 'keamanan' &&
                     (isKetuaRTUser(user) ||
                         isHumasUser(user) ||
                         (userHasPermission(user, 'patrol.template.manage') &&
@@ -1611,10 +1638,7 @@ class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
                     final reportId = state.pathParameters['id'] ?? '';
                     final from =
                         state.uri.queryParameters['from'] ?? 'notifikasi';
-                    return PaketDetailScreen(
-                      reportId: reportId,
-                      from: from,
-                    );
+                    return PaketDetailScreen(reportId: reportId, from: from);
                   },
                 ),
               ],

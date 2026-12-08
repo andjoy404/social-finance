@@ -261,6 +261,10 @@ func TestUploadCommunityImageWithThumb_JPEG(t *testing.T) {
 	ctx := context.Background()
 	store := NewMockStorage()
 	jpg := makeTestJPEG(t, 64, 32)
+	want, err := OptimizeImage(ctx, jpg, ProfileForCategory("profile"), true)
+	if err != nil {
+		t.Fatalf("optimize expected output: %v", err)
+	}
 	res, err := store.UploadCommunityImageWithThumb(ctx, "rt-1", "profile", "photo.jpg", bytes.NewReader(jpg), int64(len(jpg)), true)
 	if err != nil {
 		t.Fatalf("upload: %v", err)
@@ -268,10 +272,10 @@ func TestUploadCommunityImageWithThumb_JPEG(t *testing.T) {
 	if res.OriginalKey == "" || res.ThumbKey == "" {
 		t.Fatalf("expected keys, got orig=%q thumb=%q", res.OriginalKey, res.ThumbKey)
 	}
-	if !strings.HasSuffix(res.OriginalKey, ".jpg") {
+	if !strings.HasSuffix(res.OriginalKey, want.Ext) {
 		t.Errorf("original key ext: %s", res.OriginalKey)
 	}
-	if !strings.HasSuffix(res.ThumbKey, "_thumb.jpg") {
+	if !strings.HasSuffix(res.ThumbKey, "_thumb"+want.ThumbExt) {
 		t.Errorf("thumb key: %s", res.ThumbKey)
 	}
 	orig, err := store.GetCommunityImage(ctx, res.OriginalKey)
@@ -280,10 +284,10 @@ func TestUploadCommunityImageWithThumb_JPEG(t *testing.T) {
 	}
 	defer orig.Body.Close()
 	origBytes, _ := io.ReadAll(orig.Body)
-	if !bytes.Equal(origBytes, jpg) {
-		t.Errorf("original bytes modified")
+	if !bytes.Equal(origBytes, want.Data) || !res.Original.IsOptimized || res.Original.SHA256 != want.SHA256 {
+		t.Errorf("mock original differs from optimizer output")
 	}
-	if orig.ContentType != "image/jpeg" {
+	if orig.ContentType != want.ContentType {
 		t.Errorf("orig content-type: %s", orig.ContentType)
 	}
 	thumb, err := store.GetCommunityImage(ctx, res.ThumbKey)
@@ -292,12 +296,15 @@ func TestUploadCommunityImageWithThumb_JPEG(t *testing.T) {
 	}
 	defer thumb.Body.Close()
 	thumbBytes, _ := io.ReadAll(thumb.Body)
-	if thumb.ContentType != "image/jpeg" {
+	if !bytes.Equal(thumbBytes, want.ThumbData) {
+		t.Errorf("mock thumbnail differs from optimizer output")
+	}
+	if thumb.ContentType != want.ThumbType {
 		t.Errorf("thumb content-type: %s", thumb.ContentType)
 	}
 	tw, th := decodeConfig(t, thumbBytes)
-	if tw != 200 || th != 200 {
-		t.Errorf("thumb dims = %dx%d, want 200x200", tw, th)
+	if tw != want.ThumbWidth || th != want.ThumbHeight {
+		t.Errorf("thumb dims = %dx%d, want %dx%d", tw, th, want.ThumbWidth, want.ThumbHeight)
 	}
 }
 
@@ -381,34 +388,41 @@ func TestUploadCommunityImageWithThumb_PNG(t *testing.T) {
 	ctx := context.Background()
 	store := NewMockStorage()
 	pngData := makeTestPNG(t, 40, 60)
+	want, err := OptimizeImage(ctx, pngData, ProfileForCategory("profile"), true)
+	if err != nil {
+		t.Fatalf("optimize expected output: %v", err)
+	}
 	res, err := store.UploadCommunityImageWithThumb(ctx, "rt-1", "profile", "photo.png", bytes.NewReader(pngData), int64(len(pngData)), true)
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	if !strings.HasSuffix(res.OriginalKey, ".png") {
+	if !strings.HasSuffix(res.OriginalKey, want.Ext) {
 		t.Errorf("original key ext: %s", res.OriginalKey)
 	}
-	if !strings.HasSuffix(res.ThumbKey, "_thumb.jpg") {
+	if !strings.HasSuffix(res.ThumbKey, "_thumb"+want.ThumbExt) {
 		t.Errorf("thumb key: %s", res.ThumbKey)
 	}
 	orig, _ := store.GetCommunityImage(ctx, res.OriginalKey)
 	defer orig.Body.Close()
 	origBytes, _ := io.ReadAll(orig.Body)
-	if !bytes.Equal(origBytes, pngData) {
-		t.Errorf("original png bytes modified")
+	if !bytes.Equal(origBytes, want.Data) || !res.Original.IsOptimized || res.Original.SHA256 != want.SHA256 {
+		t.Errorf("mock original differs from optimizer output")
 	}
-	if orig.ContentType != "image/png" {
+	if orig.ContentType != want.ContentType {
 		t.Errorf("orig content-type: %s", orig.ContentType)
 	}
 	thumb, _ := store.GetCommunityImage(ctx, res.ThumbKey)
 	defer thumb.Body.Close()
 	thumbBytes, _ := io.ReadAll(thumb.Body)
-	if thumb.ContentType != "image/jpeg" {
+	if !bytes.Equal(thumbBytes, want.ThumbData) {
+		t.Errorf("mock thumbnail differs from optimizer output")
+	}
+	if thumb.ContentType != want.ThumbType {
 		t.Errorf("thumb content-type: %s", thumb.ContentType)
 	}
 	tw, th := decodeConfig(t, thumbBytes)
-	if tw != 200 || th != 200 {
-		t.Errorf("thumb dims = %dx%d, want 200x200", tw, th)
+	if tw != want.ThumbWidth || th != want.ThumbHeight {
+		t.Errorf("thumb dims = %dx%d, want %dx%d", tw, th, want.ThumbWidth, want.ThumbHeight)
 	}
 }
 
@@ -423,34 +437,41 @@ func TestUploadCommunityImageWithThumb_WebP(t *testing.T) {
 	if _, err := decodeAndValidateImage(webpData); err != nil {
 		t.Fatalf("webp fixture must be processable: %v", err)
 	}
+	want, err := OptimizeImage(ctx, webpData, ProfileForCategory("profile"), true)
+	if err != nil {
+		t.Fatalf("optimize expected output: %v", err)
+	}
 	res, err := store.UploadCommunityImageWithThumb(ctx, "rt-1", "profile", "photo.webp", bytes.NewReader(webpData), int64(len(webpData)), true)
 	if err != nil {
 		t.Fatalf("upload webp: %v", err)
 	}
-	if !strings.HasSuffix(res.OriginalKey, ".webp") {
+	if !strings.HasSuffix(res.OriginalKey, want.Ext) {
 		t.Errorf("original key ext: %s", res.OriginalKey)
 	}
-	if !strings.HasSuffix(res.ThumbKey, "_thumb.jpg") {
+	if !strings.HasSuffix(res.ThumbKey, "_thumb"+want.ThumbExt) {
 		t.Errorf("thumb key: %s", res.ThumbKey)
 	}
 	orig, _ := store.GetCommunityImage(ctx, res.OriginalKey)
 	defer orig.Body.Close()
 	origBytes, _ := io.ReadAll(orig.Body)
-	if !bytes.Equal(origBytes, webpData) {
-		t.Errorf("original webp bytes modified")
+	if !bytes.Equal(origBytes, want.Data) || !res.Original.IsOptimized || res.Original.SHA256 != want.SHA256 {
+		t.Errorf("mock original differs from optimizer output")
 	}
-	if orig.ContentType != "image/webp" {
+	if orig.ContentType != want.ContentType {
 		t.Errorf("orig content-type: %s", orig.ContentType)
 	}
 	thumb, _ := store.GetCommunityImage(ctx, res.ThumbKey)
 	defer thumb.Body.Close()
 	thumbBytes, _ := io.ReadAll(thumb.Body)
-	if thumb.ContentType != "image/jpeg" {
+	if !bytes.Equal(thumbBytes, want.ThumbData) {
+		t.Errorf("mock thumbnail differs from optimizer output")
+	}
+	if thumb.ContentType != want.ThumbType {
 		t.Errorf("thumb content-type: %s", thumb.ContentType)
 	}
 	tw, th := decodeConfig(t, thumbBytes)
-	if tw != 200 || th != 200 {
-		t.Errorf("thumb dims = %dx%d, want 200x200", tw, th)
+	if tw != want.ThumbWidth || th != want.ThumbHeight {
+		t.Errorf("thumb dims = %dx%d, want %dx%d", tw, th, want.ThumbWidth, want.ThumbHeight)
 	}
 }
 

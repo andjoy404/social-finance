@@ -849,6 +849,10 @@ func imageKeySuffix(raw string) string {
 func (h *Handler) serveImage(w http.ResponseWriter, r *http.Request, key string) {
 	reader, err := h.storage.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.WriteError(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}

@@ -192,6 +192,7 @@ describe('Sidebar — AndJoy visual language', () => {
   it('does not show SuperAdmin links for warga', () => {
     renderSidebar(mockWargaUser)
     expect(screen.queryByText('Kelola RT')).not.toBeInTheDocument()
+    expect(screen.queryByText('Backup')).not.toBeInTheDocument()
     expect(screen.getByText('Notifikasi')).toBeInTheDocument()
   })
 
@@ -210,6 +211,7 @@ describe('Sidebar — AndJoy visual language', () => {
     expect(screen.queryByText('Kas')).not.toBeInTheDocument()
     expect(screen.queryByText('Iuran')).not.toBeInTheDocument()
     expect(screen.queryByText('Lokasi Dana')).not.toBeInTheDocument()
+    expect(screen.queryByText('Backup')).not.toBeInTheDocument()
   })
 
   it('shows Sampah and Keamanan for Ketua RT alongside normal RT nav items', () => {
@@ -340,10 +342,11 @@ describe('Sidebar — navigation items', () => {
     const links = screen.getAllByRole('link')
     // Total buttons = pin button only (logout removed → header user menu)
     const buttons = screen.getAllByRole('button')
-    expect(links.length).toBe(13) // Beranda, Keuangan, Kegiatan, Pengumuman, Kas, Iuran, Lokasi Dana, Warga, Kelola Keamanan, Buku Tamu, Notifikasi, Kelola RT, Kelola RW
+    expect(links.length).toBe(14) // Includes Backup for SuperAdmin
     expect(buttons.length).toBe(1) // pin toggle
     expect(screen.getByText('Notifikasi')).toBeInTheDocument()
     expect(screen.getByText('Buku Tamu')).toBeInTheDocument()
+    expect(screen.getByText('Backup')).toBeInTheDocument()
   })
 
   it('shows Notifikasi menu for Ketua RT and links to /notifikasi', () => {

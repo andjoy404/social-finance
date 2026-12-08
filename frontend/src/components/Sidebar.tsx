@@ -1,6 +1,6 @@
 import { useState, useCallback, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useAuth, isAllowedRT, isSuperAdminUser, canAccessNotificationAdmin, hasPermission, type RWMembership } from '@/app/AuthContext'
+import { useAuth, isAllowedRT, isSuperAdminUser, canAccessBackupMenu, canAccessNotificationAdmin, hasPermission, type RWMembership } from '@/app/AuthContext'
 import { useUnsavedChangesContext } from '@/contexts/UnsavedChangesContext'
 import { DownOutlined } from '@ant-design/icons'
 import {
@@ -22,6 +22,8 @@ import {
   ScheduleOutlined,
   SecurityScanOutlined,
   InboxOutlined,
+  EnvironmentOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons'
 
 function isActive(route: string, pathname: string, itemId?: string): boolean {
@@ -135,12 +137,14 @@ export function Sidebar() {
     items.push(
       { to: '/warga', label: 'Warga', icon: <UserOutlined />, id: 'warga' },
       { to: '/patroli', label: 'Patroli', icon: <SecurityScanOutlined />, id: 'patroli' },
+      { to: '/absensi', label: 'Absensi', icon: <EnvironmentOutlined />, id: 'absensi' },
       {
         to: '/monitoring',
         label: 'Sampah',
         icon: <ScheduleOutlined />,
         id: 'monitoring',
       },
+      { to: '/buku-tamu', label: 'Buku Tamu', icon: <BookOutlined />, id: 'buku-tamu' },
       { to: '/paket', label: 'Paket', icon: <InboxOutlined />, id: 'paket' },
     )
   } else if (isCleaningOfficer) {
@@ -280,6 +284,19 @@ export function Sidebar() {
       { to: '/rt', label: 'Kelola RT', icon: <ApartmentOutlined />, id: 'rt' },
       { to: '/rw', label: 'Kelola RW', icon: <ApartmentOutlined />, id: 'rw' },
     )
+  }
+
+  const canAccessBackup =
+    !isSecurityOfficer &&
+    !isCleaningOfficer &&
+    canAccessBackupMenu(user)
+  if (canAccessBackup) {
+    items.push({
+      to: '/backup',
+      label: 'Backup',
+      icon: <DatabaseOutlined />,
+      id: 'backup',
+    })
   }
 
   const canAccessNotifikasi =

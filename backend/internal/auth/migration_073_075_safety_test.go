@@ -93,12 +93,24 @@ func TestMigration073_UP_BackfillsFromResidents(t *testing.T) {
 			t.Fatalf("insert user: %v", err)
 		}
 
+		// Ensure an active RT exists inside the rolled-back transaction (disposable fresh DB safe).
+		var rtID string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM rts LIMIT 1`).Scan(&rtID); err != nil {
+			if err := tx.QueryRowContext(ctx, `
+				INSERT INTO rts (id, name, rw, rt, address, head_name, is_active)
+				VALUES (gen_random_uuid(), 'RT Mig073', '016', '073', 'Test', 'Ketua', true)
+				RETURNING id
+			`).Scan(&rtID); err != nil {
+				t.Fatalf("ensure rt fixture: %v", err)
+			}
+		}
+
 		// Create a matching resident with a canonical phone referencing that user.
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO residents (id, rt_id, full_name, phone, is_active, nik, user_id)
-			VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000002',
+			VALUES (gen_random_uuid(), $1::uuid,
 			        'Migration 073 Resident', '081234567890', true,
-			        '3201010090011111', $1::uuid)`, userID)
+			        '3201010090011111', $2::uuid)`, rtID, userID)
 		if err != nil {
 			t.Fatalf("insert resident: %v", err)
 		}
@@ -137,11 +149,21 @@ func TestMigration073_UP_DoesNotOverwriteExistingPhones(t *testing.T) {
 		if err := row.Scan(&userID); err != nil {
 			t.Fatalf("insert user: %v", err)
 		}
+		var rtID string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM rts LIMIT 1`).Scan(&rtID); err != nil {
+			if err := tx.QueryRowContext(ctx, `
+				INSERT INTO rts (id, name, rw, rt, address, head_name, is_active)
+				VALUES (gen_random_uuid(), 'RT Mig073B', '016', '074', 'Test', 'Ketua', true)
+				RETURNING id
+			`).Scan(&rtID); err != nil {
+				t.Fatalf("ensure rt fixture: %v", err)
+			}
+		}
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO residents (id, rt_id, full_name, phone, is_active, nik, user_id)
-			VALUES (gen_random_uuid(), '00000000-0000-0000-0000-000000000002',
+			VALUES (gen_random_uuid(), $1::uuid,
 			        'Migration 073 Resident B', '081999999999', true,
-			        '3201010090022222', $1::uuid)`, userID)
+			        '3201010090022222', $2::uuid)`, rtID, userID)
 		if err != nil {
 			t.Fatalf("insert resident: %v", err)
 		}

@@ -407,7 +407,7 @@ func TestPaymentNewFieldsVerifiedByName(t *testing.T) {
 	ctx := context.Background()
 	// Use unique email (with counter prefix) to avoid constraint conflicts
 	c := atomic.AddInt64(&rtCounter, 1)
-	uniqueEmail := fmt.Sprintf("%d_bendahara_one@test.com", c)
+	uniqueEmail := fmt.Sprintf("%d_%d_bendahara_one@test.com", time.Now().UnixNano(), c)
 	var verifierUID, verifierMID string
 	err := db.QueryRowContext(ctx,
 		`INSERT INTO users (email, phone, password_hash, full_name, is_active) VALUES ($1, $2, 'dummyhash', $3, true) RETURNING id`,

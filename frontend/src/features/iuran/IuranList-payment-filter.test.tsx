@@ -122,6 +122,7 @@ describe('IuranList - Payment Status Filter', () => {
       expect(api.apiListBills).toHaveBeenCalled()
     })
 
+    fireEvent.click(screen.getByRole('button', { name: 'Tipe filter: Status' }))
     const statusPembayaranBtn = screen.getByRole('button', { name: 'Status Pembayaran' })
     expect(statusPembayaranBtn).toBeInTheDocument()
   })
@@ -137,7 +138,8 @@ describe('IuranList - Payment Status Filter', () => {
       expect(api.apiListBills).toHaveBeenCalled()
     })
 
-    // Click 'Status Pembayaran' item in FilterDropdown menu
+    // Choose the payment status category from the filter dropdown.
+    fireEvent.click(screen.getByRole('button', { name: 'Tipe filter: Status' }))
     const statusPembayaranItem = screen.getByRole('button', { name: 'Status Pembayaran' })
     fireEvent.click(statusPembayaranItem)
 
@@ -163,8 +165,9 @@ describe('IuranList - Payment Status Filter', () => {
       expect(api.apiListBills).toHaveBeenCalled()
     })
 
-    // Click 'Status Pembayaran' item in FilterDropdown menu
-    const statusPembayaranItem = screen.getByRole('button', { name: 'Status Pembayaran' })
+    // Open the filter-type menu, select payment status, then choose Tertunda.
+    fireEvent.click(screen.getByRole('button', { name: 'Tipe filter: Status' }))
+    const statusPembayaranItem = await screen.findByRole('button', { name: 'Status Pembayaran' })
     fireEvent.click(statusPembayaranItem)
 
     // Open dropdown and select 'Tertunda'

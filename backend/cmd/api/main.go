@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"social-finance/internal/auth"
+	"social-finance/internal/backup"
 	"social-finance/internal/community"
 	"social-finance/internal/config"
 	"social-finance/internal/database"
@@ -90,22 +92,83 @@ func main() {
 			slog.Error("configuration error", "error", err)
 			os.Exit(1)
 		}
+		apiAccessKey := strings.TrimSpace(os.Getenv("RUSTFS_API_ACCESS_KEY"))
+		apiSecretKey := strings.TrimSpace(os.Getenv("RUSTFS_API_SECRET_KEY"))
+		backupAccessKey := strings.TrimSpace(os.Getenv("RUSTFS_BACKUP_ACCESS_KEY"))
+		backupSecretKey := strings.TrimSpace(os.Getenv("RUSTFS_BACKUP_SECRET_KEY"))
+
+		// When API & Backup IAM identities are configured (standard Compose / Opsi B),
+		// run full idempotent IAM provisioning + bucket initialization + access verification.
+		if apiAccessKey != "" || apiSecretKey != "" || backupAccessKey != "" || backupSecretKey != "" {
+			if err := storage.ProvisionRustFSIAM(context.Background(), storage.RustFSIAMProvisionConfig{
+				Endpoint:        cfg.RustFSEndpoint,
+				UseSSL:          cfg.RustFSUseSSL,
+				RootAccessKey:   cfg.RustFSAccessKey,
+				RootSecretKey:   cfg.RustFSSecretKey,
+				APIAccessKey:    apiAccessKey,
+				APISecretKey:    apiSecretKey,
+				BackupAccessKey: backupAccessKey,
+				BackupSecretKey: backupSecretKey,
+				ActiveBucket:    cfg.RustFSBucket,
+				ArchiveBucket:   cfg.RustFSArchiveBucket,
+				BackupBucket:    cfg.RustFSBackupBucket,
+			}); err != nil {
+				slog.Error("storage IAM provisioning failed", "error", err)
+				os.Exit(1)
+			}
+			os.Exit(0)
+		}
+
+		// Bucket-only fallback for isolated unit/disposable harnesses without IAM user env vars.
 		s3Storage, err := storage.NewS3Storage(storage.S3Config{
-			Endpoint:        cfg.RustFSEndpoint,
-			AccessKeyID:     cfg.RustFSAccessKey,
-			SecretAccessKey: cfg.RustFSSecretKey,
-			BucketName:      cfg.RustFSBucket,
-			UseSSL:          cfg.RustFSUseSSL,
+			Endpoint:          cfg.RustFSEndpoint,
+			AccessKeyID:       cfg.RustFSAccessKey,
+			SecretAccessKey:   cfg.RustFSSecretKey,
+			BucketName:        cfg.RustFSBucket,
+			ArchiveBucketName: cfg.RustFSArchiveBucket,
+			BackupBucketName:  cfg.RustFSBackupBucket,
+			UseSSL:            cfg.RustFSUseSSL,
 		})
 		if err != nil {
 			slog.Error("storage client initialization failed", "error", err)
 			os.Exit(1)
 		}
-		if err := s3Storage.InitBucket(context.Background()); err != nil {
-			slog.Error("storage bucket init failed", "error", err)
+		if err := s3Storage.InitAllBuckets(context.Background()); err != nil {
+			slog.Error("storage buckets init failed", "error", err)
 			os.Exit(1)
 		}
-		slog.Info("storage bucket initialized successfully", "bucket", cfg.RustFSBucket)
+		slog.Info("storage buckets initialized successfully",
+			"active_bucket", cfg.RustFSBucket,
+			"archive_bucket", cfg.RustFSArchiveBucket,
+			"backup_bucket", cfg.RustFSBackupBucket,
+		)
+		os.Exit(0)
+	}
+
+	// Check for --backfill-storage-metadata flag (idempotent metadata indexer).
+	if len(os.Args) > 1 && os.Args[1] == "--backfill-storage-metadata" {
+		if err := runBackfillStorageMetadata(); err != nil {
+			slog.Error("backfill-storage-metadata failed", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// Recovery must be selected before the worker mode when both are supplied by a container command.
+	if hasCLIFlag(os.Args[1:], "--restore-backup") || hasCLIFlagPrefix(os.Args[1:], "--restore-backup=") {
+		if err := runCLIRestore(os.Args[1:]); err != nil {
+			slog.Error("cli restore failed", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	// Check for --backup-worker flag (dedicated backup & retention worker container).
+	if hasCLIFlag(os.Args[1:], "--backup-worker") {
+		if err := runBackupWorker(); err != nil {
+			slog.Error("backup-worker exited with error", "error", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 
@@ -165,23 +228,37 @@ func main() {
 	}
 
 	s3Storage, err := storage.NewS3Storage(storage.S3Config{
-		Endpoint:        cfg.RustFSEndpoint,
-		AccessKeyID:     cfg.RustFSAccessKey,
-		SecretAccessKey: cfg.RustFSSecretKey,
-		BucketName:      cfg.RustFSBucket,
-		UseSSL:          cfg.RustFSUseSSL,
+		Endpoint:          cfg.RustFSEndpoint,
+		AccessKeyID:       cfg.RustFSAccessKey,
+		SecretAccessKey:   cfg.RustFSSecretKey,
+		BucketName:        cfg.RustFSBucket,
+		ArchiveBucketName: cfg.RustFSArchiveBucket,
+		BackupBucketName:  cfg.RustFSBackupBucket,
+		UseSSL:            cfg.RustFSUseSSL,
 	})
 	var store storage.Service
 	if err != nil {
-		slog.Warn("failed to initialize s3 storage client, falling back to mock storage", "error", err)
-		store = storage.NewMockStorage()
+		if cfg.AppEnv == "test" {
+			slog.Warn("failed to initialize s3 storage client in test env, using mock storage", "error", err)
+			store = storage.NewMockStorage()
+		} else {
+			slog.Error("fatal: storage initialization failed (fail-fast in non-test env)", "error", err)
+			os.Exit(1)
+		}
 	} else {
+		s3Storage.SetRegistry(storage.NewRegistry(pool))
 		store = s3Storage
+		if cfg.AppEnv == "production" {
+			if pingErr := s3Storage.Ping(ctx); pingErr != nil {
+				slog.Error("fatal: rustfs storage unreachable on production startup", "error", pingErr)
+				os.Exit(1)
+			}
+		}
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := s3Storage.InitBucket(ctx); err != nil {
-				slog.Warn("storage bucket init deferred or failed", "error", err)
+			initCtx, initCancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer initCancel()
+			if err := s3Storage.InitAllBuckets(initCtx); err != nil {
+				slog.Warn("storage buckets init deferred or failed", "error", err)
 			}
 		}()
 	}
@@ -193,7 +270,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	router := buildRouter(pool, authHandler, &scopingCfg, store)
+	router := buildRouter(pool, authHandler, &scopingCfg, &cfg, store)
 
 	// Expire voluntary dues once on startup (catch-up) and daily at 00:05 WIB.
 	// Test environments do not start background jobs; expiry logic is covered
@@ -547,7 +624,7 @@ func mustMarshal(v any) []byte {
 }
 
 // buildRouter wires up the HTTP router with middleware and endpoints.
-func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.ScopingConfig, opts ...storage.Service) http.Handler {
+func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.ScopingConfig, appCfg *config.Config, opts ...storage.Service) http.Handler {
 	if authH != nil && scopingCfg != nil {
 		authH.SetScopingConfig(scopingCfg)
 	}
@@ -558,8 +635,14 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 	r.Use(httpmw.PanicRecovery)
 	r.Use(httpmw.Logging)
 
-	// Health endpoint (unauthenticated).
-	r.Get("/health", health.Handler(pool))
+	// Health endpoint (unauthenticated) — checks database and storage when available.
+	var storagePinger health.Pinger
+	if len(opts) > 0 {
+		if mb, ok := opts[0].(storage.MultiBucketService); ok {
+			storagePinger = mb
+		}
+	}
+	r.Get("/health", health.HandlerWithStorage(pool, storagePinger))
 
 	appEnv := os.Getenv("APP_ENV")
 	if appEnv == "" {
@@ -729,7 +812,7 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 	})
 
 	// Write access: warga creation (households & residents).
-	// Ketua, Wakil Ketua, and Bendahara access allowed.
+	// Ketua and Wakil Ketua access allowed; Bendahara remains read-only.
 	// Users with a jabatan must possess the warga.create permission in position_permissions.
 	// Sekretaris RT is strictly revoked from creating warga.
 	r.Group(func(r chi.Router) {
@@ -738,8 +821,8 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Use(auth.BlockJabatan(auth.JabatanSekretaris))
 		r.Use(auth.RequirePermission(pool, "warga.create"))
 		r.Use(auth.RequireAccess(
-			[]auth.Role{auth.RolePengurus, auth.RoleBendahara},
-			[]auth.Jabatan{auth.JabatanKetua, auth.JabatanWakilKetua, auth.JabatanBendahara},
+			[]auth.Role{auth.RolePengurus},
+			[]auth.Jabatan{auth.JabatanKetua, auth.JabatanWakilKetua},
 		))
 		r.Post("/api/v1/households", hh.CreateHousehold)
 		r.Post("/api/v1/residents", hh.CreateResident)
@@ -759,7 +842,7 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 	})
 
 	// Write access: warga mutation (update, move, deactivate for households & residents).
-	// Ketua, Wakil Ketua, and Bendahara access allowed.
+	// Ketua and Wakil Ketua access allowed; Bendahara remains read-only.
 	// Users with a jabatan must possess the warga.update permission in position_permissions.
 	// Sekretaris RT is strictly revoked from mutating warga.
 	r.Group(func(r chi.Router) {
@@ -768,8 +851,8 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Use(auth.BlockJabatan(auth.JabatanSekretaris))
 		r.Use(auth.RequirePermission(pool, "warga.update"))
 		r.Use(auth.RequireAccess(
-			[]auth.Role{auth.RolePengurus, auth.RoleBendahara},
-			[]auth.Jabatan{auth.JabatanKetua, auth.JabatanWakilKetua, auth.JabatanBendahara},
+			[]auth.Role{auth.RolePengurus},
+			[]auth.Jabatan{auth.JabatanKetua, auth.JabatanWakilKetua},
 		))
 		r.Post("/api/v1/households/{id}/move", hh.MoveHousehold)
 		r.Patch("/api/v1/households/{id}", hh.UpdateHousehold)
@@ -1207,12 +1290,12 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		out := make([]community.SecurityOfficer, 0, len(items))
 		for _, item := range items {
 			out = append(out, community.SecurityOfficer{
-				UserID:      item.UserID,
-				FullName:    item.FullName,
-				ShiftName:   item.ShiftName,
-				ShiftStart:  item.ShiftStart,
-				ShiftEnd:    item.ShiftEnd,
-				Status:      item.Status,
+				UserID:          item.UserID,
+				FullName:        item.FullName,
+				ShiftName:       item.ShiftName,
+				ShiftStart:      item.ShiftStart,
+				ShiftEnd:        item.ShiftEnd,
+				Status:          item.Status,
 				PhoneNumber:     item.PhoneNumber,
 				AvatarPath:      item.AvatarPath,
 				AvatarThumbPath: item.AvatarThumbPath,
@@ -1361,6 +1444,8 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Post("/api/v1/security/devices/{id}/revoke", securityH.RevokeDevice)
 
 		r.Get("/api/v1/security/guest-books/access", securityH.GetGuestBookAccess)
+		r.Get("/api/v1/security/guest-books/export/xlsx", securityH.ExportGuestBooksXLSX)
+		r.Get("/api/v1/security/guest-books/export/pdf", securityH.ExportGuestBooksPDF)
 		r.Get("/api/v1/security/guest-books", securityH.ListGuestBooksAdmin)
 		r.Post("/api/v1/security/guest-books", securityH.CreateGuestBookOfficer)
 		r.Post("/api/v1/security/guest-books/photos", securityH.UploadGuestBookPhoto)
@@ -1379,6 +1464,8 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Get("/api/v1/security/patrol/photos/{photoId}", securityH.GetPatrolPhoto)
 
 		// Paket management endpoints (Ketua RT, Petugas Keamanan, Super Admin)
+		r.Get("/api/v1/security/paket/reports/export/xlsx", securityH.ExportPaketReportsXLSX)
+		r.Get("/api/v1/security/paket/reports/export/pdf", securityH.ExportPaketReportsPDF)
 		r.Get("/api/v1/security/paket/reports", securityH.ListPaketReports)
 		r.Post("/api/v1/security/paket/reports", securityH.CreatePaketReport)
 		r.Patch("/api/v1/security/paket/reports/{id}/items/{itemId}/status", securityH.UpdatePaketItemStatus)
@@ -1427,7 +1514,146 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Get("/api/v1/security-device/images/*", securityH.PosImage)
 	})
 
+	// ── Backup, File Archive, Retention, Import for Browsing & Recovery Preflight ──
+	var mbStore storage.MultiBucketService
+	if len(opts) > 0 {
+		if mb, ok := opts[0].(storage.MultiBucketService); ok {
+			mbStore = mb
+		}
+	}
+	if mbStore == nil {
+		mbStore = storage.NewMockStorage()
+	}
+	backupCfg := config.Config{AppEnv: appEnv}
+	if appCfg != nil {
+		backupCfg = *appCfg
+	}
+	backupCfg.RustFSBucket = mbStore.ActiveBucketName()
+	backupCfg.RustFSArchiveBucket = mbStore.ArchiveBucketName()
+	backupCfg.RustFSBackupBucket = mbStore.BackupBucketName()
+	storageReg := storage.NewRegistry(pool)
+	backupRepo := backup.NewRepository(pool)
+	archiveWorker := backup.NewArchiveWorker(backupRepo, mbStore)
+	restoreSvc := backup.NewRestoreService(backupRepo, mbStore, scopingCfg)
+	capacitySvc := backup.NewCapacityService(backupRepo, "/")
+	sysBackupSvc := backup.NewSystemBackupService(backupRepo, mbStore, storageReg, capacitySvc, backupCfg)
+	importSvc := backup.NewImportService(backupRepo, mbStore, capacitySvc, sysBackupSvc)
+	recoverySvc := backup.NewRecoveryService(backupRepo, mbStore, capacitySvc, sysBackupSvc, backupCfg)
+	recoveryTargetStore, recoveryStoreErr := newRecoveryTargetStorage(backupCfg)
+	if recoveryStoreErr != nil {
+		slog.Warn("dedicated recovery object-store client is unavailable; recovery preflight will fail closed", "error", recoveryStoreErr)
+	}
+	recoverySvc.SetTargetStorage(recoveryTargetStore)
+	backupH := backup.NewHandler(backupRepo, mbStore, archiveWorker, restoreSvc, capacitySvc, sysBackupSvc, importSvc, recoverySvc, scopingCfg)
+	tenantBkpSvc := backup.NewTenantBackupService(backupRepo, mbStore, backupCfg)
+	explorerSvc := backup.NewHistoricalExplorerService(backupRepo, mbStore, tenantBkpSvc, sysBackupSvc)
+	tenantRestoreSvc := backup.NewTenantRestoreService(backupRepo, mbStore, tenantBkpSvc)
+	tenantRestoreSvc.SetExplorerService(explorerSvc)
+	backupH.SetTenantServices(tenantBkpSvc, tenantRestoreSvc)
+	backupH.SetExplorerService(explorerSvc)
+
+	// RT-scoped + SuperAdmin Backup & File Archive routes (strict position permission: Ketua RT & SuperAdmin only)
+	r.Group(func(r chi.Router) {
+		r.Use(auth.RequireAuth)
+
+		r.With(auth.RequireStrictPermission(pool, "backup.overview.read")).Get("/api/v1/backup/overview", backupH.GetOverview)
+		r.With(auth.RequireStrictPermission(pool, "backup.overview.read")).Get("/api/v1/backup/retention/config", backupH.GetRetentionConfig)
+		r.With(auth.RequireStrictPermission(pool, "backup.overview.read")).Get("/api/v1/backup/storage/archive-settings", backupH.GetArchiveStorageSettings)
+
+		// Tenant Backup & Independent RT Restore routes (RBAC enforced strictly inside handler: active Ketua RT own RT only; SuperAdmin explicit RT)
+		r.Get("/api/v1/backup/tenants/rts", backupH.ListTenantBackupRTs)
+		r.Get("/api/v1/backup/tenants", backupH.ListTenantBackups)
+		r.Post("/api/v1/backup/tenants", backupH.CreateTenantBackup)
+		r.Get("/api/v1/backup/tenants/restores", backupH.ListTenantRestoreJournals)
+		r.Get("/api/v1/backup/tenants/restores/{journalId}", backupH.GetTenantRestoreJournal)
+		r.Post("/api/v1/backup/tenants/restores/{journalId}/retry", backupH.RetryTenantRestore)
+		r.Get("/api/v1/backup/tenants/{backupId}", backupH.GetTenantBackupDetail)
+		r.Post("/api/v1/backup/tenants/{backupId}/verify", backupH.VerifyTenantBackup)
+		r.Post("/api/v1/backup/tenants/{backupId}/restore", backupH.RequestTenantRestore)
+		r.Post("/api/v1/backup/tenants/{backupId}/archive", backupH.ArchiveTenantBackup)
+
+		// Read-Only Historical Backup Explorer routes (strictly RBAC & ownership enforced; never touches operational data)
+		r.Get("/api/v1/backup/explorer/snapshots", backupH.ListExplorerSnapshots)
+		r.Get("/api/v1/backup/explorer/snapshots/{snapshotId}", backupH.GetExplorerSnapshot)
+		r.Get("/api/v1/backup/explorer/snapshots/{snapshotId}/tables/{tableName}", backupH.GetExplorerTableRecords)
+		r.Get("/api/v1/backup/explorer/snapshots/{snapshotId}/objects", backupH.ListExplorerObjects)
+		r.Get("/api/v1/backup/explorer/snapshots/{snapshotId}/objects/{objectId}/preview", backupH.StreamExplorerObject(false))
+		r.Get("/api/v1/backup/explorer/snapshots/{snapshotId}/objects/{objectId}/download", backupH.StreamExplorerObject(true))
+
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/retention/eligible-preview", backupH.PreviewEligibleFiles)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/tree", backupH.GetArchiveTree)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives", backupH.ListArchives)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/{archiveId}", backupH.GetArchiveDetail)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/{archiveId}/content", backupH.StreamArchiveContent(false))
+
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.restore")).Post("/api/v1/backup/archives/restores", backupH.CreateRestoreSession)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/restores", backupH.ListRestoreSessions)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/restores/{sessionId}", backupH.GetRestoreSession)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.restore")).Delete("/api/v1/backup/archives/restores/{sessionId}", backupH.RevokeRestoreSession)
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/restores/{sessionId}/items/{itemId}/preview", backupH.StreamRestoredItem(false))
+		r.With(auth.RequireStrictPermission(pool, "backup.archive.read")).Get("/api/v1/backup/archives/restores/{sessionId}/items/{itemId}/download", backupH.StreamRestoredItem(true))
+
+		r.With(auth.RequireStrictPermission(pool, "backup.activity.read")).Get("/api/v1/backup/activity-logs", backupH.ListActivityLogs)
+	})
+
+	// SuperAdmin-exclusive routes: Global Retention Management, System Backup, Import for Browsing, & Recovery Preflight
+	r.Group(func(r chi.Router) {
+		r.Use(auth.RequireAuth)
+		r.Use(auth.RequireSystemRole(auth.SystemRoleSuperAdmin))
+		r.Use(backupH.RequireFullTenantScope)
+
+		r.Put("/api/v1/backup/retention/config", backupH.UpdateRetentionConfig)
+		r.Post("/api/v1/backup/retention/jobs", backupH.TriggerArchiveJob)
+		r.Get("/api/v1/backup/retention/jobs", backupH.ListArchiveJobs)
+		r.Get("/api/v1/backup/retention/jobs/{jobId}", backupH.GetArchiveJob)
+
+		r.Get("/api/v1/backup/system/config", backupH.GetSystemBackupConfig)
+		r.Put("/api/v1/backup/system/config", backupH.UpdateSystemBackupConfig)
+		r.Get("/api/v1/backup/system/backups", backupH.ListSystemBackups)
+		r.Post("/api/v1/backup/system/backups", backupH.CreateSystemBackup)
+		r.Get("/api/v1/backup/system/backups/{backupId}", backupH.GetSystemBackupDetail)
+		r.Post("/api/v1/backup/system/backups/{backupId}/verify", backupH.VerifySystemBackup)
+		r.Get("/api/v1/backup/system/backups/{backupId}/download", backupH.DownloadSystemBackup)
+		r.Delete("/api/v1/backup/system/backups/{backupId}", backupH.DeleteSystemBackup)
+		r.Get("/api/v1/backup/system/backups/{backupId}/browse/summary", backupH.BrowseBackupSummary)
+		r.Get("/api/v1/backup/system/backups/{backupId}/browse/objects", backupH.BrowseBackupObjects)
+		r.Post("/api/v1/backup/system/backups/{backupId}/restore-explorer", backupH.RestoreSystemBackupToExplorer)
+
+		r.Get("/api/v1/backup/system/imports/sessions", backupH.ListImportSessions)
+		r.Post("/api/v1/backup/system/imports/sessions", backupH.InitImportSession)
+		r.Get("/api/v1/backup/system/imports/sessions/{uploadId}", backupH.GetImportSession)
+		r.Put("/api/v1/backup/system/imports/sessions/{uploadId}/chunks/{partNumber}", backupH.UploadImportChunk)
+		r.Post("/api/v1/backup/system/imports/sessions/{uploadId}/complete", backupH.CompleteImportSession)
+		r.Post("/api/v1/backup/system/imports/sessions/{uploadId}/resolve-conflict", backupH.ResolveImportConflict)
+		r.Delete("/api/v1/backup/system/imports/sessions/{uploadId}", backupH.AbortImportSession)
+
+		r.Post("/api/v1/backup/system/recovery/preflight", backupH.RecoveryPreflight)
+		r.Delete("/api/v1/backup/system/recovery/plans/{planId}", backupH.RevokeRecoveryPreflight)
+		r.Get("/api/v1/backup/tenants/ownership-registry", backupH.GetTenantOwnershipRegistry)
+	})
+
 	return r
+}
+
+func newRecoveryTargetStorage(cfg config.Config) (storage.MultiBucketService, error) {
+	if cfg.RecoveryRustFSEndpoint == "" || cfg.RecoveryRustFSAccessKey == "" ||
+		cfg.RecoveryRustFSSecretKey == "" || cfg.RecoveryTargetActiveBucket == "" ||
+		cfg.RecoveryTargetArchiveBucket == "" {
+		return nil, fmt.Errorf("dedicated recovery RustFS credentials and target buckets are not configured")
+	}
+	if cfg.RecoveryRustFSAccessKey == cfg.RustFSAccessKey ||
+		cfg.RecoveryRustFSSecretKey == cfg.RustFSSecretKey {
+		return nil, fmt.Errorf("recovery RustFS credentials must be distinct from live credentials")
+	}
+	return storage.NewS3Storage(storage.S3Config{
+		Endpoint:          cfg.RecoveryRustFSEndpoint,
+		AccessKeyID:       cfg.RecoveryRustFSAccessKey,
+		SecretAccessKey:   cfg.RecoveryRustFSSecretKey,
+		BucketName:        cfg.RecoveryTargetActiveBucket,
+		ArchiveBucketName: cfg.RecoveryTargetArchiveBucket,
+		BackupBucketName:  "recovery-unused",
+		UseSSL:            cfg.RecoveryRustFSUseSSL,
+	})
 }
 
 // slogLevel translates APP_ENV into a slog Level.
@@ -1495,4 +1721,220 @@ func (a activityNotifierAdapter) NotifyActivityEvent(ctx context.Context, p comm
 
 func (a activityNotifierAdapter) CancelActivityPendingSchedules(ctx context.Context, rtID, activityID string) error {
 	return a.svc.CancelActivityPendingSchedules(ctx, rtID, activityID)
+}
+
+func runBackfillStorageMetadata() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	ctx := context.Background()
+	pool, err := database.NewPool(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
+	}
+	defer pool.Close()
+
+	s3Storage, err := storage.NewS3Storage(storage.S3Config{
+		Endpoint:          cfg.RustFSEndpoint,
+		AccessKeyID:       cfg.RustFSAccessKey,
+		SecretAccessKey:   cfg.RustFSSecretKey,
+		BucketName:        cfg.RustFSBucket,
+		ArchiveBucketName: cfg.RustFSArchiveBucket,
+		BackupBucketName:  cfg.RustFSBackupBucket,
+		UseSSL:            cfg.RustFSUseSSL,
+	})
+	if err != nil {
+		return fmt.Errorf("init storage: %w", err)
+	}
+	reg := storage.NewRegistry(pool)
+	stats, err := reg.BackfillExistingMetadata(ctx, s3Storage)
+	if err != nil {
+		return err
+	}
+	slog.Info("backfill storage metadata finished",
+		"scanned", stats.Scanned,
+		"inserted", stats.Inserted,
+		"missing", stats.Missing,
+		"errors", stats.Errors,
+	)
+	return nil
+}
+
+func runBackupWorker() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
+		Level: slogLevel(cfg.AppEnv),
+	})))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	go func() {
+		<-quit
+		slog.Info("backup-worker shutdown signal received")
+		cancel()
+	}()
+
+	pool, err := database.NewPool(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
+	}
+	defer pool.Close()
+
+	s3Storage, err := storage.NewS3Storage(storage.S3Config{
+		Endpoint:          cfg.RustFSEndpoint,
+		AccessKeyID:       cfg.RustFSAccessKey,
+		SecretAccessKey:   cfg.RustFSSecretKey,
+		BucketName:        cfg.RustFSBucket,
+		ArchiveBucketName: cfg.RustFSArchiveBucket,
+		BackupBucketName:  cfg.RustFSBackupBucket,
+		UseSSL:            cfg.RustFSUseSSL,
+	})
+	if err != nil {
+		return fmt.Errorf("init storage: %w", err)
+	}
+	if err := s3Storage.InitAllBuckets(ctx); err != nil {
+		return fmt.Errorf("init buckets: %w", err)
+	}
+	reg := storage.NewRegistry(pool)
+	s3Storage.SetRegistry(reg)
+
+	repo := backup.NewRepository(pool)
+	archW := backup.NewArchiveWorker(repo, s3Storage)
+	capSvc := backup.NewCapacityService(repo, "/")
+	sysBkp := backup.NewSystemBackupService(repo, s3Storage, reg, capSvc, cfg)
+	impSvc := backup.NewImportService(repo, s3Storage, capSvc, sysBkp)
+	tenantBkp := backup.NewTenantBackupService(repo, s3Storage, cfg)
+	explorerSvc := backup.NewHistoricalExplorerService(repo, s3Storage, tenantBkp, sysBkp)
+	tenantRestore := backup.NewTenantRestoreService(repo, s3Storage, tenantBkp)
+	tenantRestore.SetExplorerService(explorerSvc)
+	worker := backup.NewWorker(repo, archW, sysBkp, impSvc)
+	worker.SetTenantServices(tenantBkp, tenantRestore)
+	worker.SetExplorerService(explorerSvc)
+
+	return worker.Run(ctx)
+}
+
+func runCLIRestore(args []string) error {
+	var backupCode, planID, actorID, targetDB, targetActive, targetArchive string
+	readTokenFromStdin := false
+	seen := make(map[string]bool)
+	for _, a := range args {
+		flag := ""
+		switch {
+		case strings.HasPrefix(a, "--restore-backup="):
+			flag = "--restore-backup"
+			backupCode = strings.TrimPrefix(a, "--restore-backup=")
+		case strings.HasPrefix(a, "--recovery-plan-id="):
+			flag = "--recovery-plan-id"
+			planID = strings.TrimPrefix(a, "--recovery-plan-id=")
+		case strings.HasPrefix(a, "--recovery-actor-id="):
+			flag = "--recovery-actor-id"
+			actorID = strings.TrimPrefix(a, "--recovery-actor-id=")
+		case a == "--confirm-token-stdin":
+			flag = a
+			readTokenFromStdin = true
+		case strings.HasPrefix(a, "--target-db="):
+			flag = "--target-db"
+			targetDB = strings.TrimPrefix(a, "--target-db=")
+		case strings.HasPrefix(a, "--target-active-bucket="):
+			flag = "--target-active-bucket"
+			targetActive = strings.TrimPrefix(a, "--target-active-bucket=")
+		case strings.HasPrefix(a, "--target-archive-bucket="):
+			flag = "--target-archive-bucket"
+			targetArchive = strings.TrimPrefix(a, "--target-archive-bucket=")
+		default:
+			return fmt.Errorf("unknown recovery argument")
+		}
+		if seen[flag] {
+			return fmt.Errorf("duplicate recovery argument")
+		}
+		seen[flag] = true
+	}
+	if backupCode == "" || planID == "" || actorID == "" || targetDB == "" || targetActive == "" || targetArchive == "" || !readTokenFromStdin {
+		return fmt.Errorf("recovery requires backup, plan, actor, isolated targets, and --confirm-token-stdin")
+	}
+	fmt.Fprint(os.Stderr, "Recovery confirmation token: ")
+	scanner := bufio.NewScanner(os.Stdin)
+	if !scanner.Scan() {
+		if err := scanner.Err(); err != nil {
+			return fmt.Errorf("read recovery confirmation token: %w", err)
+		}
+		return fmt.Errorf("read recovery confirmation token: stdin closed")
+	}
+	token := strings.TrimSpace(scanner.Text())
+	if token == "" {
+		return fmt.Errorf("recovery confirmation token is required")
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("load config: %w", err)
+	}
+	ctx := context.Background()
+	pool, err := database.NewPool(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("database connection: %w", err)
+	}
+	defer pool.Close()
+
+	s3Storage, err := storage.NewS3Storage(storage.S3Config{
+		Endpoint:          cfg.RustFSEndpoint,
+		AccessKeyID:       cfg.RustFSAccessKey,
+		SecretAccessKey:   cfg.RustFSSecretKey,
+		BucketName:        cfg.RustFSBucket,
+		ArchiveBucketName: cfg.RustFSArchiveBucket,
+		BackupBucketName:  cfg.RustFSBackupBucket,
+		UseSSL:            cfg.RustFSUseSSL,
+	})
+	if err != nil {
+		return fmt.Errorf("init storage: %w", err)
+	}
+	reg := storage.NewRegistry(pool)
+	repo := backup.NewRepository(pool)
+	capSvc := backup.NewCapacityService(repo, "/")
+	sysBkp := backup.NewSystemBackupService(repo, s3Storage, reg, capSvc, cfg)
+	recSvc := backup.NewRecoveryService(repo, s3Storage, capSvc, sysBkp, cfg)
+	recoveryTargetStore, err := newRecoveryTargetStorage(cfg)
+	if err != nil {
+		return fmt.Errorf("initialize dedicated recovery object-store client: %w", err)
+	}
+	recSvc.SetTargetStorage(recoveryTargetStore)
+	recoveryLock, err := recSvc.AcquireRecoveryExecutionLock(ctx)
+	if err != nil {
+		return fmt.Errorf("acquire recovery execution lock: %w", err)
+	}
+	defer func() {
+		_, _ = recoveryLock.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, backup.AdvisoryLockSystemRecovery)
+		_ = recoveryLock.Close()
+	}()
+	if err := recSvc.ReconcileInterruptedExecutionsLocked(ctx); err != nil {
+		return err
+	}
+	return recSvc.ExecuteIsolatedRestore(ctx, backupCode, planID, actorID, token, backup.RecoveryTarget{
+		DBName: targetDB, ActiveBucket: targetActive, ArchiveBucket: targetArchive,
+	})
+}
+
+func hasCLIFlag(args []string, flag string) bool {
+	for _, arg := range args {
+		if arg == flag {
+			return true
+		}
+	}
+	return false
+}
+
+func hasCLIFlagPrefix(args []string, prefix string) bool {
+	for _, arg := range args {
+		if strings.HasPrefix(arg, prefix) {
+			return true
+		}
+	}
+	return false
 }

@@ -14,7 +14,7 @@ export interface NotificationImageProps {
   compact?: boolean
 }
 
-type ErrorKind = 'unauthorized' | 'forbidden' | 'failed'
+type ErrorKind = 'unauthorized' | 'forbidden' | 'archived' | 'failed'
 
 interface ImageErrorState {
   kind: ErrorKind
@@ -32,6 +32,9 @@ function classifyImageError(err: unknown): ImageErrorState {
     }
     if (err.status === 403 || err.code === 'forbidden') {
       return { kind: 'forbidden', message: 'Akses gambar ditolak' }
+    }
+    if (err.status === 410 || err.code === 'file_archived') {
+      return { kind: 'archived', message: 'File telah dipindahkan ke Arsip Permanen (lihat via Backup Explorer)' }
     }
   }
   return { kind: 'failed', message: 'Gagal memuat gambar' }
@@ -151,7 +154,7 @@ export function NotificationImage({
   }
 
   if (error || !resolvedUrl) {
-    const canRetry = error?.kind !== 'forbidden'
+    const canRetry = error?.kind !== 'forbidden' && error?.kind !== 'archived'
     return (
       <div
         role="alert"

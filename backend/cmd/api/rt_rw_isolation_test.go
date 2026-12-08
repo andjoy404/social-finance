@@ -43,7 +43,7 @@ func setupRtRwIsoRouter(t *testing.T, rwIDs []string) (*database.Pool, http.Hand
 		},
 		RWIDs: rwIDs,
 	}
-	router := buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	router := buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 	return pool, router
 }
 

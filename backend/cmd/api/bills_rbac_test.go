@@ -113,16 +113,33 @@ func getOrCreateTestDue(t *testing.T, pool *database.Pool, rtID string) string {
 	return dueID
 }
 
+// ensureRT003 returns an active RT '003' ID, creating one if the fresh disposable DB does not yet have it.
+func ensureRT003(t *testing.T, pool *database.Pool) string {
+	t.Helper()
+	ctx := context.Background()
+	var rtID string
+	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
+	if err == nil {
+		return rtID
+	}
+	err = pool.Raw().QueryRowContext(ctx, `
+		INSERT INTO rts (id, name, rw, rt, address, head_name, is_active)
+		VALUES (gen_random_uuid(), 'RT 003 RBAC Test', '016', '003', 'Jl. Test 003', 'Ketua 003', true)
+		RETURNING id
+	`).Scan(&rtID)
+	if err != nil {
+		t.Fatalf("ensure rt 003: %v", err)
+	}
+	return rtID
+}
+
 // Scenario 1: Ketua RT dengan finance.read dan RT yang valid bisa melihat List Iuran Warga
 func TestRBAC_KetuaRTCanViewAllBillsInRT(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rtID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	rtID := ensureRT003(t, pool)
 
 	var dueID string
 	err = pool.Raw().QueryRowContext(ctx, `
@@ -222,11 +239,8 @@ func TestRBAC_BendaharaRTCanViewAllBillsInRT(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rtID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	rtID := ensureRT003(t, pool)
 
 	dueID := getOrCreateTestDue(t, pool, rtID)
 	bill1, _, _ := createTestBillForRT(t, pool, rtID, dueID, fmt.Sprintf("B%d", time.Now().UnixNano()%1000), "Warga D", "50000.00")
@@ -291,11 +305,8 @@ func TestRBAC_WargaBiasaCannotViewAllBillsInRT(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rtID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	rtID := ensureRT003(t, pool)
 
 	dueID := getOrCreateTestDue(t, pool, rtID)
 
@@ -428,11 +439,9 @@ func TestRBAC_PengurusOtherRTCannotReadOtherRTBills(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rt003ID, rt002ID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rt003ID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	var rt002ID string
+	rt003ID := ensureRT003(t, pool)
 	err = pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '002' AND is_active = true LIMIT 1`).Scan(&rt002ID)
 	if err != nil {
 		t.Fatalf("get rt 002: %v", err)
@@ -500,11 +509,8 @@ func TestRBAC_PositionWithoutFinanceReadDenied(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rtID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	rtID := ensureRT003(t, pool)
 
 	// Create user with jabatan=keamanan (keamanan has NO finance.read permission)
 	var secUser, secMID string
@@ -543,11 +549,8 @@ func TestRBAC_FinanceReadCannotApproveWithoutFinanceApprove(t *testing.T) {
 	pool, router := setupRouterTest(t)
 	ctx := context.Background()
 
-	var rtID string
-	err := pool.Raw().QueryRowContext(ctx, `SELECT id FROM rts WHERE rt = '003' AND is_active = true LIMIT 1`).Scan(&rtID)
-	if err != nil {
-		t.Fatalf("get rt 003: %v", err)
-	}
+	var err error
+	rtID := ensureRT003(t, pool)
 
 	dueID := getOrCreateTestDue(t, pool, rtID)
 	billID, _, _ := createTestBillForRT(t, pool, rtID, dueID, fmt.Sprintf("Y%d", time.Now().UnixNano()%1000), "Warga Approve Test", "50000.00")
