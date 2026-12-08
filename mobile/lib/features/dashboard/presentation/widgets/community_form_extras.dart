@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
@@ -133,7 +135,244 @@ class _ExpandableDescriptionFieldState
   }
 }
 
-/// Optional GPS coordinate picker reusing [GpsLocationService] (Absensi GPS).
+/// Interactive OpenStreetMap (`flutter_map`) picker for choosing a single
+/// coordinate point manually without requiring GPS permission.
+class CommunityVisualMapPicker extends StatefulWidget {
+  final double? latitude;
+  final double? longitude;
+  final void Function(double lat, double lng) onSelectPoint;
+  final double height;
+  final TileProvider? tileProvider;
+  final bool initialTileError;
+
+  const CommunityVisualMapPicker({
+    super.key,
+    required this.latitude,
+    required this.longitude,
+    required this.onSelectPoint,
+    this.height = 220,
+    this.tileProvider,
+    this.initialTileError = false,
+  });
+
+  @override
+  State<CommunityVisualMapPicker> createState() =>
+      _CommunityVisualMapPickerState();
+}
+
+class _CommunityVisualMapPickerState extends State<CommunityVisualMapPicker> {
+  static const LatLng _defaultCenter = LatLng(-6.2088, 106.8456);
+  static const double _defaultZoom = 12.0;
+  static const double _selectedZoom = 16.5;
+
+  late final MapController _mapController;
+  bool _mapReady = false;
+  late bool _tileLoadError;
+
+  @override
+  void initState() {
+    super.initState();
+    _mapController = MapController();
+    _tileLoadError = widget.initialTileError;
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityVisualMapPicker oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialTileError != oldWidget.initialTileError) {
+      _tileLoadError = widget.initialTileError;
+    }
+    if (_mapReady &&
+        _hasPoint &&
+        (oldWidget.latitude != widget.latitude ||
+            oldWidget.longitude != widget.longitude)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_mapReady || !_hasPoint) return;
+        try {
+          final currentZoom = _mapController.camera.zoom;
+          final targetZoom =
+              currentZoom < _selectedZoom ? _selectedZoom : currentZoom;
+          _mapController.move(
+            LatLng(widget.latitude!, widget.longitude!),
+            targetZoom,
+          );
+        } catch (_) {
+          // Ignore if controller detached mid-dispose.
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  bool get _hasPoint =>
+      isValidCommunityCoordinate(widget.latitude, widget.longitude);
+
+  void _handleTap(LatLng point) {
+    if (!isValidCommunityCoordinate(point.latitude, point.longitude)) return;
+    final lat = double.parse(point.latitude.toStringAsFixed(6));
+    final lng = double.parse(point.longitude.toStringAsFixed(6));
+    widget.onSelectPoint(lat, lng);
+  }
+
+  void _adjustZoom(double delta) {
+    if (!_mapReady) return;
+    try {
+      final cam = _mapController.camera;
+      final nextZoom = (cam.zoom + delta).clamp(3.0, 19.0);
+      _mapController.move(cam.center, nextZoom);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final selectedPoint =
+        _hasPoint ? LatLng(widget.latitude!, widget.longitude!) : null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          _hasPoint
+              ? 'Ketuk titik lain di peta untuk memindahkan pin lokasi.'
+              : 'Belum ada titik terpilih. Ketuk peta untuk menentukan lokasi secara manual atau tekan Ambil Lokasi Saat Ini.',
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 6),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+          child: Container(
+            key: const Key('community-visual-map-picker'),
+            height: widget.height,
+            decoration: BoxDecoration(
+              border: Border.all(
+                color: theme.dividerColor.withValues(alpha: 0.5),
+              ),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              color: theme.colorScheme.surface,
+            ),
+            child: Stack(
+              children: [
+                FlutterMap(
+                  mapController: _mapController,
+                  options: MapOptions(
+                    initialCenter: selectedPoint ?? _defaultCenter,
+                    initialZoom: _hasPoint ? _selectedZoom : _defaultZoom,
+                    minZoom: 3.0,
+                    maxZoom: 19.0,
+                    onMapReady: () {
+                      if (mounted) {
+                        setState(() => _mapReady = true);
+                      }
+                    },
+                    onTap: (_, point) => _handleTap(point),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate:
+                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.socialfinance.app',
+                      tileProvider: widget.tileProvider,
+                      errorTileCallback: (tile, error, stackTrace) {
+                        if (mounted && !_tileLoadError) {
+                          setState(() => _tileLoadError = true);
+                        }
+                      },
+                    ),
+                    if (selectedPoint != null)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: selectedPoint,
+                            width: 40,
+                            height: 40,
+                            alignment: Alignment.topCenter,
+                            child: const Icon(
+                              Icons.location_pin,
+                              key: Key('community-map-selected-marker'),
+                              color: AppColors.accent,
+                              size: 40,
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+                Positioned(
+                  right: 8,
+                  bottom: 8,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Material(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                        elevation: 1,
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          onTap: () => _adjustZoom(1.0),
+                          borderRadius: BorderRadius.circular(6),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Icon(Icons.add, size: 18),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Material(
+                        color: theme.colorScheme.surface.withValues(alpha: 0.9),
+                        elevation: 1,
+                        borderRadius: BorderRadius.circular(6),
+                        child: InkWell(
+                          onTap: () => _adjustZoom(-1.0),
+                          borderRadius: BorderRadius.circular(6),
+                          child: const Padding(
+                            padding: EdgeInsets.all(6),
+                            child: Icon(Icons.remove, size: 18),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_tileLoadError) ...[
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Icon(
+                Icons.info_outline,
+                size: 14,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  'Sebagian tampilan peta gagal dimuat. Anda tetap dapat mengetuk peta atau menggunakan tombol Ambil Lokasi Saat Ini.',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Optional GPS coordinate picker reusing [GpsLocationService] (Absensi GPS)
+/// alongside [CommunityVisualMapPicker] for manual point selection.
 /// Strictly no radius, range, or geofence checks; never auto-fetches on init.
 class CommunityGpsLocationPicker extends StatefulWidget {
   final double? latitude;
@@ -142,6 +381,7 @@ class CommunityGpsLocationPicker extends StatefulWidget {
   final void Function(double? lat, double? lng, String? address) onChanged;
   final GpsLocationService? gpsService;
   final Future<bool> Function(String url)? onOpenUrl;
+  final TileProvider? tileProvider;
 
   const CommunityGpsLocationPicker({
     super.key,
@@ -151,6 +391,7 @@ class CommunityGpsLocationPicker extends StatefulWidget {
     required this.onChanged,
     this.gpsService,
     this.onOpenUrl,
+    this.tileProvider,
   });
 
   @override
@@ -228,6 +469,19 @@ class _CommunityGpsLocationPickerState
         _errorMessage = 'Gagal mengambil lokasi GPS. Silakan coba lagi.';
       });
     }
+  }
+
+  void _handleManualMapSelect(double lat, double lng) {
+    setState(() {
+      _errorMessage = null;
+      _failureKind = null;
+      _statusMessage = 'Titik lokasi dipilih melalui peta.';
+    });
+    widget.onChanged(
+      lat,
+      lng,
+      _addressCtrl.text.trim().isEmpty ? null : _addressCtrl.text.trim(),
+    );
   }
 
   void _clearLocation() {
@@ -371,6 +625,13 @@ class _CommunityGpsLocationPickerState
               ),
             ),
           ],
+          const SizedBox(height: 10),
+          CommunityVisualMapPicker(
+            latitude: _hasCoordinates ? widget.latitude : null,
+            longitude: _hasCoordinates ? widget.longitude : null,
+            onSelectPoint: _handleManualMapSelect,
+            tileProvider: widget.tileProvider,
+          ),
           if (_hasCoordinates) ...[
             const SizedBox(height: 10),
             Container(

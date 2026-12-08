@@ -12,6 +12,7 @@ import {
   PlusOutlined,
 } from '@ant-design/icons'
 import type { CommunityAdditionalLink } from '@/app/api'
+import { VisualLocationMapPicker } from '@/components/VisualLocationMapPicker'
 
 function isValidCoordinate(lat: number, lon: number): boolean {
   return (
@@ -230,6 +231,16 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
     )
   }
 
+  const handleManualMapSelect = (lat: number, lng: number) => {
+    setErrorMsg(null)
+    setStatusMsg('Titik lokasi dipilih melalui peta.')
+    onChange({
+      latitude: lat,
+      longitude: lng,
+      address: value.address,
+    })
+  }
+
   const handleClear = () => {
     setErrorMsg(null)
     setStatusMsg(null)
@@ -314,6 +325,12 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
           <span>{errorMsg}</span>
         </div>
       )}
+
+      <VisualLocationMapPicker
+        latitude={hasCoordinates ? value.latitude : null}
+        longitude={hasCoordinates ? value.longitude : null}
+        onSelectPoint={handleManualMapSelect}
+      />
 
       {hasCoordinates && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

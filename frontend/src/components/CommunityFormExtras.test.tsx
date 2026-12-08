@@ -8,6 +8,71 @@ import {
 } from '@/components/CommunityFormExtras'
 import * as api from '@/app/api'
 
+const leafletState = vi.hoisted(() => ({
+  clickHandlers: [] as Array<(e: { latlng: { lat: number; lng: number } }) => void>,
+  dragEndHandlers: [] as Array<() => void>,
+  markerLatLng: { lat: 0, lng: 0 },
+  setViewCalls: [] as Array<[number, number]>,
+  markerRemoved: 0,
+}))
+
+vi.mock('leaflet', () => {
+  const createMarker = (latlng: [number, number]) => {
+    leafletState.markerLatLng = { lat: latlng[0], lng: latlng[1] }
+    const marker = {
+      on: vi.fn((event: string, cb: () => void) => {
+        if (event === 'dragend') leafletState.dragEndHandlers.push(cb)
+        return marker
+      }),
+      addTo: vi.fn(() => marker),
+      setLatLng: vi.fn((next: [number, number]) => {
+        leafletState.markerLatLng = { lat: next[0], lng: next[1] }
+        return marker
+      }),
+      getLatLng: vi.fn(() => leafletState.markerLatLng),
+      remove: vi.fn(() => {
+        leafletState.markerRemoved++
+      }),
+    }
+    return marker
+  }
+  const createMap = () => {
+    let zoom = 12
+    const map = {
+      on: vi.fn((event: string, cb: (e: { latlng: { lat: number; lng: number } }) => void) => {
+        if (event === 'click') leafletState.clickHandlers.push(cb)
+        return map
+      }),
+      setView: vi.fn((center: [number, number], z: number) => {
+        zoom = z
+        leafletState.setViewCalls.push(center)
+        return map
+      }),
+      getZoom: vi.fn(() => zoom),
+      invalidateSize: vi.fn(),
+      remove: vi.fn(),
+    }
+    return map
+  }
+  const createTileLayer = () => {
+    const layer = {
+      on: vi.fn(() => layer),
+      addTo: vi.fn(() => layer),
+    }
+    return layer
+  }
+  return {
+    default: {
+      map: vi.fn(createMap),
+      tileLayer: vi.fn(createTileLayer),
+      marker: vi.fn(createMarker),
+      divIcon: vi.fn(() => ({})),
+    },
+  }
+})
+
+vi.mock('leaflet/dist/leaflet.css', () => ({}))
+
 vi.mock('@/components/BannerStyleEditor', () => ({
   BannerStyleEditor: () => <div data-testid="banner-style-editor" />,
   computeNeonGradient: () => ({ from: '#00F0FF', to: '#1A0B2E', angle: 135, glow: true }),
@@ -16,6 +81,10 @@ vi.mock('@/components/BannerStyleEditor', () => ({
 describe('Community Enhancements — Web Forms & Display', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
+    leafletState.clickHandlers = []
+    leafletState.dragEndHandlers = []
+    leafletState.setViewCalls = []
+    leafletState.markerRemoved = 0
     vi.spyOn(api, 'getSessionPair').mockReturnValue({
       accessToken: 'test-token',
       refreshToken: 'test-refresh',
@@ -228,5 +297,58 @@ describe('Community Enhancements — Web Forms & Display', () => {
       'https://example.com/daftar',
     )
     expect(screen.queryByText('Unsafe')).not.toBeInTheDocument()
+  })
+
+  it('allows manual map click & marker drag selection without GPS permission and submits coordinates', async () => {
+    const createSpy = vi.spyOn(api, 'apiCreateActivity').mockResolvedValue({} as any)
+    const mockGeo = {
+      getCurrentPosition: vi.fn(),
+    }
+    Object.defineProperty(navigator, 'geolocation', { value: mockGeo, configurable: true })
+
+    render(<ActivityModal onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    const mapEl = screen.getByTestId('visual-map-picker')
+    expect(mapEl).toHaveAttribute('data-has-marker', 'false')
+    expect(screen.getByText(/Belum ada titik terpilih/i)).toBeInTheDocument()
+
+    // Click on map to pick point manually (no GPS permission requested)
+    expect(leafletState.clickHandlers.length).toBeGreaterThan(0)
+    leafletState.clickHandlers[leafletState.clickHandlers.length - 1]({
+      latlng: { lat: -6.175392, lng: 106.827153 },
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-has-marker', 'true')
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.175392')
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lng', '106.827153')
+      expect(screen.getByText('-6.175392')).toBeInTheDocument()
+      expect(screen.getByText('106.827153')).toBeInTheDocument()
+    })
+    expect(mockGeo.getCurrentPosition).not.toHaveBeenCalled()
+
+    // Drag marker to fine-tune position
+    leafletState.markerLatLng = { lat: -6.181234, lng: 106.831234 }
+    leafletState.dragEndHandlers[leafletState.dragEndHandlers.length - 1]()
+    await waitFor(() => {
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.181234')
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lng', '106.831234')
+    })
+
+    // Fill required fields and submit
+    fireEvent.change(screen.getByPlaceholderText(/Contoh: Kerja Bakti Lingkungan/i), {
+      target: { value: 'Rapat Warga Manual Pin' },
+    })
+    const startInput = document.querySelector('input[type="datetime-local"]') as HTMLInputElement
+    fireEvent.change(startInput, { target: { value: '2026-12-21T09:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kegiatan/i }))
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(1)
+    })
+    const sentPayload = createSpy.mock.calls[0][1] as any
+    expect(sentPayload.location_latitude).toBe(-6.181234)
+    expect(sentPayload.location_longitude).toBe(106.831234)
+    expect(mockGeo.getCurrentPosition).not.toHaveBeenCalled()
   })
 })

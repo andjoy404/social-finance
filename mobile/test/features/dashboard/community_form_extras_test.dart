@@ -1,9 +1,29 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 import 'package:social_finance/features/security/data/gps_location_service.dart';
+
+/// 1x1 transparent PNG for zero-network FlutterMap widget tests.
+final Uint8List _transparentPngBytes = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+  0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+  0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+  0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+  0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49,
+  0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+]);
+
+class _FakeTileProvider extends TileProvider {
+  @override
+  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) {
+    return MemoryImage(_transparentPngBytes);
+  }
+}
 
 class _FakeGpsService implements GpsLocationService {
   int callCount = 0;
@@ -178,6 +198,7 @@ void main() {
                   longitude: savedLng,
                   address: savedAddr,
                   gpsService: fakeGps,
+                  tileProvider: _FakeTileProvider(),
                   onChanged: (lat, lng, addr) {
                     setState(() {
                       savedLat = lat;
@@ -192,8 +213,10 @@ void main() {
         ),
       );
 
-      // Never auto-fetches on init
+      // Never auto-fetches on init; map renders with no marker yet
       expect(fakeGps.callCount, 0);
+      expect(find.byKey(const Key('community-visual-map-picker')), findsOneWidget);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsNothing);
 
       await tester.tap(find.text('Ambil Lokasi Saat Ini'));
       await tester.pumpAndSettle();
@@ -202,13 +225,88 @@ void main() {
       expect(find.text('Lokasi GPS berhasil diperoleh.'), findsOneWidget);
       expect(find.text('-6.208800'), findsOneWidget);
       expect(find.text('106.845600'), findsOneWidget);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
       expect(find.text('Hapus Lokasi'), findsOneWidget);
 
       await tester.tap(find.text('Hapus Lokasi'));
       await tester.pumpAndSettle();
       expect(savedLat, isNull);
       expect(savedLng, isNull);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsNothing);
       expect(find.text('Ambil Lokasi Saat Ini'), findsOneWidget);
+    });
+
+    testWidgets('manual map tap selects coordinates without requesting GPS permission and shows edit marker', (tester) async {
+      final fakeGps = _FakeGpsService();
+      double? savedLat;
+      double? savedLng;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: CommunityGpsLocationPicker(
+                  latitude: savedLat,
+                  longitude: savedLng,
+                  address: null,
+                  gpsService: fakeGps,
+                  tileProvider: _FakeTileProvider(),
+                  onChanged: (lat, lng, _) {
+                    setState(() {
+                      savedLat = lat;
+                      savedLng = lng;
+                    });
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final mapFinder = find.byKey(const Key('community-visual-map-picker'));
+      expect(mapFinder, findsOneWidget);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsNothing);
+
+      // Tap center of map to place marker manually (wait past double-tap arena timeout)
+      await tester.tap(find.byType(FlutterMap));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+
+      expect(fakeGps.callCount, 0);
+      expect(savedLat, isNotNull);
+      expect(savedLng, isNotNull);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
+      expect(find.text('Titik lokasi dipilih melalui peta.'), findsOneWidget);
+    });
+
+    testWidgets('edit mode displays initial saved coordinates marker on map', (tester) async {
+      final fakeGps = _FakeGpsService();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: CommunityGpsLocationPicker(
+                latitude: -6.175392,
+                longitude: 106.827153,
+                address: 'Monas',
+                gpsService: fakeGps,
+                tileProvider: _FakeTileProvider(),
+                onChanged: (_, _, _) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(fakeGps.callCount, 0);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
+      expect(find.text('-6.175392'), findsOneWidget);
+      expect(find.text('106.827153'), findsOneWidget);
     });
 
     testWidgets('handles GPS disabled & permission denied forever with settings action', (tester) async {
@@ -228,6 +326,7 @@ void main() {
                 longitude: null,
                 address: null,
                 gpsService: fakeGps,
+                tileProvider: _FakeTileProvider(),
                 onChanged: (_, _, _) {},
               ),
             ),
