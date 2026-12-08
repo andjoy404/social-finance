@@ -201,6 +201,54 @@ export function formatExecutionScheduleRange(
   return `${startText} – ${formatSingleWibDateTime(end)} WIB`
 }
 
+export const COMMUNITY_ICON_COLORS = {
+  schedule: '#FF9830', // Neon smooth orange — Waktu / Jadwal
+  endTime: '#F2495C', // Neon smooth red — Berakhir
+  location: '#22C55E', // Neon smooth green — Lokasi
+  contact: '#5794F2', // Neon smooth blue — Penyelenggara / Kontak
+  link: '#A970FF', // Neon smooth purple — Link
+} as const
+
+/**
+ * Official 4-color Google Maps pin icon (Red, Blue, Yellow, Green).
+ */
+export function GoogleMapsIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      data-testid="google-maps-icon"
+      style={{ display: 'inline-block', flexShrink: 0 }}
+    >
+      {/* Red top-left arc */}
+      <path
+        d="M12 2C8.69 2 5.95 4.35 5.21 7.47L9.35 10.95C9.83 9.75 10.83 8.9 12 8.9V2Z"
+        fill="#EA4335"
+      />
+      {/* Blue top-right arc */}
+      <path
+        d="M12 2V8.9C13.66 8.9 15 10.24 15 11.9C15 12.66 14.72 13.35 14.26 13.88L18.43 10.43C18.8 9.6 19 8.68 19 7.72C19 4.56 15.87 2 12 2Z"
+        fill="#4285F4"
+      />
+      {/* Yellow middle-left segment */}
+      <path
+        d="M5.21 7.47C5.07 8.05 5 8.66 5 9.28C5 11.6 5.95 13.71 7.47 15.27L10.2 12.96C9.5 12.42 9.05 11.71 9.35 10.95L5.21 7.47Z"
+        fill="#FBBC05"
+      />
+      {/* Green lower-right & tip */}
+      <path
+        d="M18.43 10.43L14.26 13.88C13.71 14.51 12.9 14.9 12 14.9C11.27 14.9 10.61 14.64 10.09 14.2L7.47 15.27C9.19 17.44 11.09 19.45 12 22C13.15 18.88 16.58 15.72 18.21 12.56C18.67 11.68 18.78 11.01 18.43 10.43Z"
+        fill="#34A853"
+      />
+      {/* Inner white dot */}
+      <circle cx="12" cy="9.5" r="2.6" fill="#FFFFFF" />
+    </svg>
+  )
+}
+
 export function CopyScheduleButton({
   startsAt,
   endsAt,
@@ -208,32 +256,43 @@ export function CopyScheduleButton({
   startsAt?: string | Date | null
   endsAt?: string | Date | null
 }) {
-  const [copied, setCopied] = useState(false)
+  const [status, setStatus] = useState<'idle' | 'copied' | 'empty'>('idle')
   const formatted = formatExecutionScheduleRange(startsAt, endsAt)
-  if (!formatted) return null
 
   const handleCopy = async () => {
+    if (!formatted) {
+      setStatus('empty')
+      window.setTimeout(() => setStatus('idle'), 2500)
+      return
+    }
     try {
       if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(formatted)
       }
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 2000)
+      setStatus('copied')
+      window.setTimeout(() => setStatus('idle'), 2000)
     } catch {
       // Clipboard may be unavailable in restricted contexts
     }
   }
 
   return (
-    <button
-      type="button"
-      className="sf-btn sf-btn-outline"
-      onClick={() => void handleCopy()}
-      style={{ fontSize: 12, padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
-    >
-      <CopyOutlined />
-      <span>{copied ? 'Jadwal berhasil disalin' : 'Copy Jadwal Kegiatan'}</span>
-    </button>
+    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <button
+        type="button"
+        className="sf-btn sf-btn-outline"
+        onClick={() => void handleCopy()}
+        style={{ fontSize: 12, padding: '5px 10px', display: 'inline-flex', alignItems: 'center', gap: 6 }}
+      >
+        <CopyOutlined />
+        <span>{status === 'copied' ? 'Jadwal berhasil disalin' : 'Copy Jadwal Kegiatan'}</span>
+      </button>
+      {status === 'empty' && (
+        <span role="status" style={{ fontSize: 12, color: COMMUNITY_ICON_COLORS.schedule }}>
+          Jadwal kegiatan belum diisi
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -1188,24 +1247,22 @@ export function CommunityLocationAndLinksDisplay({
   const mapsUrl = hasGps ? buildGoogleMapsCoordinateUrl(latitude!, longitude!) : ''
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* 2. Kontak Penyelenggara (borderless, blended with detail info) */}
       {validContacts.length > 0 && (
         <div
+          data-testid="community-detail-contacts-section"
           style={{
-            padding: 12,
-            borderRadius: 10,
-            border: '1px solid var(--sf-border)',
-            background: 'var(--sf-bg)',
             display: 'flex',
             flexDirection: 'column',
             gap: 8,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-            <UserOutlined style={{ color: 'var(--sf-accent)' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+            <UserOutlined style={{ color: COMMUNITY_ICON_COLORS.contact, fontSize: 15 }} />
             <span>Kontak Penyelenggara</span>
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 23 }}>
             {validContacts.map((contact, idx) => {
               const isEmail = contact.type === 'email'
               const copyKey = `contact-${idx}`
@@ -1219,10 +1276,7 @@ export function CommunityLocationAndLinksDisplay({
                     justifyContent: 'space-between',
                     gap: 8,
                     flexWrap: 'wrap',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--sf-border)',
-                    background: 'var(--sf-surface)',
+                    padding: '4px 0',
                   }}
                 >
                   <div style={{ minWidth: 0, flex: '1 1 180px' }}>
@@ -1243,7 +1297,11 @@ export function CommunityLocationAndLinksDisplay({
                         marginTop: 2,
                       }}
                     >
-                      {isEmail ? <MailOutlined /> : <PhoneOutlined />}
+                      {isEmail ? (
+                        <MailOutlined style={{ color: COMMUNITY_ICON_COLORS.contact }} />
+                      ) : (
+                        <PhoneOutlined style={{ color: COMMUNITY_ICON_COLORS.contact }} />
+                      )}
                       <span>{contact.value}</span>
                     </a>
                   </div>
@@ -1264,8 +1322,75 @@ export function CommunityLocationAndLinksDisplay({
         </div>
       )}
 
+      {/* 3. Link (borderless, renamed from Link Tambahan -> Link) */}
+      {validLinks.length > 0 && (
+        <div
+          data-testid="community-detail-links-section"
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+            <LinkOutlined style={{ color: COMMUNITY_ICON_COLORS.link, fontSize: 15 }} />
+            <span>Link</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 23 }}>
+            {validLinks.map((link, idx) => {
+              const copyKey = `link-${idx}`
+              return (
+                <div
+                  key={`${link.url}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '4px 0',
+                  }}
+                >
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color: 'var(--sf-accent)',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      wordBreak: 'break-word',
+                      flex: '1 1 180px',
+                    }}
+                  >
+                    <LinkOutlined style={{ color: COMMUNITY_ICON_COLORS.link }} />
+                    <span>{link.title}</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-outline"
+                    onClick={() => void handleCopy(copyKey, link.url)}
+                    aria-label={`Salin URL ${link.title}`}
+                    style={{ fontSize: 12, padding: '5px 9px' }}
+                  >
+                    <CopyOutlined />
+                    <span>{copiedKey === copyKey ? 'Berhasil disalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 4. Lokasi & Peta (always at the very bottom) */}
       {hasGps && (
         <div
+          data-testid="community-detail-location-section"
           style={{
             padding: 12,
             borderRadius: 10,
@@ -1276,8 +1401,8 @@ export function CommunityLocationAndLinksDisplay({
             gap: 8,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-            <EnvironmentOutlined style={{ color: 'var(--sf-accent)' }} />
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 600 }}>
+            <EnvironmentOutlined style={{ color: COMMUNITY_ICON_COLORS.location, fontSize: 15 }} />
             <span>Lokasi & Peta</span>
           </div>
           <VisualLocationMapPicker
@@ -1308,7 +1433,7 @@ export function CommunityLocationAndLinksDisplay({
                 textDecoration: 'none',
               }}
             >
-              <EnvironmentOutlined />
+              <GoogleMapsIcon size={16} />
               <span>Buka di Google Maps</span>
             </a>
             <button
@@ -1321,76 +1446,6 @@ export function CommunityLocationAndLinksDisplay({
               <CopyOutlined />
               <span>{copiedKey === 'maps-url' ? 'Berhasil disalin' : 'Salin Link Maps'}</span>
             </button>
-          </div>
-        </div>
-      )}
-
-      {validLinks.length > 0 && (
-        <div
-          style={{
-            padding: 12,
-            borderRadius: 10,
-            border: '1px solid var(--sf-border)',
-            background: 'var(--sf-bg)',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
-            <LinkOutlined style={{ color: 'var(--sf-accent)' }} />
-            <span>Link Tambahan</span>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {validLinks.map((link, idx) => {
-              const copyKey = `link-${idx}`
-              return (
-                <div
-                  key={`${link.url}-${idx}`}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    flexWrap: 'wrap',
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    border: '1px solid var(--sf-border)',
-                    background: 'var(--sf-surface)',
-                  }}
-                >
-                  <a
-                    href={link.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      color: 'var(--sf-accent)',
-                      fontSize: 13,
-                      fontWeight: 600,
-                      textDecoration: 'none',
-                      wordBreak: 'break-word',
-                      flex: '1 1 180px',
-                    }}
-                  >
-                    <LinkOutlined />
-                    <span>{link.title}</span>
-                  </a>
-                  <button
-                    type="button"
-                    className="sf-btn sf-btn-outline"
-                    onClick={() => void handleCopy(copyKey, link.url)}
-                    aria-label={`Salin URL ${link.title}`}
-                    style={{ fontSize: 12, padding: '5px 9px' }}
-                  >
-                    <CopyOutlined />
-                    <span>{copiedKey === copyKey ? 'Berhasil disalin' : 'Salin'}</span>
-                  </button>
-                </div>
-              )
-            })}
           </div>
         </div>
       )}

@@ -544,24 +544,77 @@ describe('Community Enhancements — Web Forms & Display', () => {
       expect(writeText).toHaveBeenCalledWith('20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB')
       expect(screen.getByText('Jadwal berhasil disalin')).toBeInTheDocument()
     })
+
+    // Empty schedule: does not copy empty text, displays informative feedback
+    writeText.mockClear()
+    const { unmount } = render(<CopyScheduleButton startsAt="" endsAt="" />)
+    const allCopyBtns = screen.getAllByRole('button', { name: /Copy Jadwal Kegiatan/i })
+    fireEvent.click(allCopyBtns[allCopyBtns.length - 1])
+    await waitFor(() => {
+      expect(screen.getByText('Jadwal kegiatan belum diisi')).toBeInTheDocument()
+    })
+    expect(writeText).not.toHaveBeenCalled()
+    unmount()
   })
 
-  it('validates and submits independent publish_starts_at and publish_ends_at in ActivityModal', async () => {
+  it('orders detail sections Kontak -> Link -> Lokasi & Peta at bottom with label Link and official Google Maps icon', () => {
+    render(
+      <CommunityLocationAndLinksDisplay
+        latitude={-6.2088}
+        longitude={106.8456}
+        address="Balai Warga RT 01"
+        contacts={[{ name: 'Ketua Panitia', type: 'phone', value: '081234567890' }]}
+        links={[{ title: 'Pendaftaran Peserta', url: 'https://example.com/daftar' }]}
+      />,
+    )
+
+    expect(screen.getByText('Link')).toBeInTheDocument()
+    expect(screen.queryByText('Link Tambahan')).not.toBeInTheDocument()
+    expect(screen.getByTestId('google-maps-icon')).toBeInTheDocument()
+
+    const contacts = screen.getByTestId('community-detail-contacts-section')
+    const links = screen.getByTestId('community-detail-links-section')
+    const location = screen.getByTestId('community-detail-location-section')
+
+    // Verify DOM order: Kontak < Link < Lokasi & Peta (bottom)
+    expect(contacts.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(links.compareDocumentPosition(location) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('validates and submits independent publish_starts_at and publish_ends_at in ActivityModal and copies live form schedule', async () => {
     const createSpy = vi.spyOn(api, 'apiCreateActivity').mockResolvedValue({} as any)
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
     render(<ActivityModal onClose={vi.fn()} onSuccess={vi.fn()} />)
 
     fireEvent.change(screen.getByPlaceholderText(/Contoh: Kerja Bakti Lingkungan/i), {
       target: { value: 'Kerja Bakti Terjadwal' },
     })
-    const startInput = document.querySelector('input[type="datetime-local"]') as HTMLInputElement
+    const dtInputs = document.querySelectorAll('input[type="datetime-local"]')
+    const startInput = dtInputs[0] as HTMLInputElement
+    const endInput = dtInputs[1] as HTMLInputElement
     fireEvent.change(startInput, { target: { value: '2027-01-20T09:00' } })
+    fireEvent.change(endInput, { target: { value: '2027-01-20T15:00' } })
 
     const pubStart = screen.getByLabelText(/Mulai Publikasi/i)
     const pubEnd = screen.getByLabelText(/Selesai Publikasi/i)
-
-    // Invalid range: end <= start
     fireEvent.change(pubStart, { target: { value: '2027-01-15T10:00' } })
     fireEvent.change(pubEnd, { target: { value: '2027-01-15T09:00' } })
+
+    // Copy Jadwal Kegiatan in form copies execution schedule (NOT publish schedule!)
+    fireEvent.click(screen.getByRole('button', { name: /Copy Jadwal Kegiatan/i }))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        formatExecutionScheduleRange('2027-01-20T09:00', '2027-01-20T15:00'),
+      )
+      expect(screen.getByText('Jadwal berhasil disalin')).toBeInTheDocument()
+    })
+
+    // Invalid range: end <= start
     fireEvent.click(screen.getByRole('button', { name: /Tambah Kegiatan/i }))
 
     await waitFor(() => {

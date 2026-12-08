@@ -699,6 +699,11 @@ class _AnnouncementFormScreenState
                   },
                   onClear: () => setState(() => _scheduledEnd = null),
                 ),
+                const SizedBox(height: 8),
+                CommunityCopyScheduleButton(
+                  startsAt: _scheduledStart,
+                  endsAt: _scheduledEnd,
+                ),
                 const SizedBox(height: AppSpacing.base),
 
                 Text(

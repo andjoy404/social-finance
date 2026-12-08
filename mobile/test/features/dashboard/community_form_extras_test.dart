@@ -681,17 +681,21 @@ void main() {
       );
     });
 
-    testWidgets('CommunityCopyScheduleButton copies execution range and shows feedback', (tester) async {
+    testWidgets('CommunityCopyScheduleButton copies execution range and shows feedback, and warns when empty', (tester) async {
       final copied = <String>[];
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CommunityCopyScheduleButton(
-              startsAt: DateTime.utc(2027, 1, 20, 2, 0),
-              endsAt: DateTime.utc(2027, 1, 20, 8, 0),
-              onCopyText: (value) async {
-                copied.add(value);
-              },
+            body: Column(
+              children: [
+                CommunityCopyScheduleButton(
+                  startsAt: DateTime.utc(2027, 1, 20, 2, 0),
+                  endsAt: DateTime.utc(2027, 1, 20, 8, 0),
+                  onCopyText: (value) async {
+                    copied.add(value);
+                  },
+                ),
+              ],
             ),
           ),
         ),
@@ -703,6 +707,75 @@ void main() {
 
       expect(copied, ['20 Januari 2027, 09.00 – 20 Januari 2027, 15.00 WIB']);
       expect(find.text('Jadwal berhasil disalin'), findsOneWidget);
+
+      // Empty schedule: must not copy empty text, shows informative feedback
+      copied.clear();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CommunityCopyScheduleButton(
+              startsAt: null,
+              endsAt: null,
+              onCopyText: (value) async {
+                copied.add(value);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('community-copy-schedule-btn')));
+      await tester.pumpAndSettle();
+
+      expect(copied, isEmpty);
+      expect(find.text('Jadwal kegiatan belum diisi'), findsOneWidget);
+    });
+
+    testWidgets('detail display orders Kontak -> Link -> Lokasi & Peta (bottom) with GoogleMapsPinIcon and label Link', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: CommunityLocationAndLinksDisplay(
+                latitude: -6.2088,
+                longitude: 106.8456,
+                address: 'Balai Warga',
+                tileProvider: _FakeTileProvider(),
+                contacts: const [
+                  CommunityOrganizerContact(
+                    name: 'Ketua Panitia',
+                    type: 'phone',
+                    value: '081234567890',
+                  ),
+                ],
+                links: const [
+                  CommunityAdditionalLink(
+                    title: 'Daftar',
+                    url: 'https://example.com/daftar',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Link'), findsOneWidget);
+      expect(find.text('Link Tambahan'), findsNothing);
+      expect(find.byKey(const Key('google-maps-pin-icon')), findsOneWidget);
+
+      final contactsY = tester
+          .getTopLeft(find.byKey(const Key('community-detail-contacts-section')))
+          .dy;
+      final linksY = tester
+          .getTopLeft(find.byKey(const Key('community-detail-links-section')))
+          .dy;
+      final locationY = tester
+          .getTopLeft(find.byKey(const Key('community-detail-location-section')))
+          .dy;
+
+      expect(contactsY, lessThan(linksY));
+      expect(linksY, lessThan(locationY));
     });
   });
 }

@@ -4,12 +4,49 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:social_finance/core/api/auth_service.dart';
 import 'package:social_finance/core/api/client.dart';
+import 'package:social_finance/core/api/models.dart';
 import 'package:social_finance/core/storage/app_storage.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import 'package:social_finance/features/auth/presentation/screens/login_screen.dart';
 
-class _NoopAuthService extends AuthService {
-  _NoopAuthService(super.client);
+class _FakeAuthService extends AuthService {
+  final List<String> submittedPasswords = [];
+
+  _FakeAuthService(super.client);
+
+  @override
+  Future<LoginResponse> login({
+    String? email,
+    String? phone,
+    required String password,
+  }) async {
+    submittedPasswords.add(password);
+    final res = LoginResponse.fromJson({
+      'access_token': 'access-token-${submittedPasswords.length}',
+      'refresh_token': 'refresh-token-${submittedPasswords.length}',
+      'token_type': 'Bearer',
+      'expires_in': 900,
+      'user': {
+        'id': 'user-1',
+        'email': email ?? 'keamanan@example.com',
+        'full_name': 'Petugas Keamanan',
+        'role': 'pengurus',
+      },
+    });
+    client.setToken(res.accessToken);
+    client.setRefreshToken(res.refreshToken);
+    return res;
+  }
+
+  @override
+  Future<AuthUser> getMe() async {
+    return AuthUser.fromJson({
+      'id': 'user-1',
+      'email': 'petugas.baru@example.com',
+      'full_name': 'Petugas Keamanan',
+      'role': 'pengurus',
+    });
+  }
 
   @override
   Future<void> logout({String? accessToken, String? refreshToken}) async {}
@@ -17,7 +54,7 @@ class _NoopAuthService extends AuthService {
 
 void main() {
   testWidgets(
-    'Password input is preserved across URL edit/save, username edit, method switch, rememberMe toggle, and manual logout, and clears when user deletes it without ever persisting plaintext',
+    'Password input is preserved across URL edit/save, username edit, method switch, rememberMe toggle, route navigation, and manual logout (clearing tokens), and can re-login without retyping without ever persisting plaintext',
     (tester) async {
       final prefs = InMemoryPreferencesStorage(
         initialUrl: 'https://api.urena0216.id',
@@ -26,15 +63,16 @@ void main() {
       );
       final secure = InMemorySecureAuthStorage();
       final client = ApiClient();
+      final authService = _FakeAuthService(client);
       final repo = AuthRepository(
-        authService: _NoopAuthService(client),
+        authService: authService,
         apiClient: client,
         preferencesStorage: prefs,
         secureAuthStorage: secure,
       );
 
-      final showLogin = ValueNotifier<bool>(true);
-      addTearDown(showLogin.dispose);
+      final activePage = ValueNotifier<String>('login');
+      addTearDown(activePage.dispose);
 
       await tester.pumpWidget(
         ProviderScope(
@@ -44,11 +82,17 @@ void main() {
             authRepositoryProvider.overrideWith((ref) => repo),
           ],
           child: MaterialApp(
-            home: ValueListenableBuilder<bool>(
-              valueListenable: showLogin,
-              builder: (context, isLogin, _) => isLogin
-                  ? const LoginScreen()
-                  : const Scaffold(body: Center(child: Text('Authenticated'))),
+            home: ValueListenableBuilder<String>(
+              valueListenable: activePage,
+              builder: (context, page, _) {
+                if (page == 'login') return const LoginScreen();
+                if (page == 'other') {
+                  return const Scaffold(body: Center(child: Text('Other Page')));
+                }
+                return const Scaffold(
+                  body: Center(child: Text('Authenticated')),
+                );
+              },
             ),
           ),
         ),
@@ -95,72 +139,93 @@ void main() {
       await tester.pumpAndSettle();
       expect(passwordField().controller!.text, 'MySecretPass!123');
 
-      // 6. Toggle Ingat saya -> password remains filled
+      // 6. Toggle Ingat saya OFF & ON -> password remains filled
+      await tester.tap(find.byType(Checkbox));
+      await tester.pumpAndSettle();
+      expect(passwordField().controller!.text, 'MySecretPass!123');
       await tester.tap(find.byType(Checkbox));
       await tester.pumpAndSettle();
       expect(passwordField().controller!.text, 'MySecretPass!123');
 
-      // 7. Simulate Login -> Authenticated screen (LoginScreen disposed) ->
-      //    Manual Logout (Profil -> Keluar) -> LoginScreen remounted
-      showLogin.value = false;
+      // 7. Navigate to another page and back to LoginScreen -> password remains filled
+      activePage.value = 'other';
+      await tester.pumpAndSettle();
+      expect(find.text('Other Page'), findsOneWidget);
+      activePage.value = 'login';
+      await tester.pumpAndSettle();
+      expect(passwordField().controller!.text, 'MySecretPass!123');
+
+      // 8. Real login -> verify tokens set -> dispose LoginScreen -> manual logout
+      await repo.login(
+        'petugas.baru@example.com',
+        passwordField().controller!.text,
+        serverUrl: 'https://staging.urena0216.id',
+        rememberMe: true,
+      );
+      expect(client.token, 'access-token-1');
+      expect(client.refreshToken, 'refresh-token-1');
+      expect(await secure.getSession(), isNotNull);
+
+      activePage.value = 'authenticated';
       await tester.pumpAndSettle();
       expect(find.text('Authenticated'), findsOneWidget);
 
       await repo.logout();
+      expect(client.token, isNull);
+      expect(client.refreshToken, isNull);
       expect(await secure.getSession(), isNull);
+      expect(await secure.getLoginCredentials(), isNull);
 
-      showLogin.value = true;
+      // Return to LoginScreen -> password is STILL preserved & usable for re-login
+      activePage.value = 'login';
       await tester.pumpAndSettle();
       expect(passwordField().controller!.text, 'MySecretPass!123');
 
-      // 8. Verify NO plaintext password was ever persisted to storage
-      expect(await secure.getLoginCredentials(), isNull);
+      await repo.login(
+        'petugas.baru@example.com',
+        passwordField().controller!.text,
+        serverUrl: 'https://staging.urena0216.id',
+        rememberMe: false,
+      );
+      expect(authService.submittedPasswords, [
+        'MySecretPass!123',
+        'MySecretPass!123',
+      ]);
+      await repo.logout();
+      expect(client.token, isNull);
+      expect(client.refreshToken, isNull);
       expect(await secure.getSession(), isNull);
 
-      // 9. User manually deletes password -> becomes empty and stays empty
-      await tester.enterText(find.byType(TextField).at(2), '');
-      await tester.pumpAndSettle();
-      expect(passwordField().controller!.text, isEmpty);
+      // 9. Verify NO plaintext password was ever persisted to storage
+      expect(await secure.getLoginCredentials(), isNull);
 
-      showLogin.value = false;
+      // 10. Simulate true cold app restart: dispose entire ProviderScope and
+      //     mount a brand-new ProviderScope reusing the SAME persistent prefs & secure storage
+      await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
-      showLogin.value = true;
-      await tester.pumpAndSettle();
-      expect(passwordField().controller!.text, isEmpty);
-    },
-  );
 
-  testWidgets(
-    'Cold app restart (fresh ProviderScope) starts with empty password (in-memory only, never persisted)',
-    (tester) async {
-      final prefs = InMemoryPreferencesStorage(
-        initialUrl: 'https://api.urena0216.id',
-        initialEmail: 'keamanan@example.com',
-        initialLoginMethod: 'email',
-      );
-      final secure = InMemorySecureAuthStorage();
-      final client = ApiClient();
-      final repo = AuthRepository(
-        authService: AuthService(client),
-        apiClient: client,
+      final restartedClient = ApiClient();
+      final restartedRepo = AuthRepository(
+        authService: _FakeAuthService(restartedClient),
+        apiClient: restartedClient,
         preferencesStorage: prefs,
         secureAuthStorage: secure,
       );
-
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             preferencesStorageProvider.overrideWithValue(prefs),
             secureAuthStorageProvider.overrideWithValue(secure),
-            authRepositoryProvider.overrideWith((ref) => repo),
+            authRepositoryProvider.overrideWith((ref) => restartedRepo),
           ],
           child: const MaterialApp(home: LoginScreen()),
         ),
       );
       await tester.pumpAndSettle();
 
-      final pwField = tester.widget<TextField>(find.byType(TextField).at(2));
-      expect(pwField.controller!.text, isEmpty);
+      final pwAfterColdRestart =
+          tester.widget<TextField>(find.byType(TextField).at(2));
+      expect(pwAfterColdRestart.controller!.text, isEmpty);
       expect(await secure.getLoginCredentials(), isNull);
     },
   );

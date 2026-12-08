@@ -151,6 +151,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _syncPasswordDraft() {
+    if (!mounted) return;
     final current = _passwordController.text;
     if (ref.read(loginPasswordDraftProvider) != current) {
       ref.read(loginPasswordDraftProvider.notifier).state = current;
@@ -422,6 +423,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
       setState(() => _error = 'Kata sandi wajib diisi.');
       return;
     }
+    _syncPasswordDraft();
 
     setState(() => _error = '');
 

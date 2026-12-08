@@ -556,6 +556,11 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                     },
                     onClear: () => setState(() => _endDate = null),
                   ),
+                  const SizedBox(height: 8),
+                  CommunityCopyScheduleButton(
+                    startsAt: _startDate,
+                    endsAt: _endDate,
+                  ),
                   const SizedBox(height: AppSpacing.base),
 
                   Text(
@@ -676,22 +681,31 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                       Expanded(
                         child: SizedBox(
                           height: 48,
-                          child: ElevatedButton(
+                          child: ElevatedButton.icon(
                             key: const Key('kegiatan-cancel-btn'),
                             onPressed: _isSaving ? null : _handlePop,
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Batal', maxLines: 1),
+                            ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.danger,
                               foregroundColor: Colors.white,
                               elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(AppRadius.base),
                               ),
                             ),
-                            child: const Text('Batal'),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: SizedBox(
                           height: 48,
@@ -699,39 +713,52 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                             key: const Key('kegiatan-save-btn'),
                             onPressed: _isSaving ? null : () => _submit(publish: false),
                             style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(AppRadius.base),
                               ),
                             ),
-                            child: Text(_isSaving ? '...' : 'Simpan'),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(_isSaving ? '...' : 'Simpan', maxLines: 1),
+                            ),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: SizedBox(
                           height: 48,
-                          child: ElevatedButton(
+                          child: ElevatedButton.icon(
                             key: const Key('kegiatan-publish-btn'),
                             onPressed: _isSaving ? null : () => _submit(publish: true),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.success,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(AppRadius.base),
-                              ),
-                            ),
-                            child: _isSaving
+                            icon: _isSaving
                                 ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
+                                    width: 16,
+                                    height: 16,
                                     child: CircularProgressIndicator(
                                       strokeWidth: 2,
                                       color: Colors.white,
                                     ),
                                   )
-                                : const Text('Terbitkan'),
+                                : const Icon(
+                                    Icons.publish_rounded,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Terbitkan', maxLines: 1),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.success,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.base),
+                              ),
+                            ),
                           ),
                         ),
                       ),

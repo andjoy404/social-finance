@@ -33,7 +33,7 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { CommunityImage } from '@/components/CommunityImage'
-import { CommunityLocationAndLinksDisplay, CopyScheduleButton } from '@/components/CommunityFormExtras'
+import { COMMUNITY_ICON_COLORS, CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
 import { ActivityModal } from './ActivityModal'
 
 function formatDateId(date: Date): string {
@@ -543,25 +543,30 @@ export function ActivityList() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                <ClockCircleOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.schedule, fontSize: 15 }} />
                 <span>
                   {formatDateId(new Date(viewingActivity.starts_at))} —{' '}
                   {formatTimeId(new Date(viewingActivity.starts_at))} WIB
-                  {viewingActivity.ends_at && ` — ${formatTimeId(new Date(viewingActivity.ends_at))} WIB`}
                 </span>
               </div>
-              <div style={{ marginTop: 4 }}>
-                <CopyScheduleButton startsAt={viewingActivity.starts_at} endsAt={viewingActivity.ends_at} />
-              </div>
+              {viewingActivity.ends_at && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
+                  <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.endTime, fontSize: 15 }} />
+                  <span>
+                    Berakhir: {formatDateId(new Date(viewingActivity.ends_at))} —{' '}
+                    {formatTimeId(new Date(viewingActivity.ends_at))} WIB
+                  </span>
+                </div>
+              )}
               {viewingActivity.location && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                  <EnvironmentOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                  <EnvironmentOutlined style={{ color: COMMUNITY_ICON_COLORS.location, fontSize: 15 }} />
                   <span>{viewingActivity.location}</span>
                 </div>
               )}
               {viewingActivity.organizer && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                  <UserOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                  <UserOutlined style={{ color: COMMUNITY_ICON_COLORS.contact, fontSize: 15 }} />
                   <span>Penyelenggara: {viewingActivity.organizer}</span>
                 </div>
               )}

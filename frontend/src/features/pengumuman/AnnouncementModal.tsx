@@ -12,6 +12,7 @@ import {
 import { BannerStyleEditor, computeNeonGradient } from '@/components/BannerStyleEditor'
 import {
   AdditionalLinksEditor,
+  CopyScheduleButton,
   ExpandableDescriptionField,
   GpsLocationPickerField,
   OrganizerContactsEditor,
@@ -537,6 +538,10 @@ export function AnnouncementModal({
                 }}
               />
             </div>
+          </div>
+
+          <div>
+            <CopyScheduleButton startsAt={scheduledStart} endsAt={scheduledEnd} />
           </div>
 
           {/* Banner Style Editor (Color Neon Glow or 16:9 Image Crop) */}

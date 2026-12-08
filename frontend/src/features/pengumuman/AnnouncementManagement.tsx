@@ -3,7 +3,7 @@ import { useAuth, canManageAnnouncements } from '@/app/AuthContext'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
-import { CommunityLocationAndLinksDisplay, CopyScheduleButton } from '@/components/CommunityFormExtras'
+import { COMMUNITY_ICON_COLORS, CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
 import { Pagination } from '@/components/Pagination'
 import { SearchBox } from '@/components/SearchBox'
 import { FilterDropdown } from '@/components/FilterDropdown'
@@ -20,6 +20,7 @@ import {
   ReloadOutlined,
   EyeOutlined,
   PictureOutlined,
+  ClockCircleOutlined,
 } from '@ant-design/icons'
 import {
   CommunityAnnouncement,
@@ -789,20 +790,17 @@ export function AnnouncementManagement() {
             </div>
 
             {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end) && (
-              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12, display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                <div>
+              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.schedule, fontSize: 14 }} />
+                <span>
                   <strong>Jadwal Pengumuman:</strong> {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end)}
-                </div>
-                <CopyScheduleButton
-                  startsAt={viewingAnnouncement.scheduled_start}
-                  endsAt={viewingAnnouncement.scheduled_end}
-                />
+                </span>
               </div>
             )}
 
             {viewingAnnouncement.deep_link && (
               <div style={{ fontSize: 12, color: 'var(--sf-accent)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <LinkOutlined /> Menuju menu: <strong>{viewingAnnouncement.deep_link}</strong>
+                <LinkOutlined style={{ color: COMMUNITY_ICON_COLORS.link }} /> Menuju menu: <strong>{viewingAnnouncement.deep_link}</strong>
               </div>
             )}
 

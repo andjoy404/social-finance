@@ -335,11 +335,26 @@ class _AnnouncementDetailScreenState
                   const SizedBox(height: 8),
                   if (scheduleWindowLabel(a.scheduledStart, a.scheduledEnd) !=
                       null)
-                    Text(
-                      scheduleWindowLabel(a.scheduledStart, a.scheduledEnd)!,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: AppColors.textMutedColor(context),
-                      ),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.schedule,
+                          size: 16,
+                          color: CommunityIconColors.schedule,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            scheduleWindowLabel(
+                              a.scheduledStart,
+                              a.scheduledEnd,
+                            )!,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: AppColors.textMutedColor(context),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   if (a.publishedAt != null) ...[
                     const SizedBox(height: 4),
@@ -443,28 +458,6 @@ class _AnnouncementDetailScreenState
                       ],
                     ),
                   ],
-                  if (a.scheduledStart != null) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    CommunityCopyScheduleButton(
-                      startsAt: a.scheduledStart,
-                      endsAt: a.scheduledEnd,
-                    ),
-                  ],
-                  if (isValidCommunityCoordinate(
-                        a.locationLatitude,
-                        a.locationLongitude,
-                      ) ||
-                      a.additionalLinks.isNotEmpty ||
-                      a.organizerContacts.isNotEmpty) ...[
-                    const SizedBox(height: AppSpacing.base),
-                    CommunityLocationAndLinksDisplay(
-                      latitude: a.locationLatitude,
-                      longitude: a.locationLongitude,
-                      address: a.locationAddress,
-                      links: a.additionalLinks,
-                      contacts: a.organizerContacts,
-                    ),
-                  ],
                   if (a.deepLink != null &&
                       a.deepLink!.isNotEmpty &&
                       formatDeepLinkDestination(a.deepLink).isNotEmpty) ...[
@@ -477,7 +470,7 @@ class _AnnouncementDetailScreenState
                             const Icon(
                               Icons.link,
                               size: 20,
-                              color: AppColors.accent,
+                              color: CommunityIconColors.link,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -518,6 +511,21 @@ class _AnnouncementDetailScreenState
                           ],
                         ),
                       ),
+                    ),
+                  ],
+                  if (isValidCommunityCoordinate(
+                        a.locationLatitude,
+                        a.locationLongitude,
+                      ) ||
+                      a.additionalLinks.isNotEmpty ||
+                      a.organizerContacts.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.base),
+                    CommunityLocationAndLinksDisplay(
+                      latitude: a.locationLatitude,
+                      longitude: a.locationLongitude,
+                      address: a.locationAddress,
+                      links: a.additionalLinks,
+                      contacts: a.organizerContacts,
                     ),
                   ],
                 ],

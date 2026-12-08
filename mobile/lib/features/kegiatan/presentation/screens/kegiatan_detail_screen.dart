@@ -299,6 +299,7 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                   Icons.schedule,
                   'Waktu',
                   _formatDateTime(a.startDate),
+                  iconColor: CommunityIconColors.schedule,
                 ),
                 if (a.endDate != null)
                   _infoRow(
@@ -306,20 +307,15 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     Icons.flag_outlined,
                     'Berakhir',
                     _formatDateTime(a.endDate!),
+                    iconColor: CommunityIconColors.endTime,
                   ),
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: CommunityCopyScheduleButton(
-                    startsAt: a.startDate,
-                    endsAt: a.endDate,
-                  ),
-                ),
                 if (a.location.isNotEmpty)
                   _infoRow(
                     context,
                     Icons.location_on_outlined,
                     'Lokasi',
                     a.location,
+                    iconColor: CommunityIconColors.location,
                   ),
                 if (a.organizer != null && a.organizer!.isNotEmpty)
                   _infoRow(
@@ -327,13 +323,15 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     Icons.people_outline,
                     'Penyelenggara',
                     a.organizer!,
+                    iconColor: CommunityIconColors.contact,
                   ),
                 if (a.archivedAt != null)
                   _infoRow(
                     context,
                     Icons.archive_outlined,
-                    'Diaripkan pada',
+                    'Diarsipkan pada',
                     _formatDateTime(a.archivedAt!),
+                    iconColor: AppColors.textMutedColor(context),
                   ),
                 if (isValidCommunityCoordinate(
                       a.locationLatitude,
@@ -360,15 +358,16 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
     BuildContext context,
     IconData icon,
     String label,
-    String value,
-  ) {
+    String value, {
+    Color? iconColor,
+  }) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: AppColors.accent),
+          Icon(icon, size: 18, color: iconColor ?? AppColors.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
