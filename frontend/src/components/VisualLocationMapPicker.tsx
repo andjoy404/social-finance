@@ -26,6 +26,7 @@ export interface VisualLocationMapPickerProps {
   longitude: number | null
   onSelectPoint: (lat: number, lng: number) => void
   height?: number
+  readOnly?: boolean
 }
 
 export function VisualLocationMapPicker({
@@ -33,6 +34,7 @@ export function VisualLocationMapPicker({
   longitude,
   onSelectPoint,
   height = 240,
+  readOnly = false,
 }: VisualLocationMapPickerProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -89,20 +91,22 @@ export function VisualLocationMapPicker({
     })
     tileLayer.addTo(map)
 
-    map.on('click', (e: L.LeafletMouseEvent) => {
-      const lat = Number(e.latlng.lat.toFixed(6))
-      const lng = Number(e.latlng.lng.toFixed(6))
-      if (
-        Number.isFinite(lat) &&
-        Number.isFinite(lng) &&
-        lat >= -90 &&
-        lat <= 90 &&
-        lng >= -180 &&
-        lng <= 180
-      ) {
-        onSelectRef.current(lat, lng)
-      }
-    })
+    if (!readOnly) {
+      map.on('click', (e: L.LeafletMouseEvent) => {
+        const lat = Number(e.latlng.lat.toFixed(6))
+        const lng = Number(e.latlng.lng.toFixed(6))
+        if (
+          Number.isFinite(lat) &&
+          Number.isFinite(lng) &&
+          lat >= -90 &&
+          lat <= 90 &&
+          lng >= -180 &&
+          lng <= 180
+        ) {
+          onSelectRef.current(lat, lng)
+        }
+      })
+    }
 
     mapRef.current = map
 
@@ -140,24 +144,26 @@ export function VisualLocationMapPicker({
     const targetLatLng: [number, number] = [latitude!, longitude!]
     if (!markerRef.current) {
       const marker = L.marker(targetLatLng, {
-        draggable: true,
+        draggable: !readOnly,
         icon: createPinIcon(),
       })
-      marker.on('dragend', () => {
-        const pos = marker.getLatLng()
-        const lat = Number(pos.lat.toFixed(6))
-        const lng = Number(pos.lng.toFixed(6))
-        if (
-          Number.isFinite(lat) &&
-          Number.isFinite(lng) &&
-          lat >= -90 &&
-          lat <= 90 &&
-          lng >= -180 &&
-          lng <= 180
-        ) {
-          onSelectRef.current(lat, lng)
-        }
-      })
+      if (!readOnly) {
+        marker.on('dragend', () => {
+          const pos = marker.getLatLng()
+          const lat = Number(pos.lat.toFixed(6))
+          const lng = Number(pos.lng.toFixed(6))
+          if (
+            Number.isFinite(lat) &&
+            Number.isFinite(lng) &&
+            lat >= -90 &&
+            lat <= 90 &&
+            lng >= -180 &&
+            lng <= 180
+          ) {
+            onSelectRef.current(lat, lng)
+          }
+        })
+      }
       marker.addTo(map)
       markerRef.current = marker
     } else {
@@ -186,28 +192,30 @@ export function VisualLocationMapPicker({
         maxWidth: '100%',
       }}
     >
-      <div
-        style={{
-          fontSize: 12,
-          color: 'var(--sf-text-muted)',
-          display: 'flex',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 8,
-          flexWrap: 'wrap',
-        }}
-      >
-        <span>
-          {hasPoint
-            ? 'Ketuk titik lain di peta atau seret pin untuk memindahkan lokasi.'
-            : 'Belum ada titik terpilih. Ketuk peta untuk menentukan lokasi secara manual atau tekan Ambil Lokasi Saat Ini.'}
-        </span>
-        {tilesLoading && (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-            <LoadingOutlined /> Memuat peta...
+      {!readOnly && (
+        <div
+          style={{
+            fontSize: 12,
+            color: 'var(--sf-text-muted)',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 8,
+            flexWrap: 'wrap',
+          }}
+        >
+          <span>
+            {hasPoint
+              ? 'Ketuk titik lain di peta atau seret pin untuk memindahkan lokasi.'
+              : 'Belum ada titik terpilih. Ketuk peta untuk menentukan lokasi secara manual atau tekan Ambil Lokasi Saat Ini.'}
           </span>
-        )}
-      </div>
+          {tilesLoading && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <LoadingOutlined /> Memuat peta...
+            </span>
+          )}
+        </div>
+      )}
 
       <div
         style={{

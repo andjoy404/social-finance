@@ -447,13 +447,15 @@ class _AnnouncementDetailScreenState
                         a.locationLatitude,
                         a.locationLongitude,
                       ) ||
-                      a.additionalLinks.isNotEmpty) ...[
+                      a.additionalLinks.isNotEmpty ||
+                      a.organizerContacts.isNotEmpty) ...[
                     const SizedBox(height: AppSpacing.base),
                     CommunityLocationAndLinksDisplay(
                       latitude: a.locationLatitude,
                       longitude: a.locationLongitude,
                       address: a.locationAddress,
                       links: a.additionalLinks,
+                      contacts: a.organizerContacts,
                     ),
                   ],
                   if (a.deepLink != null &&

@@ -44,6 +44,7 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
   double? _locationLongitude;
   String? _locationAddress;
   List<CommunityAdditionalLink> _additionalLinks = const [];
+  List<CommunityOrganizerContact> _organizerContacts = const [];
   bool _showOnBanner = true;
   bool _publishNow = false;
   String? _posterUrl;
@@ -71,6 +72,7 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     'locationLongitude': _locationLongitude,
     'locationAddress': _locationAddress,
     'additionalLinks': _additionalLinks.map((l) => l.toJson()).toList(),
+    'organizerContacts': _organizerContacts.map((c) => c.toJson()).toList(),
     'picName': _picNameCtrl.text,
     'budget': _budgetCtrl.text,
     'startDate': _startDate,
@@ -102,6 +104,9 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       _locationAddress = existing.locationAddress;
       _additionalLinks = List<CommunityAdditionalLink>.from(
         existing.additionalLinks,
+      );
+      _organizerContacts = List<CommunityOrganizerContact>.from(
+        existing.organizerContacts,
       );
       _picNameCtrl.text = existing.picName ?? '';
       _budgetCtrl.text = existing.budgetPlanned ?? '';
@@ -157,6 +162,9 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           _locationAddress = existing.locationAddress;
           _additionalLinks = List<CommunityAdditionalLink>.from(
             existing.additionalLinks,
+          );
+          _organizerContacts = List<CommunityOrganizerContact>.from(
+            existing.organizerContacts,
           );
           _picNameCtrl.text = existing.picName ?? '';
           _budgetCtrl.text = existing.budgetPlanned ?? '';
@@ -259,6 +267,11 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       setState(() => _error = linkCheck.error);
       return;
     }
+    final contactCheck = validateCommunityOrganizerContacts(_organizerContacts);
+    if (contactCheck.error != null) {
+      setState(() => _error = contactCheck.error);
+      return;
+    }
 
     setState(() {
       _isSaving = true;
@@ -284,6 +297,9 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           ? _locationAddress!.trim()
           : null,
       'additional_links': linkCheck.links.map((l) => l.toJson()).toList(),
+      'organizer_contacts': contactCheck.contacts
+          .map((c) => c.toJson())
+          .toList(),
       'description': description.isEmpty ? null : description,
       'pic_name': picName.isEmpty ? null : picName,
       'budget_planned': budget.isEmpty ? null : budget,
@@ -423,6 +439,14 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                     controller: _descCtrl,
                     label: 'Deskripsi Kegiatan',
                     hintText: 'Jelaskan detail kegiatan...',
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
+                  CommunityOrganizerContactsEditor(
+                    contacts: _organizerContacts,
+                    onChanged: (next) {
+                      setState(() => _organizerContacts = next);
+                    },
                   ),
                   const SizedBox(height: AppSpacing.base),
 

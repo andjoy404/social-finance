@@ -62,6 +62,7 @@ class _AnnouncementFormScreenState
   double? _locationLongitude;
   String? _locationAddress;
   List<CommunityAdditionalLink> _additionalLinks = const [];
+  List<CommunityOrganizerContact> _organizerContacts = const [];
   bool _publishNow = true;
 
   bool _isLoading = false;
@@ -88,6 +89,7 @@ class _AnnouncementFormScreenState
     'locationLongitude': _locationLongitude,
     'locationAddress': _locationAddress,
     'additionalLinks': _additionalLinks.map((l) => l.toJson()).toList(),
+    'organizerContacts': _organizerContacts.map((c) => c.toJson()).toList(),
     'priority': _priorityCtrl.text,
     'displayOrder': _displayOrderCtrl.text,
     'scheduledStart': _scheduledStart,
@@ -123,6 +125,9 @@ class _AnnouncementFormScreenState
       _locationAddress = existing.locationAddress;
       _additionalLinks = List<CommunityAdditionalLink>.from(
         existing.additionalLinks,
+      );
+      _organizerContacts = List<CommunityOrganizerContact>.from(
+        existing.organizerContacts,
       );
       _priorityCtrl.text = existing.priority.toString();
       _displayOrderCtrl.text = existing.displayOrder.toString();
@@ -166,6 +171,9 @@ class _AnnouncementFormScreenState
           _locationAddress = existing.locationAddress;
           _additionalLinks = List<CommunityAdditionalLink>.from(
             existing.additionalLinks,
+          );
+          _organizerContacts = List<CommunityOrganizerContact>.from(
+            existing.organizerContacts,
           );
           _priorityCtrl.text = existing.priority.toString();
           _displayOrderCtrl.text = existing.displayOrder.toString();
@@ -347,6 +355,11 @@ class _AnnouncementFormScreenState
       setState(() => _error = linkCheck.error);
       return;
     }
+    final contactCheck = validateCommunityOrganizerContacts(_organizerContacts);
+    if (contactCheck.error != null) {
+      setState(() => _error = contactCheck.error);
+      return;
+    }
 
     setState(() {
       _isSaving = true;
@@ -374,6 +387,9 @@ class _AnnouncementFormScreenState
           ? _locationAddress!.trim()
           : null,
       'additional_links': linkCheck.links.map((l) => l.toJson()).toList(),
+      'organizer_contacts': contactCheck.contacts
+          .map((c) => c.toJson())
+          .toList(),
       'template_id': _selectedTemplateId,
       'scheduled_start': _scheduledStart?.toUtc().toIso8601String(),
       'scheduled_end': _scheduledEnd?.toUtc().toIso8601String(),
@@ -537,6 +553,13 @@ class _AnnouncementFormScreenState
                   controller: _bodyCtrl,
                   label: 'Isi Pengumuman *',
                   hintText: 'Tuliskan pesan lengkap pengumuman untuk warga...',
+                ),
+                const SizedBox(height: AppSpacing.base),
+                CommunityOrganizerContactsEditor(
+                  contacts: _organizerContacts,
+                  onChanged: (next) {
+                    setState(() => _organizerContacts = next);
+                  },
                 ),
                 const SizedBox(height: AppSpacing.base),
                 CommunityGpsLocationPicker(

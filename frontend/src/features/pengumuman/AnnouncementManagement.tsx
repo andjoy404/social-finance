@@ -806,6 +806,7 @@ export function AnnouncementManagement() {
                 longitude={viewingAnnouncement.location_longitude}
                 address={viewingAnnouncement.location_address}
                 links={viewingAnnouncement.additional_links}
+                contacts={viewingAnnouncement.organizer_contacts}
               />
             </div>
 

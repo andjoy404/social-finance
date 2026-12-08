@@ -251,6 +251,7 @@ export function ActivityDetail() {
             longitude={activity.location_longitude}
             address={activity.location_address}
             links={activity.additional_links}
+            contacts={activity.organizer_contacts}
           />
           {activity.archived_at && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>

@@ -115,6 +115,49 @@ func TestValidateAndNormalizeAdditionalLinks(t *testing.T) {
 	})
 }
 
+func TestValidateAndNormalizeOrganizerContacts(t *testing.T) {
+	t.Run("valid phone (leading zero and +62) and email, blank rows skipped", func(t *testing.T) {
+		out, err := community.ValidateAndNormalizeOrganizerContacts([]community.OrganizerContact{
+			{Name: "  Ketua Panitia ", Type: "phone", Value: " 081234567890 "},
+			{Name: "   ", Type: "phone", Value: "   "},
+			{Name: "Sekretariat", Type: "email", Value: "panitia@email.com"},
+			{Name: "Koordinator", Type: "phone", Value: "+62 856-7890-1234"},
+		})
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if len(out) != 3 {
+			t.Fatalf("expected 3 contacts, got %d", len(out))
+		}
+		if out[0].Value != "081234567890" {
+			t.Fatalf("leading zero must be preserved, got %q", out[0].Value)
+		}
+		if out[1].Type != "email" || out[1].Value != "panitia@email.com" {
+			t.Fatalf("unexpected email contact: %+v", out[1])
+		}
+		if out[2].Value != "+62 856-7890-1234" {
+			t.Fatalf("international phone mismatch: %+v", out[2])
+		}
+	})
+
+	t.Run("invalid types, missing fields, and malformed values rejected", func(t *testing.T) {
+		badCases := []community.OrganizerContact{
+			{Name: "", Type: "phone", Value: "081234567890"},
+			{Name: "Ketua", Type: "phone", Value: ""},
+			{Name: "Ketua", Type: "whatsapp", Value: "081234567890"},
+			{Name: "Ketua", Type: "phone", Value: "123"},
+			{Name: "Ketua", Type: "phone", Value: "abc-not-phone"},
+			{Name: "Sekretariat", Type: "email", Value: "not-an-email"},
+			{Name: "Sekretariat", Type: "email", Value: "<script>@evil.com"},
+		}
+		for _, tc := range badCases {
+			if _, err := community.ValidateAndNormalizeOrganizerContacts([]community.OrganizerContact{tc}); !errors.Is(err, community.ErrValidation) {
+				t.Fatalf("expected ErrValidation for %+v, got %v", tc, err)
+			}
+		}
+	})
+}
+
 func TestCommunityLocationAndLinks_CRUD_Legacy_And_TenantIsolation(t *testing.T) {
 	pool := testutil.GetTestPool(t)
 	ctx := context.Background()
@@ -156,10 +199,17 @@ func TestCommunityLocationAndLinks_CRUD_Legacy_And_TenantIsolation(t *testing.T)
 			{Title: "Panduan Kegiatan", URL: "https://example.com/panduan"},
 			{Title: "Informasi Tambahan", URL: "https://example.com/info"},
 		},
+		OrganizerContacts: []community.OrganizerContact{
+			{Name: "Ketua Panitia", Type: "phone", Value: "081234567890"},
+			{Name: "Sekretariat", Type: "email", Value: "panitia@email.com"},
+		},
 		PublishNow: true,
 	})
 	if err != nil {
 		t.Fatalf("CreateActivity: %v", err)
+	}
+	if len(act.OrganizerContacts) != 2 || act.OrganizerContacts[0].Value != "081234567890" {
+		t.Fatalf("activity organizer_contacts mismatch: %+v", act.OrganizerContacts)
 	}
 	if act.LocationLatitude == nil || *act.LocationLatitude != -6.21462 || act.LocationLongitude == nil || *act.LocationLongitude != 106.84513 {
 		t.Fatalf("activity coords mismatch: %+v", act)
@@ -234,10 +284,17 @@ func TestCommunityLocationAndLinks_CRUD_Legacy_And_TenantIsolation(t *testing.T)
 			{Title: "Daftar Antrean", URL: "https://example.com/antrean"},
 			{Title: "Syarat & Ketentuan", URL: "https://example.com/syarat"},
 		},
+		OrganizerContacts: []community.OrganizerContact{
+			{Name: "Koordinator", Type: "phone", Value: "+6285678901234"},
+			{Name: "Admin RT", Type: "email", Value: "admin@rt01.id"},
+		},
 		PublishNow: false,
 	})
 	if err != nil {
 		t.Fatalf("CreateAnnouncement: %v", err)
+	}
+	if len(ann.OrganizerContacts) != 2 || ann.OrganizerContacts[1].Value != "admin@rt01.id" {
+		t.Fatalf("announcement organizer_contacts mismatch: %+v", ann.OrganizerContacts)
 	}
 	// RBAC: warga (canManage=false) cannot see draft announcement
 	if _, err := svc.GetAnnouncementByID(ctx, rtA, ann.ID, false); !errors.Is(err, community.ErrNotFound) {

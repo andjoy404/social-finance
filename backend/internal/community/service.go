@@ -296,6 +296,10 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 	if err != nil {
 		return nil, err
 	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	a := Activity{
 		RTID:              rtID,
@@ -310,6 +314,7 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		LocationAddress:   locAddr,
 		AdditionalLinks:   additionalLinks,
 		Organizer:         req.Organizer,
+		OrganizerContacts: organizerContacts,
 		Status:            "upcoming",
 		PublicationStatus: pubStatus,
 		ShowOnBanner:      req.ShowOnBanner,
@@ -390,6 +395,10 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 	if err != nil {
 		return nil, err
 	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	existing.Title = strings.TrimSpace(req.Title)
 	existing.Description = req.Description
@@ -402,6 +411,7 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 	existing.LocationAddress = locAddr
 	existing.AdditionalLinks = additionalLinks
 	existing.Organizer = req.Organizer
+	existing.OrganizerContacts = organizerContacts
 	existing.ShowOnBanner = req.ShowOnBanner
 	existing.UpdatedBy = &userID
 
@@ -623,6 +633,7 @@ func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activit
 		"location_address":   a.LocationAddress,
 		"additional_links":   a.AdditionalLinks,
 		"organizer":          a.Organizer,
+		"organizer_contacts": a.OrganizerContacts,
 		"poster_url":         a.PosterURL,
 		"style_config":       a.StyleConfig,
 	})
@@ -784,6 +795,10 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 	if err != nil {
 		return nil, err
 	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	priority := req.Priority
 	if priority <= 0 {
@@ -812,6 +827,7 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 			"location_longitude": locLng,
 			"location_address":   locAddr,
 			"additional_links":   additionalLinks,
+			"organizer_contacts": organizerContacts,
 			"style_config":       styleJSON,
 		})
 	}
@@ -826,6 +842,7 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 		LocationLongitude: locLng,
 		LocationAddress:   locAddr,
 		AdditionalLinks:   additionalLinks,
+		OrganizerContacts: organizerContacts,
 		TemplateID:        req.TemplateID,
 		ScheduledStart:    schedStart,
 		ScheduledEnd:      schedEnd,
@@ -916,6 +933,10 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	if err != nil {
 		return nil, err
 	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	priority := req.Priority
 	if priority <= 0 {
@@ -930,6 +951,7 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	existing.LocationLongitude = locLng
 	existing.LocationAddress = locAddr
 	existing.AdditionalLinks = additionalLinks
+	existing.OrganizerContacts = organizerContacts
 	existing.TemplateID = req.TemplateID
 	existing.ScheduledStart = schedStart
 	existing.ScheduledEnd = schedEnd
@@ -1000,6 +1022,7 @@ func (s *Service) PublishAnnouncement(ctx context.Context, rtID, id, userID stri
 		"location_longitude": an.LocationLongitude,
 		"location_address":   an.LocationAddress,
 		"additional_links":   an.AdditionalLinks,
+		"organizer_contacts": an.OrganizerContacts,
 		"style_config":       an.StyleConfig,
 		"published_at":       time.Now().Format(time.RFC3339),
 	})

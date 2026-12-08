@@ -498,41 +498,132 @@ void main() {
     });
 
     testWidgets('detail display hides empty sections and opens Maps + custom links', (tester) async {
-      final openedUrls = <String>[];
+      final openedUris = <Uri>[];
+      final copiedTexts = <String>[];
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CommunityLocationAndLinksDisplay(
-              latitude: -6.2088,
-              longitude: 106.8456,
-              address: 'Balai Warga RT 01',
-              links: const [
-                CommunityAdditionalLink(
-                  title: 'Pendaftaran Peserta',
-                  url: 'https://example.com/daftar',
-                ),
-              ],
-              onOpenUrl: (url) async {
-                openedUrls.add(url);
-                return true;
-              },
+            body: SingleChildScrollView(
+              child: CommunityLocationAndLinksDisplay(
+                latitude: -6.2088,
+                longitude: 106.8456,
+                address: 'Balai Warga RT 01',
+                tileProvider: _FakeTileProvider(),
+                contacts: const [
+                  CommunityOrganizerContact(
+                    name: 'Ketua Panitia',
+                    type: 'phone',
+                    value: '081234567890',
+                  ),
+                  CommunityOrganizerContact(
+                    name: 'Sekretariat',
+                    type: 'email',
+                    value: 'panitia@email.com',
+                  ),
+                ],
+                links: const [
+                  CommunityAdditionalLink(
+                    title: 'Pendaftaran Peserta',
+                    url: 'https://example.com/daftar',
+                  ),
+                ],
+                onOpenUri: (uri) async {
+                  openedUris.add(uri);
+                  return true;
+                },
+                onCopyText: (text) async {
+                  copiedTexts.add(text);
+                },
+              ),
             ),
           ),
         ),
       );
 
+      expect(find.byKey(const Key('community-visual-map-preview')), findsOneWidget);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
       expect(find.text('Balai Warga RT 01'), findsOneWidget);
+      expect(find.text('081234567890'), findsOneWidget);
+      expect(find.text('panitia@email.com'), findsOneWidget);
       expect(find.text('Pendaftaran Peserta'), findsOneWidget);
 
-      await tester.tap(find.text('Buka di Google Maps'));
-      await tester.tap(find.text('Pendaftaran Peserta'));
+      await tester.tap(find.byKey(const Key('community-contact-open-0')));
+      await tester.tap(find.byKey(const Key('community-contact-open-1')));
+      await tester.ensureVisible(find.byKey(const Key('community-maps-open-btn')));
+      await tester.tap(find.byKey(const Key('community-maps-open-btn')));
+      await tester.ensureVisible(find.byKey(const Key('community-link-open-0')));
+      await tester.tap(find.byKey(const Key('community-link-open-0')));
       await tester.pumpAndSettle();
 
-      expect(openedUrls, [
+      expect(openedUris.map((u) => u.toString()).toList(), [
+        'tel:081234567890',
+        'mailto:panitia@email.com',
         'https://www.google.com/maps/search/?api=1&query=-6.208800,106.845600',
         'https://example.com/daftar',
       ]);
+
+      await tester.ensureVisible(find.byKey(const Key('community-contact-copy-0')));
+      await tester.tap(find.byKey(const Key('community-contact-copy-0')));
+      await tester.ensureVisible(find.byKey(const Key('community-maps-copy-btn')));
+      await tester.tap(find.byKey(const Key('community-maps-copy-btn')));
+      await tester.ensureVisible(find.byKey(const Key('community-link-copy-0')));
+      await tester.tap(find.byKey(const Key('community-link-copy-0')));
+      await tester.pumpAndSettle();
+
+      expect(copiedTexts, [
+        '081234567890',
+        'https://www.google.com/maps/search/?api=1&query=-6.208800,106.845600',
+        'https://example.com/daftar',
+      ]);
+      expect(find.text('Berhasil disalin'), findsOneWidget);
+    });
+
+    testWidgets('CommunityOrganizerContactsEditor adds, switches type, validates, and removes contacts', (tester) async {
+      List<CommunityOrganizerContact> contacts = const [];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: CommunityOrganizerContactsEditor(
+                  contacts: contacts,
+                  onChanged: (next) => setState(() => contacts = next),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('community-add-contact-btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('community-add-contact-btn')));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(const Key('community-contact-name-0')), 'Ketua Panitia');
+      await tester.enterText(find.byKey(const Key('community-contact-value-0')), '081234567890');
+      await tester.enterText(find.byKey(const Key('community-contact-name-1')), 'Sekretariat');
+      await tester.tap(find.byKey(const Key('community-contact-type-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Email').last);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('community-contact-value-1')), 'panitia@email.com');
+      await tester.pumpAndSettle();
+
+      final check = validateCommunityOrganizerContacts(contacts);
+      expect(check.error, isNull);
+      expect(check.contacts.length, 2);
+      expect(check.contacts[0].value, '081234567890');
+      expect(check.contacts[1].type, 'email');
+      expect(check.contacts[1].value, 'panitia@email.com');
+
+      await tester.tap(find.byTooltip('Hapus Kontak 1'));
+      await tester.pumpAndSettle();
+      expect(contacts.length, 1);
+      expect(contacts[0].name, 'Sekretariat');
     });
   });
 }

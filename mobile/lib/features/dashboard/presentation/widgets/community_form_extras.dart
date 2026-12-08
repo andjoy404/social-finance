@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
@@ -60,6 +62,78 @@ validateCommunityAdditionalLinks(List<CommunityAdditionalLink> drafts) {
     out.add(CommunityAdditionalLink(title: title, url: url));
   }
   return (links: out, error: null);
+}
+
+final RegExp _organizerPhoneRegex = RegExp(r'^\+?[0-9][0-9\s\-()]{5,24}$');
+final RegExp _organizerEmailRegex = RegExp(r'^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$');
+
+bool isValidOrganizerPhone(String raw) {
+  final trimmed = raw.trim();
+  if (!_organizerPhoneRegex.hasMatch(trimmed)) return false;
+  final digits = trimmed.replaceAll(RegExp(r'\D'), '').length;
+  return digits >= 6 && digits <= 20;
+}
+
+bool isValidOrganizerEmail(String raw) {
+  return _organizerEmailRegex.hasMatch(raw.trim());
+}
+
+Uri buildTelUri(String phone) {
+  final sanitized = phone.trim().replaceAll(RegExp(r'[^+0-9]'), '');
+  return Uri(scheme: 'tel', path: sanitized);
+}
+
+Uri buildMailtoUri(String email) {
+  return Uri(scheme: 'mailto', path: email.trim());
+}
+
+Future<bool> openCommunityUri(Uri uri) async {
+  const allowed = {'http', 'https', 'tel', 'mailto'};
+  if (!allowed.contains(uri.scheme.toLowerCase())) return false;
+  try {
+    return await launchUrl(uri, mode: LaunchMode.externalApplication);
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Validates and normalizes organizer contacts before submission.
+({List<CommunityOrganizerContact> contacts, String? error})
+validateCommunityOrganizerContacts(List<CommunityOrganizerContact> drafts) {
+  final out = <CommunityOrganizerContact>[];
+  for (int i = 0; i < drafts.length; i++) {
+    final name = drafts[i].name.trim();
+    final type = drafts[i].type.trim().toLowerCase();
+    final value = drafts[i].value.trim();
+    if (name.isEmpty && value.isEmpty) continue;
+    if (name.isEmpty) {
+      return (contacts: const [], error: 'Nama Kontak #${i + 1} wajib diisi.');
+    }
+    if (value.isEmpty) {
+      return (contacts: const [], error: 'Nilai Kontak #${i + 1} wajib diisi.');
+    }
+    if (type != 'phone' && type != 'email') {
+      return (
+        contacts: const [],
+        error: 'Jenis Kontak #${i + 1} harus Nomor Telepon atau Email.',
+      );
+    }
+    if (type == 'phone' && !isValidOrganizerPhone(value)) {
+      return (
+        contacts: const [],
+        error:
+            'Nomor telepon pada Kontak #${i + 1} tidak valid (gunakan 6–20 digit, boleh diawali + atau 0).',
+      );
+    }
+    if (type == 'email' && !isValidOrganizerEmail(value)) {
+      return (
+        contacts: const [],
+        error: 'Alamat email pada Kontak #${i + 1} tidak valid.',
+      );
+    }
+    out.add(CommunityOrganizerContact(name: name, type: type, value: value));
+  }
+  return (contacts: out, error: null);
 }
 
 /// Expandable multiline description field for Kegiatan and Pengumuman forms.
@@ -145,6 +219,7 @@ class CommunityVisualMapPicker extends StatefulWidget {
   final double height;
   final TileProvider? tileProvider;
   final bool initialTileError;
+  final bool readOnly;
 
   const CommunityVisualMapPicker({
     super.key,
@@ -154,6 +229,7 @@ class CommunityVisualMapPicker extends StatefulWidget {
     this.height = 220,
     this.tileProvider,
     this.initialTileError = false,
+    this.readOnly = false,
   });
 
   @override
@@ -238,19 +314,25 @@ class _CommunityVisualMapPickerState extends State<CommunityVisualMapPicker> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(
-          _hasPoint
-              ? 'Ketuk titik lain di peta untuk memindahkan pin lokasi.'
-              : 'Belum ada titik terpilih. Ketuk peta untuk menentukan lokasi secara manual atau tekan Ambil Lokasi Saat Ini.',
-          style: theme.textTheme.bodySmall?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
+        if (!widget.readOnly) ...[
+          Text(
+            _hasPoint
+                ? 'Ketuk titik lain di peta untuk memindahkan pin lokasi.'
+                : 'Belum ada titik terpilih. Ketuk peta untuk menentukan lokasi secara manual atau tekan Ambil Lokasi Saat Ini.',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           ),
-        ),
-        const SizedBox(height: 6),
+          const SizedBox(height: 6),
+        ],
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
           child: Container(
-            key: const Key('community-visual-map-picker'),
+            key: Key(
+              widget.readOnly
+                  ? 'community-visual-map-preview'
+                  : 'community-visual-map-picker',
+            ),
             height: widget.height,
             decoration: BoxDecoration(
               border: Border.all(
@@ -273,7 +355,7 @@ class _CommunityVisualMapPickerState extends State<CommunityVisualMapPicker> {
                         setState(() => _mapReady = true);
                       }
                     },
-                    onTap: (_, point) => _handleTap(point),
+                    onTap: widget.readOnly ? null : (_, point) => _handleTap(point),
                   ),
                   children: [
                     TileLayer(
@@ -1105,14 +1187,283 @@ class _LinkRowCard extends StatelessWidget {
   }
 }
 
-/// Read-only display of GPS Location and Additional Links for Detail screens.
-/// Renders nothing when neither GPS coordinates nor valid links are present.
+/// Multi-entry Organizer Contacts editor (phone or email) for Kegiatan & Pengumuman.
+class CommunityOrganizerContactsEditor extends StatefulWidget {
+  final List<CommunityOrganizerContact> contacts;
+  final ValueChanged<List<CommunityOrganizerContact>> onChanged;
+
+  const CommunityOrganizerContactsEditor({
+    super.key,
+    required this.contacts,
+    required this.onChanged,
+  });
+
+  @override
+  State<CommunityOrganizerContactsEditor> createState() =>
+      _CommunityOrganizerContactsEditorState();
+}
+
+class _CommunityOrganizerContactsEditorState
+    extends State<CommunityOrganizerContactsEditor> {
+  int _nextId = 0;
+  final List<int> _rowIds = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _syncRowIds();
+  }
+
+  @override
+  void didUpdateWidget(covariant CommunityOrganizerContactsEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncRowIds();
+  }
+
+  void _syncRowIds() {
+    while (_rowIds.length < widget.contacts.length) {
+      _rowIds.add(_nextId++);
+    }
+    if (_rowIds.length > widget.contacts.length) {
+      _rowIds.removeRange(widget.contacts.length, _rowIds.length);
+    }
+  }
+
+  void _addContact() {
+    _rowIds.add(_nextId++);
+    widget.onChanged([
+      ...widget.contacts,
+      const CommunityOrganizerContact(name: '', type: 'phone', value: ''),
+    ]);
+  }
+
+  void _removeContact(int index) {
+    if (index < _rowIds.length) {
+      _rowIds.removeAt(index);
+    }
+    final next = [...widget.contacts]..removeAt(index);
+    widget.onChanged(next);
+  }
+
+  void _updateContact(int index, {String? name, String? type, String? value}) {
+    final next = <CommunityOrganizerContact>[];
+    for (int i = 0; i < widget.contacts.length; i++) {
+      if (i == index) {
+        next.add(
+          CommunityOrganizerContact(
+            name: name ?? widget.contacts[i].name,
+            type: type ?? widget.contacts[i].type,
+            value: value ?? widget.contacts[i].value,
+          ),
+        );
+      } else {
+        next.add(widget.contacts[i]);
+      }
+    }
+    widget.onChanged(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    _syncRowIds();
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(
+          color: theme.dividerColor.withValues(alpha: 0.6),
+        ),
+        color: theme.colorScheme.surfaceContainerLowest,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.contact_phone_outlined,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Kontak Penyelenggara (Opsional)',
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              OutlinedButton.icon(
+                key: const Key('community-add-contact-btn'),
+                onPressed: _addContact,
+                icon: const Icon(Icons.add, size: 16),
+                label: const Text('Tambah Kontak'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (widget.contacts.isEmpty)
+            Text(
+              'Belum ada kontak penyelenggara. Tambahkan nomor telepon atau email panitia yang dapat dihubungi warga.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            )
+          else
+            Column(
+              children: [
+                for (int i = 0; i < widget.contacts.length; i++) ...[
+                  _ContactRowCard(
+                    key: ValueKey('community-contact-row-${_rowIds[i]}'),
+                    index: i,
+                    contact: widget.contacts[i],
+                    onNameChanged: (v) => _updateContact(i, name: v),
+                    onTypeChanged: (v) => _updateContact(i, type: v),
+                    onValueChanged: (v) => _updateContact(i, value: v),
+                    onRemove: () => _removeContact(i),
+                  ),
+                  if (i < widget.contacts.length - 1)
+                    const SizedBox(height: 10),
+                ],
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ContactRowCard extends StatelessWidget {
+  final int index;
+  final CommunityOrganizerContact contact;
+  final ValueChanged<String> onNameChanged;
+  final ValueChanged<String> onTypeChanged;
+  final ValueChanged<String> onValueChanged;
+  final VoidCallback onRemove;
+
+  const _ContactRowCard({
+    super.key,
+    required this.index,
+    required this.contact,
+    required this.onNameChanged,
+    required this.onTypeChanged,
+    required this.onValueChanged,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isEmail = contact.type == 'email';
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.4)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Kontak #${index + 1}',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              IconButton(
+                onPressed: onRemove,
+                tooltip: 'Hapus Kontak ${index + 1}',
+                icon: const Icon(
+                  Icons.delete_outline,
+                  size: 18,
+                  color: AppColors.danger,
+                ),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(),
+                padding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            key: Key('community-contact-name-$index'),
+            initialValue: contact.name,
+            onChanged: onNameChanged,
+            decoration: InputDecoration(
+              labelText: 'Nama Kontak',
+              hintText: 'Contoh: Ketua Panitia',
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            key: Key('community-contact-type-$index'),
+            initialValue: isEmail ? 'email' : 'phone',
+            decoration: InputDecoration(
+              labelText: 'Jenis Kontak',
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+            ),
+            items: const [
+              DropdownMenuItem(value: 'phone', child: Text('Nomor Telepon')),
+              DropdownMenuItem(value: 'email', child: Text('Email')),
+            ],
+            onChanged: (val) {
+              if (val != null) onTypeChanged(val);
+            },
+          ),
+          const SizedBox(height: 8),
+          TextFormField(
+            key: Key('community-contact-value-$index'),
+            initialValue: contact.value,
+            onChanged: onValueChanged,
+            keyboardType: isEmail
+                ? TextInputType.emailAddress
+                : TextInputType.phone,
+            decoration: InputDecoration(
+              labelText: isEmail ? 'Alamat Email' : 'Nomor Telepon',
+              hintText: isEmail
+                  ? 'Contoh: panitia@email.com'
+                  : 'Contoh: 081234567890 atau +62812...',
+              isDense: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Read-only interactive display of Organizer Contacts, GPS Map Preview,
+/// and Additional Links for Detail screens.
+/// Renders nothing when no contacts, GPS coordinates, or valid links exist.
 class CommunityLocationAndLinksDisplay extends StatelessWidget {
   final double? latitude;
   final double? longitude;
   final String? address;
   final List<CommunityAdditionalLink> links;
+  final List<CommunityOrganizerContact> contacts;
   final Future<bool> Function(String url)? onOpenUrl;
+  final Future<bool> Function(Uri uri)? onOpenUri;
+  final Future<void> Function(String text)? onCopyText;
+  final TileProvider? tileProvider;
 
   const CommunityLocationAndLinksDisplay({
     super.key,
@@ -1120,8 +1471,39 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
     this.longitude,
     this.address,
     this.links = const [],
+    this.contacts = const [],
     this.onOpenUrl,
+    this.onOpenUri,
+    this.onCopyText,
+    this.tileProvider,
   });
+
+  Future<void> _copy(BuildContext context, String text) async {
+    if (onCopyText != null) {
+      await onCopyText!(text);
+    } else {
+      await Clipboard.setData(ClipboardData(text: text));
+    }
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Berhasil disalin'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _open(Uri uri) async {
+    if (onOpenUri != null) {
+      await onOpenUri!(uri);
+      return;
+    }
+    if (onOpenUrl != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      await onOpenUrl!(uri.toString());
+      return;
+    }
+    await openCommunityUri(uri);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1130,16 +1512,146 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
     final validLinks = links
         .where((l) => l.title.trim().isNotEmpty && isSafeCommunityHttpUrl(l.url))
         .toList(growable: false);
+    final validContacts = contacts
+        .where(
+          (c) =>
+              c.name.trim().isNotEmpty &&
+              ((c.type == 'phone' && isValidOrganizerPhone(c.value)) ||
+                  (c.type == 'email' && isValidOrganizerEmail(c.value))),
+        )
+        .toList(growable: false);
 
-    if (!hasGps && validLinks.isEmpty) {
+    if (!hasGps && validLinks.isEmpty && validContacts.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final openUrl = onOpenUrl ?? UrlDetector.openUrl;
+    final mapsUri =
+        hasGps ? buildGoogleMapsCoordinateUri(latitude!, longitude!) : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (validContacts.isNotEmpty) ...[
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.md),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: theme.dividerColor.withValues(alpha: 0.5),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      Icons.contact_phone_outlined,
+                      size: 18,
+                      color: theme.colorScheme.primary,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Kontak Penyelenggara',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (int i = 0; i < validContacts.length; i++) ...[
+                  Builder(
+                    builder: (context) {
+                      final c = validContacts[i];
+                      final isEmail = c.type == 'email';
+                      final uri = isEmail
+                          ? buildMailtoUri(c.value)
+                          : buildTelUri(c.value);
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface,
+                          borderRadius: BorderRadius.circular(AppRadius.sm),
+                          border: Border.all(
+                            color: theme.dividerColor.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                key: Key('community-contact-open-$i'),
+                                onTap: () => _open(uri),
+                                borderRadius: BorderRadius.circular(6),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 2),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        c.name,
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            isEmail
+                                                ? Icons.email_outlined
+                                                : Icons.phone_outlined,
+                                            size: 15,
+                                            color: theme.colorScheme.primary,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              c.value,
+                                              style: theme.textTheme.bodyMedium
+                                                  ?.copyWith(
+                                                color:
+                                                    theme.colorScheme.primary,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              key: Key('community-contact-copy-$i'),
+                              tooltip:
+                                  'Salin ${isEmail ? 'email' : 'nomor'} ${c.name}',
+                              onPressed: () => _copy(context, c.value),
+                              icon: const Icon(Icons.copy_outlined, size: 18),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                  if (i < validContacts.length - 1) const SizedBox(height: 8),
+                ],
+              ],
+            ),
+          ),
+          if (hasGps || validLinks.isNotEmpty)
+            const SizedBox(height: AppSpacing.md),
+        ],
         if (hasGps) ...[
           Container(
             padding: const EdgeInsets.all(AppSpacing.md),
@@ -1162,15 +1674,24 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Lokasi GPS',
+                      'Lokasi & Peta',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                CommunityVisualMapPicker(
+                  latitude: latitude,
+                  longitude: longitude,
+                  onSelectPoint: (_, _) {},
+                  height: 190,
+                  readOnly: true,
+                  tileProvider: tileProvider,
+                ),
                 if (address != null && address!.trim().isNotEmpty) ...[
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
                   Text(address!.trim(), style: theme.textTheme.bodyMedium),
                 ],
                 const SizedBox(height: 4),
@@ -1181,19 +1702,29 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: () {
-                    final uri = buildGoogleMapsCoordinateUri(
-                      latitude!,
-                      longitude!,
-                    );
-                    openUrl(uri.toString());
-                  },
-                  icon: const Icon(Icons.map_outlined, size: 16),
-                  label: const Text('Buka di Google Maps'),
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('community-maps-open-btn'),
+                      onPressed: () => _open(mapsUri!),
+                      icon: const Icon(Icons.map_outlined, size: 16),
+                      label: const Text('Buka di Google Maps'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      key: const Key('community-maps-copy-btn'),
+                      onPressed: () => _copy(context, mapsUri!.toString()),
+                      icon: const Icon(Icons.copy_outlined, size: 16),
+                      label: const Text('Salin Link Maps'),
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
@@ -1228,41 +1759,61 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 for (int i = 0; i < validLinks.length; i++) ...[
-                  InkWell(
-                    onTap: () => openUrl(validLinks[i].url),
-                    borderRadius: BorderRadius.circular(AppRadius.sm),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                      border: Border.all(
+                        color: theme.dividerColor.withValues(alpha: 0.4),
                       ),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.sm),
-                        border: Border.all(
-                          color: theme.dividerColor.withValues(alpha: 0.4),
-                        ),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.open_in_new,
-                            size: 16,
-                            color: theme.colorScheme.primary,
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              validLinks[i].title,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: theme.colorScheme.primary,
-                                fontWeight: FontWeight.w600,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: InkWell(
+                            key: Key('community-link-open-$i'),
+                            onTap: () {
+                              final uri = Uri.tryParse(validLinks[i].url);
+                              if (uri != null) _open(uri);
+                            },
+                            borderRadius: BorderRadius.circular(6),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.open_in_new,
+                                    size: 16,
+                                    color: theme.colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      validLinks[i].title,
+                                      style: theme.textTheme.bodyMedium
+                                          ?.copyWith(
+                                        color: theme.colorScheme.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        IconButton(
+                          key: Key('community-link-copy-$i'),
+                          tooltip: 'Salin URL ${validLinks[i].title}',
+                          onPressed: () => _copy(context, validLinks[i].url),
+                          icon: const Icon(Icons.copy_outlined, size: 18),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ],
                     ),
                   ),
                   if (i < validLinks.length - 1) const SizedBox(height: 8),

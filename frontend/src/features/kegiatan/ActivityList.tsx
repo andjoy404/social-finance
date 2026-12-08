@@ -581,6 +581,7 @@ export function ActivityList() {
                 longitude={viewingActivity.location_longitude}
                 address={viewingActivity.location_address}
                 links={viewingActivity.additional_links}
+                contacts={viewingActivity.organizer_contacts}
               />
             </div>
 

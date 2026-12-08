@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   CommunityAnnouncement,
   CommunityAdditionalLink,
+  CommunityOrganizerContact,
   BannerTemplate,
   BannerStyleConfig,
   apiCreateAnnouncement,
@@ -13,8 +14,10 @@ import {
   AdditionalLinksEditor,
   ExpandableDescriptionField,
   GpsLocationPickerField,
+  OrganizerContactsEditor,
   type GpsLocationValue,
   validateAdditionalLinks,
+  validateOrganizerContacts,
 } from '@/components/CommunityFormExtras'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 
@@ -66,6 +69,9 @@ export function AnnouncementModal({
   const [additionalLinks, setAdditionalLinks] = useState<CommunityAdditionalLink[]>(
     announcement?.additional_links ? announcement.additional_links.map((l) => ({ ...l })) : [],
   )
+  const [organizerContacts, setOrganizerContacts] = useState<CommunityOrganizerContact[]>(
+    announcement?.organizer_contacts ? announcement.organizer_contacts.map((c) => ({ ...c })) : [],
+  )
   const [bodyExpanded, setBodyExpanded] = useState(false)
   const [priority, setPriority] = useState(announcement?.priority ?? initialTemplate?.default_priority ?? 10)
   const [displayOrder, setDisplayOrder] = useState(announcement?.display_order ?? 0)
@@ -90,6 +96,7 @@ export function AnnouncementModal({
       address: announcement?.location_address ?? null,
     },
     additionalLinks: announcement?.additional_links ? announcement.additional_links.map((l) => ({ ...l })) : [],
+    organizerContacts: announcement?.organizer_contacts ? announcement.organizer_contacts.map((c) => ({ ...c })) : [],
     priority: announcement?.priority ?? initialTemplate?.default_priority ?? 10,
     displayOrder: announcement?.display_order ?? 0,
     scheduledStart: announcement?.scheduled_start ? new Date(announcement.scheduled_start).toISOString().slice(0, 16) : '',
@@ -106,6 +113,7 @@ export function AnnouncementModal({
       deepLink,
       gpsLocation,
       additionalLinks,
+      organizerContacts,
       priority,
       displayOrder,
       scheduledStart,
@@ -186,6 +194,12 @@ export function AnnouncementModal({
       setError(linksError)
       return
     }
+    const { normalized: validContacts, error: contactsError } =
+      validateOrganizerContacts(organizerContacts)
+    if (contactsError) {
+      setError(contactsError)
+      return
+    }
 
     const session = getSessionPair()
     if (!session?.accessToken) return
@@ -209,6 +223,7 @@ export function AnnouncementModal({
         location_longitude: hasGps ? gpsLocation.longitude : null,
         location_address: hasGps && gpsLocation.address?.trim() ? gpsLocation.address.trim() : null,
         additional_links: validLinks,
+        organizer_contacts: validContacts,
         template_id: selectedTemplateId || null,
         scheduled_start: scheduledStart ? new Date(scheduledStart).toISOString() : null,
         scheduled_end: scheduledEnd ? new Date(scheduledEnd).toISOString() : null,
@@ -356,6 +371,8 @@ export function AnnouncementModal({
             expanded={bodyExpanded}
             onToggleExpand={() => setBodyExpanded((v) => !v)}
           />
+
+          <OrganizerContactsEditor contacts={organizerContacts} onChange={setOrganizerContacts} />
 
           <GpsLocationPickerField value={gpsLocation} onChange={setGpsLocation} />
 

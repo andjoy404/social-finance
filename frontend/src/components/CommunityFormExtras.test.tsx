@@ -5,6 +5,7 @@ import { AnnouncementModal } from '@/features/pengumuman/AnnouncementModal'
 import {
   CommunityLocationAndLinksDisplay,
   validateAdditionalLinks,
+  validateOrganizerContacts,
 } from '@/components/CommunityFormExtras'
 import * as api from '@/app/api'
 
@@ -409,6 +410,105 @@ describe('Community Enhancements — Web Forms & Display', () => {
       expect(latInput).toHaveValue('')
       expect(lngInput).toHaveValue('')
       expect(linkInput).toHaveValue('')
+    })
+  })
+
+  it('validates and manages multiple organizer contacts (phone & email) and interactive detail open/copy actions', async () => {
+    const check = validateOrganizerContacts([
+      { name: 'Ketua Panitia', type: 'phone', value: '081234567890' },
+      { name: 'Sekretariat', type: 'email', value: 'panitia@email.com' },
+      { name: ' ', type: 'phone', value: ' ' },
+    ])
+    expect(check.error).toBeNull()
+    expect(check.normalized).toEqual([
+      { name: 'Ketua Panitia', type: 'phone', value: '081234567890' },
+      { name: 'Sekretariat', type: 'email', value: 'panitia@email.com' },
+    ])
+    expect(
+      validateOrganizerContacts([{ name: 'Bad', type: 'email', value: 'not-email' }]).error,
+    ).toMatch(/email/i)
+    expect(
+      validateOrganizerContacts([{ name: 'Bad', type: 'phone', value: '123' }]).error,
+    ).toMatch(/telepon/i)
+
+    // Test adding, switching type, and submitting contacts in ActivityModal
+    const createSpy = vi.spyOn(api, 'apiCreateActivity').mockResolvedValue({} as any)
+    const { unmount } = render(<ActivityModal onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kontak/i }))
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kontak/i }))
+
+    fireEvent.change(screen.getByLabelText('Nama Kontak 1'), { target: { value: 'Ketua Panitia' } })
+    fireEvent.change(screen.getByLabelText('Nomor Telepon Kontak 1'), { target: { value: '081234567890' } })
+
+    fireEvent.change(screen.getByLabelText('Nama Kontak 2'), { target: { value: 'Sekretariat' } })
+    fireEvent.change(screen.getByLabelText('Jenis Kontak 2'), { target: { value: 'email' } })
+    fireEvent.change(screen.getByLabelText('Email Kontak 2'), { target: { value: 'panitia@email.com' } })
+
+    fireEvent.change(screen.getByPlaceholderText(/Contoh: Kerja Bakti Lingkungan/i), {
+      target: { value: 'Kegiatan Multi Kontak' },
+    })
+    const startInput = document.querySelector('input[type="datetime-local"]') as HTMLInputElement
+    fireEvent.change(startInput, { target: { value: '2026-12-22T08:00' } })
+    fireEvent.click(screen.getByRole('button', { name: /Tambah Kegiatan/i }))
+
+    await waitFor(() => {
+      expect(createSpy).toHaveBeenCalledTimes(1)
+    })
+    const sent = createSpy.mock.calls[0][1] as any
+    expect(sent.organizer_contacts).toEqual([
+      { name: 'Ketua Panitia', type: 'phone', value: '081234567890' },
+      { name: 'Sekretariat', type: 'email', value: 'panitia@email.com' },
+    ])
+    unmount()
+
+    // Test detail display: map preview, tel:, mailto:, URL, Google Maps, and clipboard copy
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText },
+      configurable: true,
+    })
+
+    render(
+      <CommunityLocationAndLinksDisplay
+        latitude={-6.2088}
+        longitude={106.8456}
+        address="Balai Warga RT 01"
+        contacts={[
+          { name: 'Ketua Panitia', type: 'phone', value: '081234567890' },
+          { name: 'Sekretariat', type: 'email', value: 'panitia@email.com' },
+        ]}
+        links={[{ title: 'Pendaftaran Peserta', url: 'https://example.com/daftar' }]}
+      />,
+    )
+
+    expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.208800')
+    expect(screen.getByRole('link', { name: /081234567890/i })).toHaveAttribute('href', 'tel:081234567890')
+    expect(screen.getByRole('link', { name: /panitia@email\.com/i })).toHaveAttribute(
+      'href',
+      'mailto:panitia%40email.com',
+    )
+    expect(screen.getByRole('link', { name: /Pendaftaran Peserta/i })).toHaveAttribute(
+      'href',
+      'https://example.com/daftar',
+    )
+
+    fireEvent.click(screen.getByLabelText('Salin nomor Ketua Panitia'))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('081234567890')
+      expect(screen.getByText('Berhasil disalin')).toBeInTheDocument()
+    })
+
+    fireEvent.click(screen.getByLabelText('Salin Link Google Maps'))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(
+        'https://www.google.com/maps/search/?api=1&query=-6.208800,106.845600',
+      )
+    })
+
+    fireEvent.click(screen.getByLabelText('Salin URL Pendaftaran Peserta'))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith('https://example.com/daftar')
     })
   })
 })

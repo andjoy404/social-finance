@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/mail"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -305,7 +306,85 @@ type AdditionalLink struct {
 	URL   string `json:"url"`
 }
 
-const maxAdditionalLinks = 50
+// OrganizerContact represents a single contact entry (phone or email) for an activity or announcement organizer.
+type OrganizerContact struct {
+	Name  string `json:"name"`
+	Type  string `json:"type"`  // "phone" or "email"
+	Value string `json:"value"` // stored as string to preserve leading zeros and '+' prefix
+}
+
+const (
+	maxAdditionalLinks   = 50
+	maxOrganizerContacts = 50
+)
+
+var (
+	organizerPhonePattern = regexp.MustCompile(`^\+?[0-9][0-9\s\-()]{5,24}$`)
+	organizerEmailPattern = regexp.MustCompile(`^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$`)
+)
+
+// ValidateAndNormalizeOrganizerContacts validates and normalizes optional organizer contacts.
+// Completely blank rows (empty name and empty value) are skipped.
+func ValidateAndNormalizeOrganizerContacts(contacts []OrganizerContact) ([]OrganizerContact, error) {
+	out := make([]OrganizerContact, 0, len(contacts))
+	for i, item := range contacts {
+		name := strings.TrimSpace(item.Name)
+		contactType := strings.ToLower(strings.TrimSpace(item.Type))
+		val := strings.TrimSpace(item.Value)
+
+		if name == "" && val == "" {
+			continue
+		}
+		if name == "" {
+			return nil, fmt.Errorf("%w: organizer_contacts[%d].name is required", ErrValidation, i)
+		}
+		if len(name) > 120 {
+			return nil, fmt.Errorf("%w: organizer_contacts[%d].name exceeds 120 characters", ErrValidation, i)
+		}
+		if val == "" {
+			return nil, fmt.Errorf("%w: organizer_contacts[%d].value is required", ErrValidation, i)
+		}
+		if len(val) > 200 {
+			return nil, fmt.Errorf("%w: organizer_contacts[%d].value exceeds 200 characters", ErrValidation, i)
+		}
+
+		switch contactType {
+		case "phone":
+			if !organizerPhonePattern.MatchString(val) {
+				return nil, fmt.Errorf("%w: organizer_contacts[%d].value must be a valid phone number", ErrValidation, i)
+			}
+			digits := 0
+			for _, ch := range val {
+				if ch >= '0' && ch <= '9' {
+					digits++
+				}
+			}
+			if digits < 6 || digits > 20 {
+				return nil, fmt.Errorf("%w: organizer_contacts[%d].value must contain 6 to 20 digits", ErrValidation, i)
+			}
+		case "email":
+			if !organizerEmailPattern.MatchString(val) {
+				return nil, fmt.Errorf("%w: organizer_contacts[%d].value must be a valid email address", ErrValidation, i)
+			}
+			addr, err := mail.ParseAddress(val)
+			if err != nil || addr.Address != val {
+				return nil, fmt.Errorf("%w: organizer_contacts[%d].value must be a valid email address", ErrValidation, i)
+			}
+		default:
+			return nil, fmt.Errorf("%w: organizer_contacts[%d].type must be 'phone' or 'email'", ErrValidation, i)
+		}
+
+		out = append(out, OrganizerContact{
+			Name:  name,
+			Type:  contactType,
+			Value: val,
+		})
+	}
+	if len(out) > maxOrganizerContacts {
+		return nil, fmt.Errorf("%w: organizer_contacts cannot exceed %d items", ErrValidation, maxOrganizerContacts)
+	}
+	return out, nil
+}
 
 // ValidateAndNormalizeCoordinates validates optional GPS coordinates and address metadata.
 // Both latitude and longitude must be provided together or both omitted.
@@ -387,9 +466,10 @@ type Activity struct {
 	LocationLatitude  *float64         `json:"location_latitude,omitempty"`
 	LocationLongitude *float64         `json:"location_longitude,omitempty"`
 	LocationAddress   *string          `json:"location_address,omitempty"`
-	AdditionalLinks   []AdditionalLink `json:"additional_links"`
-	Organizer         *string          `json:"organizer,omitempty"`
-	Status            string           `json:"status"`             // 'upcoming', 'ongoing', 'completed', 'cancelled'
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	Organizer         *string            `json:"organizer,omitempty"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
+	Status            string             `json:"status"`             // 'upcoming', 'ongoing', 'completed', 'cancelled'
 	PublicationStatus string           `json:"publication_status"` // 'draft', 'published'
 	ShowOnBanner      bool             `json:"show_on_banner"`
 	ArchivedAt        *time.Time       `json:"archived_at,omitempty"`
@@ -413,6 +493,7 @@ type CreateActivityRequest struct {
 	LocationAddress   *string            `json:"location_address"`
 	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
 	Organizer         *string            `json:"organizer"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
 	ShowOnBanner      bool               `json:"show_on_banner"`
 	PublishNow        bool               `json:"publish_now"`
 	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
@@ -431,6 +512,7 @@ type UpdateActivityRequest struct {
 	LocationAddress   *string            `json:"location_address"`
 	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
 	Organizer         *string            `json:"organizer"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
 	ShowOnBanner      bool               `json:"show_on_banner"`
 	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
 }
@@ -446,8 +528,9 @@ type Announcement struct {
 	LocationLatitude  *float64         `json:"location_latitude,omitempty"`
 	LocationLongitude *float64         `json:"location_longitude,omitempty"`
 	LocationAddress   *string          `json:"location_address,omitempty"`
-	AdditionalLinks   []AdditionalLink `json:"additional_links"`
-	TemplateID        *string          `json:"template_id,omitempty"`
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
+	TemplateID        *string            `json:"template_id,omitempty"`
 	ScheduledStart    *time.Time       `json:"scheduled_start,omitempty"`
 	ScheduledEnd      *time.Time       `json:"scheduled_end,omitempty"`
 	Priority          int              `json:"priority"`
@@ -473,6 +556,7 @@ type CreateAnnouncementRequest struct {
 	LocationLongitude *float64           `json:"location_longitude"`
 	LocationAddress   *string            `json:"location_address"`
 	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
 	TemplateID        *string            `json:"template_id"`
 	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
 	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601
@@ -492,6 +576,7 @@ type UpdateAnnouncementRequest struct {
 	LocationLongitude *float64           `json:"location_longitude"`
 	LocationAddress   *string            `json:"location_address"`
 	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	OrganizerContacts []OrganizerContact `json:"organizer_contacts"`
 	TemplateID        *string            `json:"template_id"`
 	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
 	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601

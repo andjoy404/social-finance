@@ -3,15 +3,19 @@ import {
   AimOutlined,
   CheckCircleOutlined,
   CompressOutlined,
+  CopyOutlined,
   DeleteOutlined,
   EnvironmentOutlined,
   ExclamationCircleOutlined,
   ExpandAltOutlined,
   LinkOutlined,
   LoadingOutlined,
+  MailOutlined,
+  PhoneOutlined,
   PlusOutlined,
+  UserOutlined,
 } from '@ant-design/icons'
-import type { CommunityAdditionalLink } from '@/app/api'
+import type { CommunityAdditionalLink, CommunityOrganizerContact } from '@/app/api'
 import { VisualLocationMapPicker } from '@/components/VisualLocationMapPicker'
 import {
   isValidLatLngRange,
@@ -79,6 +83,66 @@ export function validateAdditionalLinks(links: CommunityAdditionalLink[]): {
       }
     }
     normalized.push({ title, url })
+  }
+  return { normalized, error: null }
+}
+
+const ORGANIZER_PHONE_REGEX = /^\+?[0-9][0-9\s\-()]{5,24}$/
+const ORGANIZER_EMAIL_REGEX = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/
+
+export function isValidOrganizerPhone(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!ORGANIZER_PHONE_REGEX.test(trimmed)) return false
+  const digits = trimmed.replace(/\D/g, '').length
+  return digits >= 6 && digits <= 20
+}
+
+export function isValidOrganizerEmail(raw: string): boolean {
+  const trimmed = raw.trim()
+  return ORGANIZER_EMAIL_REGEX.test(trimmed)
+}
+
+export function buildTelHref(phone: string): string {
+  const sanitized = phone.trim().replace(/[^+0-9]/g, '')
+  return `tel:${sanitized}`
+}
+
+export function buildMailtoHref(email: string): string {
+  return `mailto:${encodeURIComponent(email.trim())}`
+}
+
+export function validateOrganizerContacts(contacts: CommunityOrganizerContact[]): {
+  normalized: CommunityOrganizerContact[]
+  error: string | null
+} {
+  const normalized: CommunityOrganizerContact[] = []
+  for (let i = 0; i < contacts.length; i++) {
+    const name = (contacts[i].name || '').trim()
+    const type = contacts[i].type
+    const value = (contacts[i].value || '').trim()
+    if (!name && !value) continue
+    if (!name) {
+      return { normalized: [], error: `Nama Kontak #${i + 1} wajib diisi.` }
+    }
+    if (!value) {
+      return { normalized: [], error: `Nilai Kontak #${i + 1} wajib diisi.` }
+    }
+    if (type !== 'phone' && type !== 'email') {
+      return { normalized: [], error: `Jenis Kontak #${i + 1} harus Nomor Telepon atau Email.` }
+    }
+    if (type === 'phone' && !isValidOrganizerPhone(value)) {
+      return {
+        normalized: [],
+        error: `Nomor telepon pada Kontak #${i + 1} tidak valid (gunakan 6–20 digit, boleh diawali + atau 0).`,
+      }
+    }
+    if (type === 'email' && !isValidOrganizerEmail(value)) {
+      return {
+        normalized: [],
+        error: `Alamat email pada Kontak #${i + 1} tidak valid.`,
+      }
+    }
+    normalized.push({ name, type, value })
   }
   return { normalized, error: null }
 }
@@ -739,11 +803,179 @@ export function AdditionalLinksEditor({ links, onChange }: AdditionalLinksEditor
   )
 }
 
+interface OrganizerContactsEditorProps {
+  contacts: CommunityOrganizerContact[]
+  onChange: (next: CommunityOrganizerContact[]) => void
+}
+
+export function OrganizerContactsEditor({ contacts, onChange }: OrganizerContactsEditorProps) {
+  const handleAdd = () => {
+    onChange([...contacts, { name: '', type: 'phone', value: '' }])
+  }
+
+  const handleUpdate = (
+    index: number,
+    field: keyof CommunityOrganizerContact,
+    val: string,
+  ) => {
+    const next = contacts.map((item, idx) =>
+      idx === index
+        ? {
+            ...item,
+            [field]: field === 'type' ? (val === 'email' ? 'email' : 'phone') : val,
+          }
+        : item,
+    )
+    onChange(next)
+  }
+
+  const handleRemove = (index: number) => {
+    onChange(contacts.filter((_, idx) => idx !== index))
+  }
+
+  return (
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 10,
+        border: '1px solid var(--sf-border)',
+        background: 'var(--sf-bg)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+          <UserOutlined style={{ color: 'var(--sf-accent)' }} />
+          <span>Kontak Penyelenggara (Opsional)</span>
+        </div>
+        <button
+          type="button"
+          className="sf-btn sf-btn-outline"
+          onClick={handleAdd}
+          style={{ fontSize: 12, padding: '6px 10px' }}
+        >
+          <PlusOutlined />
+          <span>Tambah Kontak</span>
+        </button>
+      </div>
+
+      {contacts.length === 0 ? (
+        <div style={{ fontSize: 12, color: 'var(--sf-text-muted)' }}>
+          Belum ada kontak penyelenggara. Tambahkan nomor telepon atau email panitia yang dapat dihubungi warga.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {contacts.map((item, idx) => {
+            const isEmail = item.type === 'email'
+            return (
+              <div
+                key={idx}
+                style={{
+                  padding: 10,
+                  borderRadius: 8,
+                  background: 'var(--sf-surface)',
+                  border: '1px solid var(--sf-border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)' }}>
+                    Kontak #{idx + 1}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemove(idx)}
+                    aria-label={`Hapus Kontak ${idx + 1}`}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--sf-danger)',
+                      cursor: 'pointer',
+                      fontSize: 12,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    <DeleteOutlined />
+                    <span>Hapus</span>
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+                  <input
+                    type="text"
+                    value={item.name}
+                    onChange={(e) => handleUpdate(idx, 'name', e.target.value)}
+                    placeholder="Nama Kontak (contoh: Ketua Panitia)"
+                    aria-label={`Nama Kontak ${idx + 1}`}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--sf-border)',
+                      background: 'var(--sf-bg)',
+                      color: 'var(--sf-text)',
+                      fontSize: 13,
+                      boxSizing: 'border-box',
+                    }}
+                  />
+                  <select
+                    value={item.type}
+                    onChange={(e) => handleUpdate(idx, 'type', e.target.value)}
+                    aria-label={`Jenis Kontak ${idx + 1}`}
+                    style={{
+                      width: '100%',
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid var(--sf-border)',
+                      background: 'var(--sf-bg)',
+                      color: 'var(--sf-text)',
+                      fontSize: 13,
+                      boxSizing: 'border-box',
+                    }}
+                  >
+                    <option value="phone">Nomor Telepon</option>
+                    <option value="email">Email</option>
+                  </select>
+                </div>
+
+                <input
+                  type={isEmail ? 'email' : 'tel'}
+                  value={item.value}
+                  onChange={(e) => handleUpdate(idx, 'value', e.target.value)}
+                  placeholder={isEmail ? 'Alamat Email (contoh: panitia@email.com)' : 'Nomor Telepon (contoh: 081234567890 atau +62812...)'}
+                  aria-label={isEmail ? `Email Kontak ${idx + 1}` : `Nomor Telepon Kontak ${idx + 1}`}
+                  style={{
+                    width: '100%',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--sf-border)',
+                    background: 'var(--sf-bg)',
+                    color: 'var(--sf-text)',
+                    fontSize: 13,
+                    boxSizing: 'border-box',
+                  }}
+                />
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
 interface CommunityLocationAndLinksDisplayProps {
   latitude?: number | null
   longitude?: number | null
   address?: string | null
   links?: CommunityAdditionalLink[] | null
+  contacts?: CommunityOrganizerContact[] | null
 }
 
 export function CommunityLocationAndLinksDisplay({
@@ -751,17 +983,118 @@ export function CommunityLocationAndLinksDisplay({
   longitude,
   address,
   links,
+  contacts,
 }: CommunityLocationAndLinksDisplayProps) {
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
   const hasGps =
     latitude != null && longitude != null && isValidCoordinate(latitude, longitude)
   const validLinks = (links ?? []).filter(
     (l) => l && l.title?.trim() && isSafeHttpUrl(l.url || ''),
   )
+  const validContacts = (contacts ?? []).filter(
+    (c) =>
+      c &&
+      c.name?.trim() &&
+      ((c.type === 'phone' && isValidOrganizerPhone(c.value || '')) ||
+        (c.type === 'email' && isValidOrganizerEmail(c.value || ''))),
+  )
 
-  if (!hasGps && validLinks.length === 0) return null
+  if (!hasGps && validLinks.length === 0 && validContacts.length === 0) return null
+
+  const handleCopy = async (key: string, text: string) => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      }
+      setCopiedKey(key)
+      window.setTimeout(() => {
+        setCopiedKey((prev) => (prev === key ? null : prev))
+      }, 2000)
+    } catch {
+      // Clipboard write may fail in restricted browser contexts
+    }
+  }
+
+  const mapsUrl = hasGps ? buildGoogleMapsCoordinateUrl(latitude!, longitude!) : ''
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {validContacts.length > 0 && (
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            border: '1px solid var(--sf-border)',
+            background: 'var(--sf-bg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+            <UserOutlined style={{ color: 'var(--sf-accent)' }} />
+            <span>Kontak Penyelenggara</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {validContacts.map((contact, idx) => {
+              const isEmail = contact.type === 'email'
+              const copyKey = `contact-${idx}`
+              const href = isEmail ? buildMailtoHref(contact.value) : buildTelHref(contact.value)
+              return (
+                <div
+                  key={`${contact.type}-${contact.value}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--sf-border)',
+                    background: 'var(--sf-surface)',
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: '1 1 180px' }}>
+                    <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text)' }}>
+                      {contact.name}
+                    </div>
+                    <a
+                      href={href}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        fontSize: 13,
+                        color: 'var(--sf-accent)',
+                        fontWeight: 600,
+                        textDecoration: 'none',
+                        wordBreak: 'break-word',
+                        marginTop: 2,
+                      }}
+                    >
+                      {isEmail ? <MailOutlined /> : <PhoneOutlined />}
+                      <span>{contact.value}</span>
+                    </a>
+                  </div>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-outline"
+                    onClick={() => void handleCopy(copyKey, contact.value)}
+                    aria-label={`Salin ${isEmail ? 'email' : 'nomor'} ${contact.name}`}
+                    style={{ fontSize: 12, padding: '5px 9px' }}
+                  >
+                    <CopyOutlined />
+                    <span>{copiedKey === copyKey ? 'Berhasil disalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
       {hasGps && (
         <div
           style={{
@@ -771,22 +1104,29 @@ export function CommunityLocationAndLinksDisplay({
             background: 'var(--sf-bg)',
             display: 'flex',
             flexDirection: 'column',
-            gap: 6,
+            gap: 8,
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
             <EnvironmentOutlined style={{ color: 'var(--sf-accent)' }} />
-            <span>Lokasi GPS</span>
+            <span>Lokasi & Peta</span>
           </div>
+          <VisualLocationMapPicker
+            latitude={latitude!}
+            longitude={longitude!}
+            onSelectPoint={() => {}}
+            height={200}
+            readOnly
+          />
           {address && (
             <div style={{ fontSize: 13, color: 'var(--sf-text)' }}>{address}</div>
           )}
           <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', fontFamily: 'monospace' }}>
             {latitude!.toFixed(6)}, {longitude!.toFixed(6)}
           </div>
-          <div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <a
-              href={buildGoogleMapsCoordinateUrl(latitude!, longitude!)}
+              href={mapsUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="sf-btn sf-btn-outline"
@@ -802,6 +1142,16 @@ export function CommunityLocationAndLinksDisplay({
               <EnvironmentOutlined />
               <span>Buka di Google Maps</span>
             </a>
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline"
+              onClick={() => void handleCopy('maps-url', mapsUrl)}
+              aria-label="Salin Link Google Maps"
+              style={{ fontSize: 12, padding: '6px 10px' }}
+            >
+              <CopyOutlined />
+              <span>{copiedKey === 'maps-url' ? 'Berhasil disalin' : 'Salin Link Maps'}</span>
+            </button>
           </div>
         </div>
       )}
@@ -823,31 +1173,55 @@ export function CommunityLocationAndLinksDisplay({
             <span>Link Tambahan</span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            {validLinks.map((link, idx) => (
-              <a
-                key={`${link.url}-${idx}`}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  border: '1px solid var(--sf-border)',
-                  background: 'var(--sf-surface)',
-                  color: 'var(--sf-accent)',
-                  fontSize: 13,
-                  fontWeight: 600,
-                  textDecoration: 'none',
-                  wordBreak: 'break-word',
-                }}
-              >
-                <LinkOutlined />
-                <span>{link.title}</span>
-              </a>
-            ))}
+            {validLinks.map((link, idx) => {
+              const copyKey = `link-${idx}`
+              return (
+                <div
+                  key={`${link.url}-${idx}`}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid var(--sf-border)',
+                    background: 'var(--sf-surface)',
+                  }}
+                >
+                  <a
+                    href={link.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                      color: 'var(--sf-accent)',
+                      fontSize: 13,
+                      fontWeight: 600,
+                      textDecoration: 'none',
+                      wordBreak: 'break-word',
+                      flex: '1 1 180px',
+                    }}
+                  >
+                    <LinkOutlined />
+                    <span>{link.title}</span>
+                  </a>
+                  <button
+                    type="button"
+                    className="sf-btn sf-btn-outline"
+                    onClick={() => void handleCopy(copyKey, link.url)}
+                    aria-label={`Salin URL ${link.title}`}
+                    style={{ fontSize: 12, padding: '5px 9px' }}
+                  >
+                    <CopyOutlined />
+                    <span>{copiedKey === copyKey ? 'Berhasil disalin' : 'Salin'}</span>
+                  </button>
+                </div>
+              )
+            })}
           </div>
         </div>
       )}

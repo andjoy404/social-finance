@@ -3545,6 +3545,12 @@ export interface CommunityAdditionalLink {
   url: string
 }
 
+export interface CommunityOrganizerContact {
+  name: string
+  type: 'phone' | 'email'
+  value: string
+}
+
 export interface CommunityActivity {
   id: string
   rt_id: string
@@ -3559,6 +3565,7 @@ export interface CommunityActivity {
   location_address?: string | null
   additional_links?: CommunityAdditionalLink[]
   organizer?: string | null
+  organizer_contacts?: CommunityOrganizerContact[]
   status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled'
   publication_status: 'draft' | 'published'
   show_on_banner: boolean
@@ -3581,6 +3588,7 @@ export interface CommunityAnnouncement {
   location_longitude?: number | null
   location_address?: string | null
   additional_links?: CommunityAdditionalLink[]
+  organizer_contacts?: CommunityOrganizerContact[]
   template_id?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null

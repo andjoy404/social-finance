@@ -401,6 +401,45 @@ List<CommunityAdditionalLink> _parseAdditionalLinks(dynamic raw) {
 }
 
 @immutable
+class CommunityOrganizerContact {
+  final String name;
+  final String type; // 'phone' or 'email'
+  final String value;
+
+  const CommunityOrganizerContact({
+    required this.name,
+    required this.type,
+    required this.value,
+  });
+
+  factory CommunityOrganizerContact.fromJson(Map<String, dynamic> json) {
+    final rawType = json['type']?.toString().toLowerCase() ?? 'phone';
+    return CommunityOrganizerContact(
+      name: json['name']?.toString() ?? '',
+      type: rawType == 'email' ? 'email' : 'phone',
+      value: json['value']?.toString() ?? '',
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'name': name,
+    'type': type,
+    'value': value,
+  };
+}
+
+List<CommunityOrganizerContact> _parseOrganizerContacts(dynamic raw) {
+  if (raw is! List) return const [];
+  return raw
+      .whereType<Map>()
+      .map(
+        (e) => CommunityOrganizerContact.fromJson(e.cast<String, dynamic>()),
+      )
+      .where((c) => c.name.trim().isNotEmpty && c.value.trim().isNotEmpty)
+      .toList(growable: false);
+}
+
+@immutable
 class CommunityActivity {
   final String id;
   final String rtId;
@@ -411,6 +450,7 @@ class CommunityActivity {
   final double? locationLongitude;
   final String? locationAddress;
   final List<CommunityAdditionalLink> additionalLinks;
+  final List<CommunityOrganizerContact> organizerContacts;
   final String? posterUrl;
   final String status; // upcoming, ongoing, completed, cancelled
   final String publicationStatus; // draft, published
@@ -439,6 +479,7 @@ class CommunityActivity {
     this.locationLongitude,
     this.locationAddress,
     this.additionalLinks = const [],
+    this.organizerContacts = const [],
     this.posterUrl,
     required this.status,
     required this.publicationStatus,
@@ -471,6 +512,7 @@ class CommunityActivity {
       locationLongitude: (json['location_longitude'] as num?)?.toDouble(),
       locationAddress: json['location_address'] as String?,
       additionalLinks: _parseAdditionalLinks(json['additional_links']),
+      organizerContacts: _parseOrganizerContacts(json['organizer_contacts']),
       posterUrl: json['poster_url'] as String?,
       status: json['status']?.toString() ?? 'upcoming',
       publicationStatus: json['publication_status']?.toString() ?? 'draft',
@@ -516,6 +558,7 @@ class CommunityAnnouncement {
   final double? locationLongitude;
   final String? locationAddress;
   final List<CommunityAdditionalLink> additionalLinks;
+  final List<CommunityOrganizerContact> organizerContacts;
   final String? templateId;
   final DateTime? scheduledStart;
   final DateTime? scheduledEnd;
@@ -538,6 +581,7 @@ class CommunityAnnouncement {
     this.locationLongitude,
     this.locationAddress,
     this.additionalLinks = const [],
+    this.organizerContacts = const [],
     this.templateId,
     this.scheduledStart,
     this.scheduledEnd,
@@ -562,6 +606,7 @@ class CommunityAnnouncement {
       locationLongitude: (json['location_longitude'] as num?)?.toDouble(),
       locationAddress: json['location_address'] as String?,
       additionalLinks: _parseAdditionalLinks(json['additional_links']),
+      organizerContacts: _parseOrganizerContacts(json['organizer_contacts']),
       templateId: json['template_id'] as String?,
       scheduledStart: json['scheduled_start'] != null
           ? DateTime.tryParse(json['scheduled_start'].toString())

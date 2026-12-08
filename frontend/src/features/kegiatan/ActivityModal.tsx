@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   CommunityActivity,
   CommunityAdditionalLink,
+  CommunityOrganizerContact,
   BannerStyleConfig,
   apiCreateActivity,
   apiUpdateActivity,
@@ -12,8 +13,10 @@ import {
   AdditionalLinksEditor,
   ExpandableDescriptionField,
   GpsLocationPickerField,
+  OrganizerContactsEditor,
   type GpsLocationValue,
   validateAdditionalLinks,
+  validateOrganizerContacts,
 } from '@/components/CommunityFormExtras'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 
@@ -55,6 +58,9 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
   const [additionalLinks, setAdditionalLinks] = useState<CommunityAdditionalLink[]>(
     activity?.additional_links ? activity.additional_links.map((l) => ({ ...l })) : [],
   )
+  const [organizerContacts, setOrganizerContacts] = useState<CommunityOrganizerContact[]>(
+    activity?.organizer_contacts ? activity.organizer_contacts.map((c) => ({ ...c })) : [],
+  )
   const [descExpanded, setDescExpanded] = useState(false)
   const [organizer, setOrganizer] = useState(activity?.organizer || '')
   const [styleConfig, setStyleConfig] = useState<BannerStyleConfig | null>(initialStyleConfig)
@@ -75,6 +81,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       address: activity?.location_address ?? null,
     },
     additionalLinks: activity?.additional_links ? activity.additional_links.map((l) => ({ ...l })) : [],
+    organizerContacts: activity?.organizer_contacts ? activity.organizer_contacts.map((c) => ({ ...c })) : [],
     organizer: activity?.organizer || '',
     showOnBanner: activity?.show_on_banner ?? true,
     publishNow: activity?.publication_status === 'published',
@@ -90,6 +97,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       location,
       gpsLocation,
       additionalLinks,
+      organizerContacts,
       organizer,
       showOnBanner,
       publishNow,
@@ -131,6 +139,12 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       setError(linksError)
       return
     }
+    const { normalized: validContacts, error: contactsError } =
+      validateOrganizerContacts(organizerContacts)
+    if (contactsError) {
+      setError(contactsError)
+      return
+    }
 
     const session = getSessionPair()
     if (!session?.accessToken) return
@@ -157,6 +171,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
         location_address: hasGps && gpsLocation.address?.trim() ? gpsLocation.address.trim() : null,
         additional_links: validLinks,
         organizer: organizer.trim() || null,
+        organizer_contacts: validContacts,
         show_on_banner: showOnBanner,
         style_config: styleConfig,
       }
@@ -361,6 +376,8 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
               />
             </div>
           </div>
+
+          <OrganizerContactsEditor contacts={organizerContacts} onChange={setOrganizerContacts} />
 
           <GpsLocationPickerField value={gpsLocation} onChange={setGpsLocation} />
 
