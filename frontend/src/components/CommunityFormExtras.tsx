@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AimOutlined,
   CheckCircleOutlined,
@@ -13,6 +13,11 @@ import {
 } from '@ant-design/icons'
 import type { CommunityAdditionalLink } from '@/app/api'
 import { VisualLocationMapPicker } from '@/components/VisualLocationMapPicker'
+import {
+  isValidLatLngRange,
+  parseCoordinateNumber,
+  parseGoogleMapsUrl,
+} from '@/components/googleMapsParser'
 
 function isValidCoordinate(lat: number, lon: number): boolean {
   return (
@@ -172,14 +177,39 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [mapsLinkInput, setMapsLinkInput] = useState('')
+  const [mapsLinkError, setMapsLinkError] = useState<string | null>(null)
+  const [latInput, setLatInput] = useState(
+    value.latitude != null ? String(value.latitude) : '',
+  )
+  const [lngInput, setLngInput] = useState(
+    value.longitude != null ? String(value.longitude) : '',
+  )
+  const [coordError, setCoordError] = useState<string | null>(null)
 
   const hasCoordinates =
     value.latitude != null &&
     value.longitude != null &&
     isValidCoordinate(value.latitude, value.longitude)
 
+  // Keep editable coordinate inputs synchronized with external coordinate updates
+  // (map tap, marker drag, Current Location, Edit prefill, or Hapus Lokasi).
+  useEffect(() => {
+    if (value.latitude != null && value.longitude != null && isValidCoordinate(value.latitude, value.longitude)) {
+      setLatInput(String(value.latitude))
+      setLngInput(String(value.longitude))
+      setCoordError(null)
+    } else {
+      setLatInput('')
+      setLngInput('')
+      setCoordError(null)
+    }
+  }, [value.latitude, value.longitude])
+
   const handleCaptureGps = () => {
     setErrorMsg(null)
+    setMapsLinkError(null)
+    setCoordError(null)
     setStatusMsg(null)
 
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -233,7 +263,53 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
 
   const handleManualMapSelect = (lat: number, lng: number) => {
     setErrorMsg(null)
+    setMapsLinkError(null)
+    setCoordError(null)
     setStatusMsg('Titik lokasi dipilih melalui peta.')
+    onChange({
+      latitude: lat,
+      longitude: lng,
+      address: value.address,
+    })
+  }
+
+  const handleApplyGoogleMapsLink = (rawOverride?: string) => {
+    const raw = rawOverride ?? mapsLinkInput
+    const result = parseGoogleMapsUrl(raw)
+    if (!result.ok) {
+      setMapsLinkError(result.error)
+      return
+    }
+    setMapsLinkError(null)
+    setErrorMsg(null)
+    setCoordError(null)
+    setStatusMsg('Koordinat berhasil diambil dari link Google Maps.')
+    onChange({
+      latitude: result.latitude,
+      longitude: result.longitude,
+      address: value.address,
+    })
+  }
+
+  const handleApplyManualCoordinates = () => {
+    if (!latInput.trim() && !lngInput.trim()) {
+      setCoordError('Masukkan Latitude dan Longitude terlebih dahulu, atau gunakan tombol Hapus Lokasi untuk mengosongkan.')
+      return
+    }
+    const lat = parseCoordinateNumber(latInput)
+    const lng = parseCoordinateNumber(lngInput)
+    if (lat == null || lng == null) {
+      setCoordError('Latitude dan Longitude harus berupa angka desimal yang valid (mendukung tanda minus).')
+      return
+    }
+    if (!isValidLatLngRange(lat, lng)) {
+      setCoordError('Koordinat di luar rentang valid (Latitude -90..90, Longitude -180..180).')
+      return
+    }
+    setCoordError(null)
+    setErrorMsg(null)
+    setMapsLinkError(null)
+    setStatusMsg('Koordinat manual berhasil diterapkan.')
     onChange({
       latitude: lat,
       longitude: lng,
@@ -243,7 +319,12 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
 
   const handleClear = () => {
     setErrorMsg(null)
+    setMapsLinkError(null)
+    setCoordError(null)
     setStatusMsg(null)
+    setMapsLinkInput('')
+    setLatInput('')
+    setLngInput('')
     onChange({ latitude: null, longitude: null, address: null })
   }
 
@@ -332,30 +413,164 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
         onSelectPoint={handleManualMapSelect}
       />
 
-      {hasCoordinates && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div
+      {/* Paste Google Maps Link */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text)' }}>
+          Paste Link Google Maps
+        </label>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <input
+            type="url"
+            value={mapsLinkInput}
+            onChange={(e) => {
+              setMapsLinkInput(e.target.value)
+              if (mapsLinkError) setMapsLinkError(null)
+            }}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData('text')
+              if (pasted && pasted.trim()) {
+                setMapsLinkInput(pasted.trim())
+                handleApplyGoogleMapsLink(pasted.trim())
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleApplyGoogleMapsLink()
+              }
+            }}
+            placeholder="https://www.google.com/maps?q=-6.200000,106.816666"
+            aria-label="Paste Link Google Maps"
             style={{
-              display: 'grid',
-              gridTemplateColumns: '1fr 1fr',
-              gap: 8,
-              fontSize: 12,
+              flex: '1 1 220px',
+              minWidth: 0,
               padding: '8px 10px',
               borderRadius: 8,
-              background: 'var(--sf-surface)',
               border: '1px solid var(--sf-border)',
+              background: 'var(--sf-surface)',
+              color: 'var(--sf-text)',
+              fontSize: 12,
+              boxSizing: 'border-box',
             }}
+          />
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={() => handleApplyGoogleMapsLink()}
+            style={{ fontSize: 12, padding: '6px 10px' }}
           >
-            <div>
-              <div style={{ color: 'var(--sf-text-muted)' }}>Latitude</div>
-              <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{value.latitude!.toFixed(6)}</div>
-            </div>
-            <div>
-              <div style={{ color: 'var(--sf-text-muted)' }}>Longitude</div>
-              <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{value.longitude!.toFixed(6)}</div>
-            </div>
+            <LinkOutlined />
+            <span>Ambil dari Link</span>
+          </button>
+        </div>
+        {mapsLinkError && (
+          <div role="alert" style={{ fontSize: 12, color: 'var(--sf-danger)' }}>
+            {mapsLinkError}
           </div>
+        )}
+      </div>
 
+      {/* Editable Latitude & Longitude */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))',
+            gap: 8,
+          }}
+        >
+          <div>
+            <label
+              htmlFor="community-gps-latitude"
+              style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}
+            >
+              Latitude
+            </label>
+            <input
+              id="community-gps-latitude"
+              type="text"
+              inputMode="decimal"
+              value={latInput}
+              onChange={(e) => {
+                setLatInput(e.target.value)
+                if (coordError) setCoordError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleApplyManualCoordinates()
+                }
+              }}
+              placeholder="-6.208800"
+              style={{
+                width: '100%',
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--sf-border)',
+                background: 'var(--sf-surface)',
+                color: 'var(--sf-text)',
+                fontSize: 12,
+                fontFamily: 'monospace',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+          <div>
+            <label
+              htmlFor="community-gps-longitude"
+              style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}
+            >
+              Longitude
+            </label>
+            <input
+              id="community-gps-longitude"
+              type="text"
+              inputMode="decimal"
+              value={lngInput}
+              onChange={(e) => {
+                setLngInput(e.target.value)
+                if (coordError) setCoordError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleApplyManualCoordinates()
+                }
+              }}
+              placeholder="106.845600"
+              style={{
+                width: '100%',
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--sf-border)',
+                background: 'var(--sf-surface)',
+                color: 'var(--sf-text)',
+                fontSize: 12,
+                fontFamily: 'monospace',
+                boxSizing: 'border-box',
+              }}
+            />
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={handleApplyManualCoordinates}
+            style={{ fontSize: 12, padding: '6px 10px' }}
+          >
+            Terapkan Koordinat
+          </button>
+          {coordError && (
+            <span role="alert" style={{ fontSize: 12, color: 'var(--sf-danger)' }}>
+              {coordError}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {hasCoordinates && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <input
             type="text"
             value={value.address || ''}
@@ -386,7 +601,7 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
               rel="noopener noreferrer"
               style={{ fontSize: 12, color: 'var(--sf-accent)', fontWeight: 600, textDecoration: 'none' }}
             >
-              <EnvironmentOutlined /> Lihat koordinat di Google Maps
+              <EnvironmentOutlined /> Lihat koordinat di Google Maps ({value.latitude!.toFixed(6)}, {value.longitude!.toFixed(6)})
             </a>
           </div>
         </div>

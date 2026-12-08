@@ -223,8 +223,14 @@ void main() {
 
       expect(fakeGps.callCount, 1);
       expect(find.text('Lokasi GPS berhasil diperoleh.'), findsOneWidget);
-      expect(find.text('-6.208800'), findsOneWidget);
-      expect(find.text('106.845600'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('community-gps-latitude-input'))).controller?.text,
+        '-6.2088',
+      );
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('community-gps-longitude-input'))).controller?.text,
+        '106.8456',
+      );
       expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
       expect(find.text('Hapus Lokasi'), findsOneWidget);
 
@@ -232,6 +238,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(savedLat, isNull);
       expect(savedLng, isNull);
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('community-gps-latitude-input'))).controller?.text,
+        isEmpty,
+      );
       expect(find.byKey(const Key('community-map-selected-marker')), findsNothing);
       expect(find.text('Ambil Lokasi Saat Ini'), findsOneWidget);
     });
@@ -305,8 +315,98 @@ void main() {
 
       expect(fakeGps.callCount, 0);
       expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
-      expect(find.text('-6.175392'), findsOneWidget);
-      expect(find.text('106.827153'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('community-gps-latitude-input'))).controller?.text,
+        '-6.175392',
+      );
+      expect(
+        tester.widget<TextField>(find.byKey(const Key('community-gps-longitude-input'))).controller?.text,
+        '106.827153',
+      );
+    });
+
+    testWidgets('supports Google Maps link parsing, manual coordinate editing, and preserves valid state on errors', (tester) async {
+      final fakeGps = _FakeGpsService();
+      double? savedLat;
+      double? savedLng;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: CommunityGpsLocationPicker(
+                  latitude: savedLat,
+                  longitude: savedLng,
+                  address: null,
+                  gpsService: fakeGps,
+                  tileProvider: _FakeTileProvider(),
+                  onChanged: (lat, lng, _) {
+                    setState(() {
+                      savedLat = lat;
+                      savedLng = lng;
+                    });
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1. Valid Google Maps link updates coordinates & shows marker
+      await tester.enterText(
+        find.byKey(const Key('community-google-maps-link-input')),
+        'https://www.google.com/maps/@-6.200000,106.816666,17z',
+      );
+      await tester.tap(find.byKey(const Key('community-google-maps-link-apply')));
+      await tester.pumpAndSettle();
+
+      expect(fakeGps.callCount, 0);
+      expect(savedLat, -6.2);
+      expect(savedLng, 106.816666);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
+
+      // 2. Short URL fails safely without overwriting coordinates
+      await tester.enterText(
+        find.byKey(const Key('community-google-maps-link-input')),
+        'https://maps.app.goo.gl/short123',
+      );
+      await tester.tap(find.byKey(const Key('community-google-maps-link-apply')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Link pendek Google Maps'), findsOneWidget);
+      expect(savedLat, -6.2);
+      expect(savedLng, 106.816666);
+
+      // 3. Invalid manual coordinate shows inline error & keeps marker unchanged
+      await tester.enterText(
+        find.byKey(const Key('community-gps-latitude-input')),
+        '95.0',
+      );
+      await tester.enterText(
+        find.byKey(const Key('community-gps-longitude-input')),
+        '106.816666',
+      );
+      await tester.tap(find.byKey(const Key('community-apply-coordinates-btn')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('di luar rentang valid'), findsOneWidget);
+      expect(savedLat, -6.2);
+
+      // 4. Valid manual coordinates update marker & state
+      await tester.enterText(
+        find.byKey(const Key('community-gps-latitude-input')),
+        '-6.1753924',
+      );
+      await tester.enterText(
+        find.byKey(const Key('community-gps-longitude-input')),
+        '106.8271528',
+      );
+      await tester.tap(find.byKey(const Key('community-apply-coordinates-btn')));
+      await tester.pumpAndSettle();
+      expect(savedLat, -6.1753924);
+      expect(savedLng, 106.8271528);
+      expect(find.byKey(const Key('community-map-selected-marker')), findsOneWidget);
     });
 
     testWidgets('handles GPS disabled & permission denied forever with settings action', (tester) async {

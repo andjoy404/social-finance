@@ -7,6 +7,7 @@ import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
 import 'package:social_finance/core/utils/url_launcher_utils.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/google_maps_parser.dart';
 import 'package:social_finance/features/security/data/gps_location_service.dart';
 import 'package:social_finance/features/security/presentation/widgets/gps_location_map_preview.dart';
 
@@ -403,9 +404,14 @@ class _CommunityGpsLocationPickerState
     extends State<CommunityGpsLocationPicker> {
   late final GpsLocationService _gpsService;
   late final TextEditingController _addressCtrl;
+  late final TextEditingController _mapsLinkCtrl;
+  late final TextEditingController _latCtrl;
+  late final TextEditingController _lngCtrl;
   bool _isLoading = false;
   String? _statusMessage;
   String? _errorMessage;
+  String? _mapsLinkError;
+  String? _coordError;
   GpsFailureKind? _failureKind;
 
   @override
@@ -413,6 +419,13 @@ class _CommunityGpsLocationPickerState
     super.initState();
     _gpsService = widget.gpsService ?? GeolocatorGpsLocationService();
     _addressCtrl = TextEditingController(text: widget.address ?? '');
+    _mapsLinkCtrl = TextEditingController();
+    _latCtrl = TextEditingController(
+      text: widget.latitude != null ? widget.latitude!.toString() : '',
+    );
+    _lngCtrl = TextEditingController(
+      text: widget.longitude != null ? widget.longitude!.toString() : '',
+    );
   }
 
   @override
@@ -422,11 +435,26 @@ class _CommunityGpsLocationPickerState
     if (nextAddr != _addressCtrl.text) {
       _addressCtrl.text = nextAddr;
     }
+    if (oldWidget.latitude != widget.latitude ||
+        oldWidget.longitude != widget.longitude) {
+      if (isValidCommunityCoordinate(widget.latitude, widget.longitude)) {
+        _latCtrl.text = widget.latitude!.toString();
+        _lngCtrl.text = widget.longitude!.toString();
+        _coordError = null;
+      } else {
+        _latCtrl.clear();
+        _lngCtrl.clear();
+        _coordError = null;
+      }
+    }
   }
 
   @override
   void dispose() {
     _addressCtrl.dispose();
+    _mapsLinkCtrl.dispose();
+    _latCtrl.dispose();
+    _lngCtrl.dispose();
     super.dispose();
   }
 
@@ -437,6 +465,8 @@ class _CommunityGpsLocationPickerState
     setState(() {
       _isLoading = true;
       _errorMessage = null;
+      _mapsLinkError = null;
+      _coordError = null;
       _statusMessage = null;
       _failureKind = null;
     });
@@ -474,6 +504,8 @@ class _CommunityGpsLocationPickerState
   void _handleManualMapSelect(double lat, double lng) {
     setState(() {
       _errorMessage = null;
+      _mapsLinkError = null;
+      _coordError = null;
       _failureKind = null;
       _statusMessage = 'Titik lokasi dipilih melalui peta.';
     });
@@ -484,10 +516,75 @@ class _CommunityGpsLocationPickerState
     );
   }
 
+  void _applyGoogleMapsLink() {
+    final result = parseGoogleMapsUrl(_mapsLinkCtrl.text);
+    if (!result.ok) {
+      setState(() {
+        _mapsLinkError = result.error;
+      });
+      return;
+    }
+    setState(() {
+      _mapsLinkError = null;
+      _errorMessage = null;
+      _coordError = null;
+      _failureKind = null;
+      _statusMessage = 'Koordinat berhasil diambil dari link Google Maps.';
+    });
+    widget.onChanged(
+      result.latitude!,
+      result.longitude!,
+      _addressCtrl.text.trim().isEmpty ? null : _addressCtrl.text.trim(),
+    );
+  }
+
+  void _applyManualCoordinates() {
+    if (_latCtrl.text.trim().isEmpty && _lngCtrl.text.trim().isEmpty) {
+      setState(() {
+        _coordError =
+            'Masukkan Latitude dan Longitude terlebih dahulu, atau gunakan tombol Hapus Lokasi untuk mengosongkan.';
+      });
+      return;
+    }
+    final lat = parseCoordinateNumber(_latCtrl.text);
+    final lng = parseCoordinateNumber(_lngCtrl.text);
+    if (lat == null || lng == null) {
+      setState(() {
+        _coordError =
+            'Latitude dan Longitude harus berupa angka desimal yang valid (mendukung tanda minus).';
+      });
+      return;
+    }
+    if (!isValidLatLngRange(lat, lng)) {
+      setState(() {
+        _coordError =
+            'Koordinat di luar rentang valid (Latitude -90..90, Longitude -180..180).';
+      });
+      return;
+    }
+    setState(() {
+      _coordError = null;
+      _errorMessage = null;
+      _mapsLinkError = null;
+      _failureKind = null;
+      _statusMessage = 'Koordinat manual berhasil diterapkan.';
+    });
+    widget.onChanged(
+      lat,
+      lng,
+      _addressCtrl.text.trim().isEmpty ? null : _addressCtrl.text.trim(),
+    );
+  }
+
   void _clearLocation() {
     _addressCtrl.clear();
+    _mapsLinkCtrl.clear();
+    _latCtrl.clear();
+    _lngCtrl.clear();
     setState(() {
       _errorMessage = null;
+      _mapsLinkError = null;
+      _coordError = null;
       _statusMessage = null;
       _failureKind = null;
     });
@@ -632,51 +729,112 @@ class _CommunityGpsLocationPickerState
             onSelectPoint: _handleManualMapSelect,
             tileProvider: widget.tileProvider,
           ),
-          if (_hasCoordinates) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.surface,
+          const SizedBox(height: 10),
+          // Paste Google Maps Link
+          TextField(
+            key: const Key('community-google-maps-link-input'),
+            controller: _mapsLinkCtrl,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onChanged: (_) {
+              if (_mapsLinkError != null) {
+                setState(() => _mapsLinkError = null);
+              }
+            },
+            onSubmitted: (_) => _applyGoogleMapsLink(),
+            decoration: InputDecoration(
+              labelText: 'Paste Link Google Maps',
+              hintText: 'https://www.google.com/maps?q=-6.200000,106.816666',
+              isDense: true,
+              errorText: _mapsLinkError,
+              border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(AppRadius.sm),
-                border: Border.all(
-                  color: theme.dividerColor.withValues(alpha: 0.4),
-                ),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Latitude', style: theme.textTheme.labelSmall),
-                        Text(
-                          widget.latitude!.toStringAsFixed(6),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Longitude', style: theme.textTheme.labelSmall),
-                        Text(
-                          widget.longitude!.toStringAsFixed(6),
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
+              suffixIcon: TextButton(
+                key: const Key('community-google-maps-link-apply'),
+                onPressed: _applyGoogleMapsLink,
+                child: const Text('Ambil'),
               ),
             ),
-            const SizedBox(height: 8),
+          ),
+          const SizedBox(height: 10),
+          // Editable Latitude & Longitude
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  key: const Key('community-gps-latitude-input'),
+                  controller: _latCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                    decimal: true,
+                  ),
+                  onChanged: (_) {
+                    if (_coordError != null) {
+                      setState(() => _coordError = null);
+                    }
+                  },
+                  onSubmitted: (_) => _applyManualCoordinates(),
+                  decoration: InputDecoration(
+                    labelText: 'Latitude',
+                    hintText: '-6.208800',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  key: const Key('community-gps-longitude-input'),
+                  controller: _lngCtrl,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    signed: true,
+                    decimal: true,
+                  ),
+                  onChanged: (_) {
+                    if (_coordError != null) {
+                      setState(() => _coordError = null);
+                    }
+                  },
+                  onSubmitted: (_) => _applyManualCoordinates(),
+                  decoration: InputDecoration(
+                    labelText: 'Longitude',
+                    hintText: '106.845600',
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.sm),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton(
+              key: const Key('community-apply-coordinates-btn'),
+              onPressed: _applyManualCoordinates,
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('Terapkan Koordinat'),
+            ),
+          ),
+          if (_coordError != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              _coordError!,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: AppColors.danger,
+              ),
+            ),
+          ],
+          if (_hasCoordinates) ...[
+            const SizedBox(height: 10),
             TextField(
               controller: _addressCtrl,
               decoration: InputDecoration(
@@ -706,7 +864,9 @@ class _CommunityGpsLocationPickerState
                   openUrl(uri.toString());
                 },
                 icon: const Icon(Icons.map_outlined, size: 16),
-                label: const Text('Buka di Google Maps'),
+                label: Text(
+                  'Buka di Google Maps (${widget.latitude!.toStringAsFixed(6)}, ${widget.longitude!.toStringAsFixed(6)})',
+                ),
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   padding: EdgeInsets.zero,

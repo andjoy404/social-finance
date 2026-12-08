@@ -147,8 +147,8 @@ describe('Community Enhancements — Web Forms & Display', () => {
     fireEvent.click(screen.getByRole('button', { name: /Ambil Lokasi Saat Ini/i }))
     await waitFor(() => {
       expect(screen.getByText(/Lokasi GPS berhasil diperoleh/i)).toBeInTheDocument()
-      expect(screen.getByText('-6.208800')).toBeInTheDocument()
-      expect(screen.getByText('106.845600')).toBeInTheDocument()
+      expect(screen.getByLabelText('Latitude')).toHaveValue('-6.2088')
+      expect(screen.getByLabelText('Longitude')).toHaveValue('106.8456')
     })
 
     // Add 2 custom links
@@ -204,7 +204,8 @@ describe('Community Enhancements — Web Forms & Display', () => {
     }
 
     render(<ActivityModal activity={existingActivity} onClose={onClose} onSuccess={onSuccess} />)
-    expect(screen.getByText('-6.208800')).toBeInTheDocument()
+    expect(screen.getByLabelText('Latitude')).toHaveValue('-6.2088')
+    expect(screen.getByLabelText('Longitude')).toHaveValue('106.8456')
     expect(screen.getByDisplayValue('Link 1')).toBeInTheDocument()
     expect(screen.getByDisplayValue('Link 2')).toBeInTheDocument()
 
@@ -322,8 +323,8 @@ describe('Community Enhancements — Web Forms & Display', () => {
       expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-has-marker', 'true')
       expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.175392')
       expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lng', '106.827153')
-      expect(screen.getByText('-6.175392')).toBeInTheDocument()
-      expect(screen.getByText('106.827153')).toBeInTheDocument()
+      expect(screen.getByLabelText('Latitude')).toHaveValue('-6.175392')
+      expect(screen.getByLabelText('Longitude')).toHaveValue('106.827153')
     })
     expect(mockGeo.getCurrentPosition).not.toHaveBeenCalled()
 
@@ -350,5 +351,64 @@ describe('Community Enhancements — Web Forms & Display', () => {
     expect(sentPayload.location_latitude).toBe(-6.181234)
     expect(sentPayload.location_longitude).toBe(106.831234)
     expect(mockGeo.getCurrentPosition).not.toHaveBeenCalled()
+  })
+
+  it('parses pasted Google Maps link, supports editable Latitude/Longitude, and protects existing coordinates on invalid input', async () => {
+    render(<ActivityModal onClose={vi.fn()} onSuccess={vi.fn()} />)
+
+    const linkInput = screen.getByLabelText('Paste Link Google Maps')
+    const applyLinkBtn = screen.getByRole('button', { name: /Ambil dari Link/i })
+    const latInput = screen.getByLabelText('Latitude')
+    const lngInput = screen.getByLabelText('Longitude')
+    const applyCoordBtn = screen.getByRole('button', { name: /Terapkan Koordinat/i })
+
+    // 1. Valid Google Maps link updates coordinates & marker
+    fireEvent.change(linkInput, {
+      target: { value: 'https://www.google.com/maps/@-6.200000,106.816666,17z' },
+    })
+    fireEvent.click(applyLinkBtn)
+    await waitFor(() => {
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.200000')
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lng', '106.816666')
+      expect(latInput).toHaveValue('-6.2')
+      expect(lngInput).toHaveValue('106.816666')
+    })
+
+    // 2. Invalid/short link does NOT overwrite existing coordinates
+    fireEvent.change(linkInput, {
+      target: { value: 'https://maps.app.goo.gl/shortxyz' },
+    })
+    fireEvent.click(applyLinkBtn)
+    await waitFor(() => {
+      expect(screen.getByText(/Link pendek Google Maps/i)).toBeInTheDocument()
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.200000')
+    })
+
+    // 3. Invalid manual coordinate does NOT move marker
+    fireEvent.change(latInput, { target: { value: '99.5' } })
+    fireEvent.change(lngInput, { target: { value: '106.816666' } })
+    fireEvent.click(applyCoordBtn)
+    await waitFor(() => {
+      expect(screen.getByText(/di luar rentang valid/i)).toBeInTheDocument()
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.200000')
+    })
+
+    // 4. Valid manual coordinate moves marker & preserves precision
+    fireEvent.change(latInput, { target: { value: '-6.1753924' } })
+    fireEvent.change(lngInput, { target: { value: '106.8271528' } })
+    fireEvent.click(applyCoordBtn)
+    await waitFor(() => {
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lat', '-6.175392')
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-marker-lng', '106.827153')
+    })
+
+    // 5. Hapus Lokasi clears marker and all inputs
+    fireEvent.click(screen.getByRole('button', { name: /Hapus Lokasi/i }))
+    await waitFor(() => {
+      expect(screen.getByTestId('visual-map-picker')).toHaveAttribute('data-has-marker', 'false')
+      expect(latInput).toHaveValue('')
+      expect(lngInput).toHaveValue('')
+      expect(linkInput).toHaveValue('')
+    })
   })
 })

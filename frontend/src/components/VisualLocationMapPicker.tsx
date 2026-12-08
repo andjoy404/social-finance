@@ -37,6 +37,7 @@ export function VisualLocationMapPicker({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
   const markerRef = useRef<L.Marker | null>(null)
+  const lastCenteredRef = useRef<{ lat: number; lng: number } | null>(null)
   const onSelectRef = useRef(onSelectPoint)
   onSelectRef.current = onSelectPoint
 
@@ -128,6 +129,7 @@ export function VisualLocationMapPicker({
     if (!map) return
 
     if (!hasPoint) {
+      lastCenteredRef.current = null
       if (markerRef.current) {
         markerRef.current.remove()
         markerRef.current = null
@@ -162,8 +164,12 @@ export function VisualLocationMapPicker({
       markerRef.current.setLatLng(targetLatLng)
     }
 
-    const nextZoom = Math.max(map.getZoom(), SELECTED_ZOOM)
-    map.setView(targetLatLng, nextZoom, { animate: true })
+    const prev = lastCenteredRef.current
+    if (!prev || prev.lat !== latitude! || prev.lng !== longitude!) {
+      lastCenteredRef.current = { lat: latitude!, lng: longitude! }
+      const nextZoom = Math.max(map.getZoom(), SELECTED_ZOOM)
+      map.setView(targetLatLng, nextZoom, { animate: true })
+    }
   }, [hasPoint, latitude, longitude])
 
   return (
