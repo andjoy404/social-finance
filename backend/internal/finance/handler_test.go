@@ -78,7 +78,7 @@ func setupTestRT(t *testing.T, pool *database.Pool, name string, rw int, rt stri
 	ctx := context.Background()
 	var id string
 	n := atomic.AddInt64(&rtCounter, 1)
-	uniqueRT := fmt.Sprintf("%s-%d", rt, n)
+	uniqueRT := fmt.Sprintf("%s-%d-%d", rt, time.Now().UnixNano(), n)
 	err := db.QueryRowContext(ctx,
 		`INSERT INTO rts (name, rw, rt, is_active) VALUES ($1, $2, $3, true) RETURNING id`,
 		name, rw, uniqueRT,

@@ -32,7 +32,7 @@ func setupTestApp(t *testing.T, pool *database.Pool, rtID string, rwIDs ...strin
 		RTIDs: []string{rtID},
 		RWIDs: rwIDs,
 	}
-	return buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	return buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 }
 
 func createTestUserToken(t *testing.T, userID, membershipID, rtID string, role auth.Role, jabatan auth.Jabatan) string {
@@ -179,12 +179,13 @@ func TestOperasional_HouseholdAndRWAccess(t *testing.T) {
 	router.ServeHTTP(recKasWrite, reqKasWrite)
 	require.Equal(t, http.StatusForbidden, recKasWrite.Code)
 
-	// 4. RT Kas read (transactions) is blocked (403 Forbidden)
+	// 4. RT Kas read (transactions) is accessible read-only via finance.read (200 OK),
+	//    while write (POST /api/v1/transactions) above remains 403 Forbidden.
 	reqKasRead := httptest.NewRequest(http.MethodGet, "/api/v1/transactions", nil)
 	reqKasRead.Header.Set("Authorization", "Bearer "+opToken)
 	recKasRead := httptest.NewRecorder()
 	router.ServeHTTP(recKasRead, reqKasRead)
-	require.Equal(t, http.StatusForbidden, recKasRead.Code)
+	require.Equal(t, http.StatusOK, recKasRead.Code)
 
 	// 5. RT Lokasi Dana is blocked (403 Forbidden)
 	reqLoc := httptest.NewRequest(http.MethodGet, "/api/v1/fund-locations", nil)

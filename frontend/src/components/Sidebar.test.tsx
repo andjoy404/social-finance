@@ -192,6 +192,7 @@ describe('Sidebar — AndJoy visual language', () => {
   it('does not show SuperAdmin links for warga', () => {
     renderSidebar(mockWargaUser)
     expect(screen.queryByText('Kelola RT')).not.toBeInTheDocument()
+    expect(screen.queryByText('Backup')).not.toBeInTheDocument()
     expect(screen.getByText('Notifikasi')).toBeInTheDocument()
   })
 
@@ -210,6 +211,7 @@ describe('Sidebar — AndJoy visual language', () => {
     expect(screen.queryByText('Kas')).not.toBeInTheDocument()
     expect(screen.queryByText('Iuran')).not.toBeInTheDocument()
     expect(screen.queryByText('Lokasi Dana')).not.toBeInTheDocument()
+    expect(screen.queryByText('Backup')).not.toBeInTheDocument()
   })
 
   it('shows Sampah and Keamanan for Ketua RT alongside normal RT nav items', () => {
@@ -340,10 +342,11 @@ describe('Sidebar — navigation items', () => {
     const links = screen.getAllByRole('link')
     // Total buttons = pin button only (logout removed → header user menu)
     const buttons = screen.getAllByRole('button')
-    expect(links.length).toBe(13) // Beranda, Keuangan, Kegiatan, Pengumuman, Kas, Iuran, Lokasi Dana, Warga, Kelola Keamanan, Buku Tamu, Notifikasi, Kelola RT, Kelola RW
+    expect(links.length).toBe(14) // Includes Backup for SuperAdmin
     expect(buttons.length).toBe(1) // pin toggle
     expect(screen.getByText('Notifikasi')).toBeInTheDocument()
     expect(screen.getByText('Buku Tamu')).toBeInTheDocument()
+    expect(screen.getByText('Backup')).toBeInTheDocument()
   })
 
   it('shows Notifikasi menu for Ketua RT and links to /notifikasi', () => {
@@ -446,6 +449,48 @@ describe('Sidebar — navigation items', () => {
     expect(screen.queryByText('Keamanan')).not.toBeInTheDocument()
     expect(screen.queryByText('Buku Tamu')).not.toBeInTheDocument()
     expect(screen.queryByText('Kelola RT')).not.toBeInTheDocument()
+  })
+
+  it('shows Keuangan menu for operasional when effectivePermissions includes finance.read', () => {
+    const mockOperasionalUser: AuthUser = {
+      id: 'user-operasional-002',
+      name: 'Position Operasional RT 002',
+      email: 'operasional-002@local.com',
+      systemRole: null,
+      role: 'warga',
+      jabatan: 'operasional',
+      rt: { id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b', name: 'Urena' },
+      rtCode: '002',
+      rtId: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+      rwId: 'rw-002',
+      effectivePermissions: ['finance.read', 'activities.read', 'announcements.read'],
+    }
+    renderSidebar(mockOperasionalUser)
+    expect(screen.getByText('Keuangan')).toBeInTheDocument()
+    expect(screen.getByText('Iuran')).toBeInTheDocument()
+    expect(screen.getByText('Data RW')).toBeInTheDocument()
+    expect(document.querySelector('a[href="/lokasi-dana"]')).not.toBeInTheDocument()
+  })
+
+  it('shows Keuangan menu for sosial when effectivePermissions includes finance.read', () => {
+    const mockSosialUser: AuthUser = {
+      id: 'user-sosial-002',
+      name: 'Position Sosial RT 002',
+      email: 'sosial-002@local.com',
+      systemRole: null,
+      role: 'warga',
+      jabatan: 'sosial',
+      rt: { id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b', name: 'Urena' },
+      rtCode: '002',
+      rtId: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+      rwId: 'rw-002',
+      effectivePermissions: ['finance.read', 'activities.read', 'announcements.read'],
+    }
+    renderSidebar(mockSosialUser)
+    expect(screen.getByText('Keuangan')).toBeInTheDocument()
+    expect(screen.getByText('Iuran')).toBeInTheDocument()
+    expect(screen.getByText('Data RW')).toBeInTheDocument()
+    expect(document.querySelector('a[href="/lokasi-dana"]')).not.toBeInTheDocument()
   })
 
   it('contains nav entry for /iuran (active route)', () => {

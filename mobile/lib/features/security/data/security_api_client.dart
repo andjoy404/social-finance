@@ -22,6 +22,13 @@ class SecurityApiException implements Exception {
       code == 'device_revoked' ||
       code == 'unauthorized';
 
+  bool get isGuestBookAccessDenied =>
+      statusCode == 403 ||
+      code == 'guest_book_duty_required' ||
+      code == 'guest_book_qr_mode_only' ||
+      code == 'guest_book_officer_required' ||
+      code == 'forbidden';
+
   @override
   String toString() => message;
 }
@@ -323,6 +330,161 @@ class SecurityApiClient {
       expiresAt: expiresAt,
     );
   }
+
+  Future<GuestBookAccessStatus> fetchGuestBookAccess() async {
+    try {
+      final res = await apiClient.get('/api/v1/security/guest-books/access');
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookAccessStatus.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memeriksa status akses Buku Tamu');
+    }
+  }
+
+  Future<GuestBookEntry> fetchGuestBookDetail(String entryId) async {
+    try {
+      final res = await apiClient.get('/api/v1/security/guest-books/$entryId');
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat detail Buku Tamu');
+    }
+  }
+
+  Future<GuestBookEntry> createOfficerGuestBook({
+    required String guestName,
+    String? phone,
+    required String purpose,
+    required String destinationLabel,
+    String? hostHouseholdId,
+    String? vehiclePlate,
+    String? notes,
+    String? photoKey,
+  }) async {
+    try {
+      final res = await apiClient.post(
+        '/api/v1/security/guest-books',
+        data: {
+          'guest_name': guestName.trim(),
+          if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
+          'purpose': purpose.trim(),
+          'destination_label': destinationLabel.trim(),
+          if (hostHouseholdId != null && hostHouseholdId.isNotEmpty)
+            'host_household_id': hostHouseholdId,
+          if (vehiclePlate != null && vehiclePlate.trim().isNotEmpty)
+            'vehicle_plate': vehiclePlate.trim(),
+          if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+          if (photoKey != null && photoKey.trim().isNotEmpty)
+            'photo_key': photoKey.trim(),
+        },
+      );
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mencatat tamu masuk');
+    }
+  }
+
+  Future<GuestBookEntry> checkoutOfficerGuestBook(String entryId) async {
+    try {
+      final res = await apiClient.post(
+        '/api/v1/security/guest-books/$entryId/checkout',
+      );
+      final data =
+          (res.data as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{};
+      return GuestBookEntry.fromJson(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mencatat tamu keluar');
+    }
+  }
+
+  Future<Uint8List> _downloadReportBytes(
+    String path, {
+    required Map<String, dynamic> queryParameters,
+    required String fallbackError,
+  }) async {
+    try {
+      final res = await apiClient.dio.get<List<int>>(
+        path,
+        queryParameters: queryParameters,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      final data = res.data;
+      if (data == null || data.isEmpty) {
+        throw SecurityApiException(fallbackError);
+      }
+      return Uint8List.fromList(data);
+    } on DioException catch (e) {
+      throw _extractDioError(e, fallbackError);
+    }
+  }
+
+  Future<Uint8List> exportGuestBooksXlsx({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/guest-books/export/xlsx',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Buku Tamu (XLSX)',
+  );
+
+  Future<Uint8List> exportGuestBooksPdf({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/guest-books/export/pdf',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Buku Tamu (PDF)',
+  );
+
+  Future<Uint8List> exportPaketReportsXlsx({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/paket/reports/export/xlsx',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Laporan Paket (XLSX)',
+  );
+
+  Future<Uint8List> exportPaketReportsPdf({
+    String? search,
+    String? status,
+    String? dateFrom,
+    String? dateTo,
+  }) => _downloadReportBytes(
+    '/api/v1/security/paket/reports/export/pdf',
+    queryParameters: {
+      if (search != null && search.trim().isNotEmpty) 'search': search.trim(),
+      if (status != null && status.isNotEmpty) 'status': status,
+      if (dateFrom != null && dateFrom.isNotEmpty) 'date_from': dateFrom,
+      if (dateTo != null && dateTo.isNotEmpty) 'date_to': dateTo,
+    },
+    fallbackError: 'Gagal mengekspor Laporan Paket (PDF)',
+  );
 
   Future<GuestBookPage> listManagerGuestBooks({
     String? search,
@@ -1134,6 +1296,158 @@ class SecurityApiClient {
       return PosWasteMonitoringResponse.fromJson(res.data ?? {});
     } on DioException catch (e) {
       throw _extractDioError(e, 'Gagal memuat daftar sampah belum diangkut');
+    }
+  }
+
+  // ── Attendance Method Settings & GPS Attendance ───────────────────────────
+
+  Future<AttendanceMethodConfig> fetchAttendanceSettings() async {
+    try {
+      final res = await apiClient.dio.get<Map<String, dynamic>>(
+        '/api/v1/security/settings',
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat konfigurasi metode absensi');
+    }
+  }
+
+  Future<AttendanceMethodConfig> switchAttendanceMethod(
+    String activeMethod,
+  ) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/settings/method',
+        data: {'active_method': activeMethod},
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mengubah metode absensi');
+    }
+  }
+
+  Future<AttendanceMethodConfig> updateGpsAccuracy(
+    int maxGpsAccuracyMeters,
+  ) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/settings/gps-accuracy',
+        data: {'max_gps_accuracy_meters': maxGpsAccuracyMeters},
+      );
+      return AttendanceMethodConfig.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal mengubah batas akurasi GPS');
+    }
+  }
+
+  Future<List<SecurityGpsLocation>> listGpsLocations({
+    bool activeOnly = false,
+  }) async {
+    try {
+      final res = await apiClient.dio.get<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations',
+        queryParameters: activeOnly ? {'active_only': 'true'} : null,
+      );
+      final list = res.data?['data'] as List? ?? [];
+      return list
+          .whereType<Map<String, dynamic>>()
+          .map(SecurityGpsLocation.fromJson)
+          .toList();
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memuat daftar lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> createGpsLocation({
+    required String name,
+    required double latitude,
+    required double longitude,
+    required int radiusMeters,
+    bool isActive = true,
+  }) async {
+    try {
+      final res = await apiClient.dio.post<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations',
+        data: {
+          'name': name,
+          'latitude': latitude,
+          'longitude': longitude,
+          'radius_meters': radiusMeters,
+          'is_active': isActive,
+        },
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal menambahkan lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> updateGpsLocation(
+    String id, {
+    String? name,
+    double? latitude,
+    double? longitude,
+    int? radiusMeters,
+    bool? isActive,
+  }) async {
+    try {
+      final res = await apiClient.dio.patch<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations/$id',
+        data: {
+          if (name != null) 'name': name,
+          if (latitude != null) 'latitude': latitude,
+          if (longitude != null) 'longitude': longitude,
+          if (radiusMeters != null) 'radius_meters': radiusMeters,
+          if (isActive != null) 'is_active': isActive,
+        },
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal memperbarui lokasi GPS');
+    }
+  }
+
+  Future<SecurityGpsLocation> deleteGpsLocation(String id) async {
+    try {
+      final res = await apiClient.dio.delete<Map<String, dynamic>>(
+        '/api/v1/security/gps-locations/$id',
+      );
+      return SecurityGpsLocation.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Gagal menonaktifkan lokasi GPS');
+    }
+  }
+
+  Future<GpsAttendanceResult> submitGpsAttendance({
+    required String action,
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required DateTime capturedAt,
+    String? shiftConfigId,
+    bool isMockLocation = false,
+    String? idempotencyKey,
+  }) async {
+    try {
+      final res = await apiClient.dio.post<Map<String, dynamic>>(
+        '/api/v1/security/attendance/gps',
+        data: {
+          'action': action,
+          'latitude': latitude,
+          'longitude': longitude,
+          'accuracy_meters': accuracyMeters,
+          'captured_at': capturedAt.toUtc().toIso8601String(),
+          if (shiftConfigId != null && shiftConfigId.isNotEmpty)
+            'shift_config_id': shiftConfigId,
+          if (isMockLocation) 'is_mock_location': true,
+        },
+        options: idempotencyKey != null && idempotencyKey.isNotEmpty
+            ? Options(headers: {'Idempotency-Key': idempotencyKey})
+            : null,
+      );
+      return GpsAttendanceResult.fromJson(res.data ?? {});
+    } on DioException catch (e) {
+      throw _extractDioError(e, 'Absensi GPS gagal diproses');
     }
   }
 }

@@ -216,18 +216,20 @@ type LoginResult struct {
 	RefreshToken string    `json:"refresh_token"`
 	ExpiresIn    int       `json:"expires_in"`
 	DeviceID     string    `json:"device_id,omitempty"`
+	MembershipID string    `json:"-"`
 	User         *UserInfo `json:"user"`
 }
 
 // UserInfo is the minimal user+RT info returned in login and /me responses.
 type UserInfo struct {
-	ID         string  `json:"id"`
-	Name       string  `json:"full_name"`
-	Email      string  `json:"email"`
-	SystemRole string  `json:"system_role,omitempty"`
-	Role       Role    `json:"role"`
-	Jabatan    string  `json:"jabatan,omitempty"`
-	RT         *RTInfo `json:"rt,omitempty"`
+	ID                   string   `json:"id"`
+	Name                 string   `json:"full_name"`
+	Email                string   `json:"email"`
+	SystemRole           string   `json:"system_role,omitempty"`
+	Role                 Role     `json:"role"`
+	Jabatan              string   `json:"jabatan,omitempty"`
+	EffectivePermissions []string `json:"effective_permissions,omitempty"`
+	RT                   *RTInfo  `json:"rt,omitempty"`
 }
 
 // RTInfo describes the user's active RT.
@@ -379,6 +381,7 @@ func (s *Service) Login(ctx context.Context, tx *sql.Tx, identifier, rawPassword
 			AccessToken:  accessToken,
 			RefreshToken: refreshToken,
 			ExpiresIn:    int(DefaultAccessTokenLifetime.Seconds()),
+			MembershipID: m.ID,
 			User: &UserInfo{
 				ID:         user.ID,
 				Name:       user.Fullname,

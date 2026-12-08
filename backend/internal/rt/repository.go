@@ -103,6 +103,16 @@ func Create(ctx context.Context, tx *sql.Tx, in CreateRTInput) (*RT, error) {
 		}
 		return nil, fmt.Errorf("create rt: %w", err)
 	}
+	// Atomically provision default QR attendance configuration for every newly created RT.
+	// Runs in the same transaction so provisioning failure never leaves an unconfigured RT.
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO attendance_method_configs (rt_id, active_method, max_gps_accuracy_meters)
+		 VALUES ($1, 'qr_code', 10)
+		 ON CONFLICT (rt_id) DO NOTHING`,
+		item.ID,
+	); err != nil {
+		return nil, fmt.Errorf("provision rt attendance method config: %w", err)
+	}
 	item.RWName = resolvedRWName
 	return &item, nil
 }

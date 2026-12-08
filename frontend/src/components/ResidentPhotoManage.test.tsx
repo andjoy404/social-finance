@@ -91,8 +91,8 @@ describe('ResidentPhotoManage', () => {
   })
 
   it('renders the upload button when user has resident.profile_photo.manage', () => {
-    const { getByText } = renderManage()
-    expect(getByText('Ubah Foto')).toBeInTheDocument()
+    const { getByRole } = renderManage()
+    expect(getByRole('button', { name: /cameraUbah/ })).toBeInTheDocument()
   })
 
   it('renders nothing when user lacks resident.profile_photo.manage', () => {
@@ -101,10 +101,10 @@ describe('ResidentPhotoManage', () => {
   })
 
   it('renders the upload button for super admin (permission bypass)', () => {
-    const { getByText } = renderManage({
+    const { getByRole } = renderManage({
       user: { id: 'u3', systemRole: 'super_admin', role: 'super_admin', jabatan: 'ketua', effectivePermissions: [] },
     })
-    expect(getByText('Ubah Foto')).toBeInTheDocument()
+    expect(getByRole('button', { name: /cameraUbah/ })).toBeInTheDocument()
   })
 
   it('rejects files larger than 5MB and never sends upload', () => {
@@ -121,9 +121,9 @@ describe('ResidentPhotoManage', () => {
     expect(uploadMock).not.toHaveBeenCalled()
   })
 
-  it('opens the file picker when Ubah Foto is clicked', async () => {
-    const { getByText } = renderManage()
-    fireEvent.click(getByText('Ubah Foto'))
+  it('opens the file picker when Ubah is clicked', async () => {
+    const { getByRole } = renderManage()
+    fireEvent.click(getByRole('button', { name: /cameraUbah/ }))
     // jsdom does not open native file dialogs; the hidden input must be the trigger target.
     expect(findFileInput(document.body as HTMLElement)).not.toBeNull()
   })
@@ -174,6 +174,9 @@ describe('ResidentPhotoManage', () => {
     await waitFor(() => expect(messageErrorMock).toHaveBeenCalledWith('Sesi berakhir, silakan masuk ulang.'))
 
     uploadMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    fireEvent.click(getByText('Batal'))
+    fireEvent.change(input, { target: { files: [tinyFile()] } })
+    expect(await findByText('Preview Foto')).toBeInTheDocument()
     fireEvent.click(getByText('Simpan'))
     await waitFor(() => expect(messageErrorMock).toHaveBeenCalledWith('Jaringan bermasalah, gagal mengunggah foto. Silakan coba lagi.'))
   })

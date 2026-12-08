@@ -1664,7 +1664,21 @@ func (r *Repository) ConsumeQRAndRecordAttendance(
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	// Idempotency replay guard for transient mobile network retries.
+	// Step 1: Common RT configuration lock FIRST (serializes with method switching & GPS).
+	cfg, err := r.lockRTAttendanceConfigTx(ctx, tx, rtID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.ActiveMethod != AttendanceMethodQR {
+		return nil, newAppError(
+			409,
+			"wrong_attendance_method",
+			"metode absensi aktif RT saat ini adalah GPS; absensi QR Code tidak diizinkan",
+			ErrConflict,
+		)
+	}
+
+	// Idempotency replay guard for transient mobile network retries (checked AFTER lock).
 	var scopedIdemKey string
 	if strings.TrimSpace(idemKey) != "" {
 		scopedIdemKey = "secscan:" + userID + ":" + strings.TrimSpace(idemKey)
@@ -1685,11 +1699,7 @@ func (r *Repository) ConsumeQRAndRecordAttendance(
 		}
 	}
 
-	if _, err := r.ValidateActiveOfficer(ctx, tx, rtID, userID); err != nil {
-		return nil, err
-	}
-
-	// Lock QR token row atomically for single-use anti-replay protection.
+	// Step 3: Lock QR token row atomically for single-use anti-replay protection.
 	tokenHash := HashToken(strings.TrimSpace(rawQRToken))
 	var qrID, qrRTID, deviceID, deviceName string
 	var deviceActive bool
@@ -1726,333 +1736,12 @@ func (r *Repository) ConsumeQRAndRecordAttendance(
 		return nil, newAppError(400, "qr_expired", "QR code has expired", ErrQRExpired)
 	}
 
-	// Find candidate active schedules for this officer near server `now`.
-	nowJkt := now.In(JakartaLoc)
-	todayStr := nowJkt.Format("2006-01-02")
-	yestStr := nowJkt.AddDate(0, 0, -1).Format("2006-01-02")
-	windowStartUpper := now.Add(12 * time.Hour)
-	windowEndLower := now.Add(-14 * time.Hour)
-	rows, err := tx.QueryContext(ctx, `
-		SELECT s.id, s.shift_config_id, s.shift_version, to_char(s.shift_date, 'YYYY-MM-DD'), to_char(ar.shift_date, 'YYYY-MM-DD'),
-		       s.shift_name_snapshot, to_char(s.start_time_snapshot, 'HH24:MI'), to_char(s.end_time_snapshot, 'HH24:MI'),
-		       s.crosses_midnight_snapshot, s.lateness_tolerance_minutes,
-		       s.check_in_window_before_minutes, s.check_in_window_after_minutes,
-		       s.absent_cutoff_minutes, s.missing_checkout_cutoff_minutes,
-		       s.scheduled_start_at, s.scheduled_end_at,
-		       ar.id, ar.status, ar.checked_in_at, ar.checked_out_at
-		FROM security_schedules s
-		LEFT JOIN LATERAL (
-			SELECT id, shift_date, status, checked_in_at, checked_out_at
-			FROM security_attendance_records
-			WHERE schedule_id = s.id
-			  AND (
-			        (s.shift_date IS NOT NULL AND shift_date = s.shift_date)
-			        OR (s.shift_date IS NULL AND shift_date IN ($5::date, $6::date))
-			      )
-			ORDER BY checked_in_at DESC NULLS LAST, created_at DESC
-			LIMIT 1
-		) ar ON true
-		WHERE s.rt_id = $1
-		  AND s.user_id = $2
-		  AND s.status = 'scheduled'
-		  AND s.is_active = true
-		  AND (
-		        s.scheduled_start_at IS NULL
-		        OR (s.scheduled_start_at <= $3 AND s.scheduled_end_at >= $4)
-		      )
-		ORDER BY s.created_at ASC
-		FOR UPDATE OF s
-	`, rtID, userID, windowStartUpper, windowEndLower, todayStr, yestStr)
+	// Delegate to shared attendance business flow (Steps 4–6).
+	rec, resolvedAction, msg, err := r.recordAttendanceCoreTx(
+		ctx, tx, rtID, userID, AttendanceMethodQR, action, shiftConfigID, &deviceID, &qrID, now,
+	)
 	if err != nil {
 		return nil, err
-	}
-
-	type candidate struct {
-		scheduleID, shiftConfigID, shiftDate, shiftName, startTime, endTime string
-		shiftVersion, tolMin, winBefore, winAfter, absentMin, missOutMin    int
-		crossesMidnight, isContinuous                                       bool
-		schedStart, schedEnd                                                time.Time
-		attID, attStatus                                                    sql.NullString
-		checkedIn, checkedOut                                               sql.NullTime
-	}
-	var candidates []candidate
-	for rows.Next() {
-		var c candidate
-		var schedDateNull, arDateNull sql.NullString
-		var schedStartNull, schedEndNull sql.NullTime
-		if err := rows.Scan(
-			&c.scheduleID, &c.shiftConfigID, &c.shiftVersion, &schedDateNull, &arDateNull,
-			&c.shiftName, &c.startTime, &c.endTime, &c.crossesMidnight,
-			&c.tolMin, &c.winBefore, &c.winAfter, &c.absentMin, &c.missOutMin,
-			&schedStartNull, &schedEndNull,
-			&c.attID, &c.attStatus, &c.checkedIn, &c.checkedOut,
-		); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		c.isContinuous = !schedDateNull.Valid
-		if schedDateNull.Valid {
-			c.shiftDate = schedDateNull.String
-		} else if arDateNull.Valid {
-			c.shiftDate = arDateNull.String
-		}
-		if schedStartNull.Valid && schedEndNull.Valid {
-			c.schedStart = schedStartNull.Time
-			c.schedEnd = schedEndNull.Time
-		} else {
-			// Compute dynamic wall-clock bounds around `now` (Asia/Jakarta)
-			nowJkt := now.In(JakartaLoc)
-			sh, sm, _, err1 := ParseHHMM(c.startTime)
-			eh, em, _, err2 := ParseHHMM(c.endTime)
-			if err1 == nil && err2 == nil {
-				tTodayStart := time.Date(nowJkt.Year(), nowJkt.Month(), nowJkt.Day(), sh, sm, 0, 0, JakartaLoc)
-				tTodayEnd := time.Date(nowJkt.Year(), nowJkt.Month(), nowJkt.Day(), eh, em, 0, 0, JakartaLoc)
-				if c.crossesMidnight || !tTodayEnd.After(tTodayStart) {
-					tTodayEnd = tTodayEnd.AddDate(0, 0, 1)
-				}
-				tYestStart := tTodayStart.AddDate(0, 0, -1)
-				tYestEnd := tTodayEnd.AddDate(0, 0, -1)
-
-				// For cross-midnight shift: if officer has an open check-in during yesterday's window, or current time is in yesterday's checkout window
-				if c.crossesMidnight && c.checkedIn.Valid && !c.checkedOut.Valid && !c.checkedIn.Time.Before(tYestStart.Add(-time.Duration(c.winBefore)*time.Minute)) && c.checkedIn.Time.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) {
-					c.schedStart = tYestStart.UTC()
-					c.schedEnd = tYestEnd.UTC()
-					c.shiftDate = tYestStart.Format("2006-01-02")
-				} else if c.crossesMidnight && nowJkt.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) && !nowJkt.After(tYestEnd.Add(time.Duration(c.missOutMin)*time.Minute)) {
-					c.schedStart = tYestStart.UTC()
-					c.schedEnd = tYestEnd.UTC()
-					c.shiftDate = tYestStart.Format("2006-01-02")
-				} else {
-					c.schedStart = tTodayStart.UTC()
-					c.schedEnd = tTodayEnd.UTC()
-					c.shiftDate = tTodayStart.Format("2006-01-02")
-				}
-			}
-		}
-
-		// In continuous date-independent shifts, a previous completed/closed session from an earlier calendar date
-		// must not block attendance on a new date.
-		if c.isContinuous && arDateNull.Valid && arDateNull.String != c.shiftDate {
-			c.attID = sql.NullString{}
-			c.attStatus = sql.NullString{}
-			c.checkedIn = sql.NullTime{}
-			c.checkedOut = sql.NullTime{}
-		}
-
-		candidates = append(candidates, c)
-	}
-	rows.Close()
-	if len(candidates) == 0 {
-		return nil, newAppError(400, "no_matching_schedule", "you do not have an active scheduled shift right now", ErrNoActiveSchedule)
-	}
-
-	targetShiftConfigID := strings.TrimSpace(shiftConfigID)
-	if targetShiftConfigID != "" {
-		var filtered []candidate
-		for _, c := range candidates {
-			if c.shiftConfigID == targetShiftConfigID || c.scheduleID == targetShiftConfigID {
-				filtered = append(filtered, c)
-			}
-		}
-		if len(filtered) > 0 {
-			candidates = filtered
-		}
-	}
-
-	reqAction := strings.ToLower(strings.TrimSpace(action))
-	if reqAction == "" {
-		reqAction = "auto"
-	}
-	if reqAction != "auto" && reqAction != "check_in" && reqAction != "check_out" {
-		return nil, newAppError(400, "validation_error", "action must be check_in, check_out, or auto", ErrValidation)
-	}
-
-	// Select best candidate matching the requested action.
-	var chosen *candidate
-	resolvedAction := reqAction
-
-	findOpenForCheckout := func() *candidate {
-		for i := range candidates {
-			c := &candidates[i]
-			st := StatusBelumHadir
-			if c.attStatus.Valid {
-				st = c.attStatus.String
-			}
-			if c.checkedIn.Valid && !c.checkedOut.Valid && (st == StatusHadir || st == StatusTerlambat) {
-				maxOut := c.schedEnd.Add(time.Duration(c.missOutMin) * time.Minute)
-				if !now.After(maxOut) {
-					return c
-				}
-			}
-		}
-		return nil
-	}
-
-	findOpenForCheckin := func() *candidate {
-		for i := range candidates {
-			c := &candidates[i]
-			st := StatusBelumHadir
-			if c.attStatus.Valid {
-				st = c.attStatus.String
-			}
-			if c.checkedIn.Valid || st != StatusBelumHadir {
-				continue
-			}
-			openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-			closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
-			if !now.Before(openAt) && !now.After(closeAt) {
-				return c
-			}
-		}
-		return nil
-	}
-
-	switch reqAction {
-	case "check_out":
-		chosen = findOpenForCheckout()
-		if chosen == nil {
-			// Give specific reason if already checked out vs not yet checked in.
-			for i := range candidates {
-				c := &candidates[i]
-				if c.checkedOut.Valid || (c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang) {
-					return nil, newAppError(409, "already_checked_out", "you have already checked out for this shift", ErrAlreadyCheckedOut)
-				}
-			}
-			return nil, newAppError(400, "checkout_before_checkin", "cannot check out before checking in", ErrCheckoutBeforeIn)
-		}
-	case "check_in":
-		chosen = findOpenForCheckin()
-		if chosen == nil {
-			for i := range candidates {
-				c := &candidates[i]
-				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
-				inWindow := !now.Before(openAt) && !now.After(closeAt)
-				if inWindow {
-					if c.checkedIn.Valid && !c.checkedOut.Valid {
-						return nil, newAppError(409, "already_checked_in", "you have already checked in for this shift", ErrAlreadyCheckedIn)
-					}
-					if c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang {
-						return nil, newAppError(409, "already_checked_out", "shift attendance is already completed", ErrAlreadyCheckedOut)
-					}
-					if c.attStatus.Valid && c.attStatus.String == StatusTidakHadir {
-						return nil, newAppError(400, "check_in_window_closed", "shift was already marked absent", ErrWindowClosed)
-					}
-				}
-			}
-			return nil, newAppError(400, "check_in_window_closed", "current time is outside your shift check-in window", ErrWindowClosed)
-		}
-	case "auto":
-		if c := findOpenForCheckout(); c != nil {
-			chosen = c
-			resolvedAction = "check_out"
-		} else if c := findOpenForCheckin(); c != nil {
-			chosen = c
-			resolvedAction = "check_in"
-		} else {
-			for i := range candidates {
-				c := &candidates[i]
-				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedStart.Add(time.Duration(c.winAfter) * time.Minute)
-				inWindow := !now.Before(openAt) && !now.After(closeAt)
-				if inWindow && c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang {
-					return nil, newAppError(409, "already_checked_out", "you have already completed attendance for this shift", ErrAlreadyCheckedOut)
-				}
-			}
-			return nil, newAppError(400, "check_in_window_closed", "current time is outside the allowed attendance window", ErrWindowClosed)
-		}
-	}
-
-	// Serialize concurrent attempts for this officer's schedule and date using transaction advisory lock
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1 || ':' || $2 || ':' || $3))`, rtID, chosen.scheduleID, chosen.shiftDate); err != nil {
-		return nil, err
-	}
-
-	// Ensure attendance row exists, then lock it directly via FOR UPDATE and re-verify state under READ COMMITTED.
-	if !chosen.attID.Valid {
-		var insertedID string
-		err := tx.QueryRowContext(ctx, `
-			INSERT INTO security_attendance_records (
-				rt_id, schedule_id, user_id, shift_config_id, shift_version, shift_date, status, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6::date, 'belum_hadir', $7, $7)
-			ON CONFLICT (schedule_id, shift_date) DO UPDATE SET updated_at = security_attendance_records.updated_at
-			RETURNING id
-		`, rtID, chosen.scheduleID, userID, chosen.shiftConfigID, chosen.shiftVersion, chosen.shiftDate, now).Scan(&insertedID)
-		if err != nil {
-			return nil, err
-		}
-		chosen.attID = sql.NullString{String: insertedID, Valid: true}
-	}
-
-	var lockedStatus string
-	var lockedCin, lockedCout sql.NullTime
-	if err := tx.QueryRowContext(ctx, `
-		SELECT status, checked_in_at, checked_out_at
-		FROM security_attendance_records
-		WHERE id = $1
-		FOR UPDATE
-	`, chosen.attID.String).Scan(&lockedStatus, &lockedCin, &lockedCout); err != nil {
-		return nil, err
-	}
-	if resolvedAction == "check_in" {
-		if lockedCin.Valid || lockedStatus != StatusBelumHadir {
-			return nil, newAppError(409, "already_checked_in", "you have already checked in for this shift", ErrAlreadyCheckedIn)
-		}
-	} else {
-		if !lockedCin.Valid || (lockedStatus != StatusHadir && lockedStatus != StatusTerlambat) {
-			return nil, newAppError(400, "checkout_before_checkin", "cannot check out before checking in", ErrCheckoutBeforeIn)
-		}
-		if lockedCout.Valid {
-			return nil, newAppError(409, "already_checked_out", "you have already checked out for this shift", ErrAlreadyCheckedOut)
-		}
-	}
-
-	if resolvedAction == "check_in" {
-		if err := reconcileExpiredOpenSessionsTx(ctx, tx, rtID, userID, chosen.attID.String, now); err != nil {
-			return nil, fmt.Errorf("reconcile expired open sessions before check-in: %w", err)
-		}
-
-		deadline := chosen.schedStart.Add(time.Duration(chosen.tolMin) * time.Minute)
-		status := StatusHadir
-		arrival := StatusHadir
-		lateMinutes := 0
-		if now.After(deadline) {
-			status = StatusTerlambat
-			arrival = StatusTerlambat
-			lateMinutes = int(now.Sub(chosen.schedStart) / time.Minute)
-			if lateMinutes < 1 {
-				lateMinutes = 1
-			}
-		}
-
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE security_attendance_records
-			SET status = $2,
-			    arrival_status = $3,
-			    late_minutes = $4,
-			    check_in_device_id = $5,
-			    check_in_qr_token_id = $6,
-			    checked_in_at = $7,
-			    updated_at = $7
-			WHERE id = $1
-		`, chosen.attID.String, status, arrival, lateMinutes, deviceID, qrID, now); err != nil {
-			if isPgUniqueConstraint(err, "uniq_security_attendance_user_open_session") {
-				return nil, newAppError(409, "active_open_session_exists", "petugas masih memiliki sesi absensi aktif pada shift lain yang belum absen pulang", ErrConflict)
-			}
-			return nil, err
-		}
-	} else {
-		if _, err := tx.ExecContext(ctx, `
-			UPDATE security_attendance_records
-			SET status = 'sudah_absen_pulang',
-			    check_out_device_id = $2,
-			    check_out_qr_token_id = $3,
-			    checked_out_at = $4,
-			    updated_at = $4
-			WHERE id = $1
-		`, chosen.attID.String, deviceID, qrID, now); err != nil {
-			return nil, err
-		}
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -2061,18 +1750,6 @@ func (r *Repository) ConsumeQRAndRecordAttendance(
 		WHERE id = $1
 	`, qrID, now, userID, resolvedAction); err != nil {
 		return nil, err
-	}
-
-	rec, err := r.getAttendanceByIDTx(ctx, tx, rtID, chosen.attID.String)
-	if err != nil {
-		return nil, err
-	}
-
-	msg := "Check-in berhasil dicatat"
-	if resolvedAction == "check_out" {
-		msg = "Check-out berhasil dicatat"
-	} else if rec.Status == StatusTerlambat {
-		msg = fmt.Sprintf("Check-in tercatat (Terlambat %d menit)", rec.LateMinutes)
 	}
 
 	res := &AttendanceScanResult{
@@ -2106,14 +1783,14 @@ func (r *Repository) getAttendanceByIDTx(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, rtID, id string) (*AttendanceRecord, error) {
 	var rec AttendanceRecord
-	var arrStatus, inDevID, inDevName, outDevID, outDevName sql.NullString
+	var attMethod, arrStatus, inDevID, inDevName, outDevID, outDevName sql.NullString
 	var cin, cout, absAt, missAt, schedStartNull, schedEndNull sql.NullTime
 	err := q.QueryRowContext(ctx, `
 		SELECT ar.id, ar.rt_id, ar.schedule_id, ar.user_id, u.full_name,
 		       ar.shift_config_id, ar.shift_version, to_char(ar.shift_date, 'YYYY-MM-DD'),
 		       s.shift_name_snapshot, to_char(s.start_time_snapshot, 'HH24:MI'), to_char(s.end_time_snapshot, 'HH24:MI'),
 		       s.crosses_midnight_snapshot, s.scheduled_start_at, s.scheduled_end_at,
-		       ar.status, ar.arrival_status, ar.late_minutes,
+		       ar.status, ar.attendance_method, ar.arrival_status, ar.late_minutes,
 		       ar.check_in_device_id, ind.device_name,
 		       ar.check_out_device_id, outd.device_name,
 		       ar.checked_in_at, ar.checked_out_at, ar.marked_absent_at, ar.marked_missing_checkout_at,
@@ -2129,7 +1806,7 @@ func (r *Repository) getAttendanceByIDTx(ctx context.Context, q interface {
 		&rec.ShiftConfigID, &rec.ShiftVersion, &rec.ShiftDate,
 		&rec.ShiftName, &rec.StartTime, &rec.EndTime, &rec.CrossesMidnight,
 		&schedStartNull, &schedEndNull,
-		&rec.Status, &arrStatus, &rec.LateMinutes,
+		&rec.Status, &attMethod, &arrStatus, &rec.LateMinutes,
 		&inDevID, &inDevName, &outDevID, &outDevName,
 		&cin, &cout, &absAt, &missAt, &rec.CorrectionLocked, &rec.CreatedAt, &rec.UpdatedAt,
 	)
@@ -2141,6 +1818,10 @@ func (r *Repository) getAttendanceByIDTx(ctx context.Context, q interface {
 	}
 	if schedEndNull.Valid {
 		rec.ScheduledEndAt = schedEndNull.Time
+	}
+	if attMethod.Valid {
+		v := attMethod.String
+		rec.AttendanceMethod = &v
 	}
 	assignAttendanceOptionals(&rec, arrStatus, inDevID, inDevName, outDevID, outDevName, cin, cout, absAt, missAt)
 	return &rec, nil
@@ -2256,7 +1937,7 @@ func (r *Repository) ListAttendance(ctx context.Context, rtID string, f Attendan
 		       ar.shift_config_id, ar.shift_version, to_char(ar.shift_date, 'YYYY-MM-DD'),
 		       s.shift_name_snapshot, to_char(s.start_time_snapshot, 'HH24:MI'), to_char(s.end_time_snapshot, 'HH24:MI'),
 		       s.crosses_midnight_snapshot, s.scheduled_start_at, s.scheduled_end_at,
-		       ar.status, ar.arrival_status, ar.late_minutes,
+		       ar.status, ar.attendance_method, ar.arrival_status, ar.late_minutes,
 		       ar.check_in_device_id, ind.device_name,
 		       ar.check_out_device_id, outd.device_name,
 		       ar.checked_in_at, ar.checked_out_at, ar.marked_absent_at, ar.marked_missing_checkout_at,
@@ -2280,14 +1961,14 @@ func (r *Repository) ListAttendance(ctx context.Context, rtID string, f Attendan
 	var list []AttendanceRecord
 	for rows.Next() {
 		var rec AttendanceRecord
-		var arrStatus, inDevID, inDevName, outDevID, outDevName sql.NullString
+		var attMethod, arrStatus, inDevID, inDevName, outDevID, outDevName sql.NullString
 		var cin, cout, absAt, missAt, schedStartNull, schedEndNull sql.NullTime
 		if err := rows.Scan(
 			&rec.ID, &rec.RTID, &rec.ScheduleID, &rec.UserID, &rec.OfficerName,
 			&rec.ShiftConfigID, &rec.ShiftVersion, &rec.ShiftDate,
 			&rec.ShiftName, &rec.StartTime, &rec.EndTime, &rec.CrossesMidnight,
 			&schedStartNull, &schedEndNull,
-			&rec.Status, &arrStatus, &rec.LateMinutes,
+			&rec.Status, &attMethod, &arrStatus, &rec.LateMinutes,
 			&inDevID, &inDevName, &outDevID, &outDevName,
 			&cin, &cout, &absAt, &missAt, &rec.CorrectionLocked, &rec.CreatedAt, &rec.UpdatedAt,
 		); err != nil {
@@ -2298,6 +1979,10 @@ func (r *Repository) ListAttendance(ctx context.Context, rtID string, f Attendan
 		}
 		if schedEndNull.Valid {
 			rec.ScheduledEndAt = schedEndNull.Time
+		}
+		if attMethod.Valid {
+			v := attMethod.String
+			rec.AttendanceMethod = &v
 		}
 		assignAttendanceOptionals(&rec, arrStatus, inDevID, inDevName, outDevID, outDevName, cin, cout, absAt, missAt)
 		list = append(list, rec)
@@ -2323,6 +2008,11 @@ func (r *Repository) CreateCorrection(
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Common RT configuration lock FIRST to serialize corrections with method switching.
+	if _, err := r.lockRTAttendanceConfigTx(ctx, tx, rtID, nil); err != nil {
+		return nil, err
+	}
 
 	var attRecordID string
 	var scheduleID, officerUserID, origStatus string
@@ -2485,6 +2175,11 @@ func (r *Repository) DecideCorrection(ctx context.Context, rtID, correctionID, a
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+
+	// Common RT configuration lock FIRST to serialize correction decisions with method switching.
+	if _, err := r.lockRTAttendanceConfigTx(ctx, tx, rtID, nil); err != nil {
+		return nil, err
+	}
 
 	var status, attID, officerID, reqBy, reqStatus, origStatus string
 	var reqCin, reqCout, origCin, origCout sql.NullTime
@@ -2913,11 +2608,11 @@ func (r *Repository) ListGuestBooks(ctx context.Context, rtID string, f GuestBoo
 	args = append(args, limit, offset)
 
 	q := fmt.Sprintf(`
-		SELECT g.id, g.rt_id, g.device_id, d.device_name, g.guest_name, g.phone,
+		SELECT g.id, g.rt_id, COALESCE(g.device_id::text, ''), COALESCE(d.device_name, 'Petugas Keamanan (GPS)'), g.guest_name, g.phone,
 		       g.purpose, g.host_household_id, g.destination_label, g.vehicle_plate, g.notes, g.photo_key,
 		       g.checked_in_at, g.checked_out_at, g.checkout_device_id, g.created_at, g.updated_at
 		FROM security_guest_books g
-		JOIN security_devices d ON d.id = g.device_id
+		LEFT JOIN security_devices d ON d.id = g.device_id
 		WHERE %s
 		ORDER BY g.checked_in_at ASC, g.id ASC
 		LIMIT $%d OFFSET $%d

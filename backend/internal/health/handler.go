@@ -13,6 +13,11 @@ type Pinger interface {
 
 // Handler returns an HTTP handler that checks application and database health.
 func Handler(p Pinger) http.HandlerFunc {
+	return HandlerWithStorage(p, nil)
+}
+
+// HandlerWithStorage checks both database and object storage connectivity when provided.
+func HandlerWithStorage(dbPinger Pinger, storagePinger Pinger) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 
@@ -20,14 +25,27 @@ func Handler(p Pinger) http.HandlerFunc {
 			"status": "ok",
 		}
 
-		if err := p.Ping(ctx); err != nil {
+		if err := dbPinger.Ping(ctx); err != nil {
 			resp["status"] = "unhealthy"
 			resp["database"] = "unhealthy"
+			if storagePinger != nil {
+				resp["storage"] = "unknown"
+			}
 			writeJSON(w, http.StatusServiceUnavailable, resp)
 			return
 		}
-
 		resp["database"] = "healthy"
+
+		if storagePinger != nil {
+			if err := storagePinger.Ping(ctx); err != nil {
+				resp["status"] = "unhealthy"
+				resp["storage"] = "unhealthy"
+				writeJSON(w, http.StatusServiceUnavailable, resp)
+				return
+			}
+			resp["storage"] = "healthy"
+		}
+
 		writeJSON(w, http.StatusOK, resp)
 	}
 }

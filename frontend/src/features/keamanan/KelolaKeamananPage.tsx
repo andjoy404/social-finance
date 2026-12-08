@@ -54,6 +54,7 @@ import { ResidentAvatar } from '@/components/ResidentAvatar'
 import { ResidentPhotoManage } from '@/components/ResidentPhotoManage'
 import { ScheduleImportModal } from './ScheduleImportModal'
 import { CorrectionDetailModal } from './CorrectionDetailModal'
+import { AttendanceGpsSettingsSection } from './AttendanceGpsSettingsSection'
 import {
   apiCancelSecuritySchedule,
   apiCreateSecurityCorrection,
@@ -1560,24 +1561,27 @@ export function KelolaKeamananPage() {
         )}
 
         {activeTab === 'devices' && (
-          <Card
-            extra={
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  deviceForm.resetFields()
-                  deviceInitialRef.current = { device_name: '', location_label: '' }
-                  setDeviceDirty(false)
-                  setDeviceModalOpen(true)
-                }}
-              >
-                Daftarkan Perangkat Pos
-              </Button>
-            }
-          >
-            <Table rowKey="id" loading={loading} dataSource={devices} columns={deviceColumns} />
-          </Card>
+          <>
+            <Card
+              extra={
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={() => {
+                    deviceForm.resetFields()
+                    deviceInitialRef.current = { device_name: '', location_label: '' }
+                    setDeviceDirty(false)
+                    setDeviceModalOpen(true)
+                  }}
+                >
+                  Daftarkan Perangkat Pos
+                </Button>
+              }
+            >
+              <Table rowKey="id" loading={loading} dataSource={devices} columns={deviceColumns} />
+            </Card>
+            <AttendanceGpsSettingsSection />
+          </>
         )}
 
         {activeTab === 'guest_books' && (

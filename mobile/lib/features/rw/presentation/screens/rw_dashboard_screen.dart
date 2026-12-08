@@ -935,7 +935,7 @@ class _RwDashboardScreenState extends ConsumerState<RwDashboardScreen>
     }
 
     final user = ref.watch(authRepositoryProvider)?.valueOrNull;
-    final canAccessLokasi = rwMembershipHasFeatureAccess(user, widget.rwId);
+    final canAccessLokasi = rwMembershipHasLokasiDanaAccess(user, widget.rwId);
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceAround,

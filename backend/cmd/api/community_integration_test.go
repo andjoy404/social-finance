@@ -63,7 +63,7 @@ func setupCommunityRouter(t *testing.T, rtIDs []string) (*database.Pool, http.Ha
 		RTIDs: rtIDs,
 		RWIDs: nil,
 	}
-	return pool, buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	return pool, buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 }
 
 func createCommunityTestUser(t *testing.T, pool *database.Pool, rtID string, role auth.Role, jabatan auth.Jabatan) (string, string) {

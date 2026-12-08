@@ -189,7 +189,7 @@ func TestPaket_WargaRecipientDeepLinkAndPhotosRBAC(t *testing.T) {
 		RTIDs: []string{rtA, rtB},
 		RWIDs: []string{},
 	}
-	router := buildRouter(pool, authHandler, &cfg, mockStore)
+	router := buildRouter(pool, authHandler, &cfg, nil, mockStore)
 
 	// Helper for HTTP requests
 	doReq := func(method, path, token string, body []byte) *httptest.ResponseRecorder {

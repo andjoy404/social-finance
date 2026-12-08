@@ -134,7 +134,7 @@ func setupProfilePhotoEnv(t *testing.T) *profilePhotoEnv {
 	authSvc := auth.NewService(auth.ServiceOptions{RefreshLifetime: 7 * 24 * 3600})
 	authHandler := auth.NewHandler(pool, authSvc)
 	cfg := auth.ScopingConfig{RTIDs: []string{rtA, rtB}}
-	env.router = buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	env.router = buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 	return env
 }
 

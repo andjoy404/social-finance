@@ -38,7 +38,7 @@ class _RwKeuanganScreenState extends ConsumerState<RwKeuanganScreen>
     _tabController = TabController(
       length: 2,
       vsync: this,
-      initialIndex: 0,
+      initialIndex: widget.initialTab.clamp(0, 1),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && widget.rwId.isNotEmpty) {
@@ -148,12 +148,28 @@ class _RwKeuanganScreenState extends ConsumerState<RwKeuanganScreen>
         user?['role'] == 'super_admin' ||
         user?['system_role'] == 'super_admin';
     final isExplicitMember = currentMembership?.source == 'explicit';
-    final hasFeatureAccess = rwMembershipHasFeatureAccess(user, widget.rwId,
-        rwMemberships: rwMemberships.map((m) => m.toJson()).toList());
     final userRwId = (user?['rw_id'] ?? '').toString().trim();
-    final showKas = isSuperAdmin || currentMembership != null || (userRwId.isNotEmpty && userRwId == widget.rwId);
-    final showLokasiDana = hasFeatureAccess;
-    final showNotifikasi = isSuperAdmin || isExplicitMember; // explicit read + SA; rt_inferred hidden
+    final widgetRwId = widget.rwId;
+    // Normalize RW ID comparison: try direct match, then strip 'rw-' prefix if present
+    final rwIdsMatch = userRwId == widgetRwId ||
+        (userRwId.length > 2 && widgetRwId.length > 2 &&
+            userRwId.replaceFirst('rw-', '') == widgetRwId.replaceFirst('rw-', '')) ||
+        (userRwId.length <= 2 && widgetRwId.length <= 2 &&
+            userRwId == widgetRwId) ||
+        (userRwId.isNotEmpty && widgetRwId.isNotEmpty &&
+            userRwId.replaceAll(RegExp(r'[^0-9]'), '') ==
+                widgetRwId.replaceAll(RegExp(r'[^0-9]'), ''));
+    final showKas =
+        isSuperAdmin ||
+        currentMembership != null ||
+        rwIdsMatch;
+    final showLokasiDana = rwMembershipHasLokasiDanaAccess(
+      user,
+      widget.rwId,
+      rwMemberships: rwMemberships.map((m) => m.toJson()).toList(),
+    );
+    final showNotifikasi =
+        isSuperAdmin || isExplicitMember; // explicit read + SA; rt_inferred hidden
     final tabCount = 1 + (showKas ? 1 : 0) + (showLokasiDana ? 1 : 0) + (showNotifikasi ? 1 : 0);
 
     // Recreate controller if tab count changed (e.g. inferred → explicit or
@@ -161,11 +177,13 @@ class _RwKeuanganScreenState extends ConsumerState<RwKeuanganScreen>
     // and allocate a new controller rather than mutating in place.
     if (_tabController == null || _tabController!.length != tabCount) {
       final oldIndex = _tabController?.index ?? widget.initialTab;
+      final desiredIndex =
+          (oldIndex == 0 && widget.initialTab != 0) ? widget.initialTab : oldIndex;
       _tabController?.dispose();
       _tabController = TabController(
         length: tabCount,
         vsync: this,
-        initialIndex: oldIndex.clamp(0, tabCount - 1),
+        initialIndex: desiredIndex.clamp(0, tabCount - 1),
       );
     }
 

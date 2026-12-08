@@ -29,6 +29,15 @@ bool _hasKasWriteAccess(WidgetRef ref) {
 
   final jabatan = authState?.valueOrNull?['jabatan'] as String?;
   // Sekretaris RT tidak memiliki WRITE Kas — hanya READ.
+  // Humas, Sosial, dan Operasional hanya memiliki akses READ Kas; tidak boleh WRITE transaksi.
+  if (jabatan == 'humas' ||
+      jabatan == 'humas_rt' ||
+      jabatan == 'seksi_humas' ||
+      jabatan == 'seksi_humas_rt' ||
+      jabatan == 'sosial' ||
+      jabatan == 'operasional') {
+    return false;
+  }
   if (jabatan != null &&
       (jabatan == 'ketua' ||
           jabatan == 'bendahara' ||
@@ -42,14 +51,14 @@ bool _hasKasWriteAccess(WidgetRef ref) {
 
 /// Check if user can access KAS report (Laporan KAS).
 ///
-/// View: semua kecuali jabatan keamanan/operasional (super_admin selalu boleh).
+/// View: semua kecuali jabatan keamanan/kebersihan (super_admin selalu boleh).
 /// Export: jabatan ketua/wakil_ketua atau role bendahara.
 bool _canAccessKasReport(WidgetRef ref) {
   final authState = ref.read(authRepositoryProvider);
   final user = authState?.valueOrNull;
   final jabatan = (user?['jabatan'] ?? '').toString().toLowerCase().trim();
   final systemRole = user?['system_role'] as String?;
-  final blocked = jabatan == 'keamanan' || jabatan == 'operasional';
+  final blocked = jabatan == 'keamanan' || jabatan == 'kebersihan';
   return systemRole == 'super_admin' || (user != null && !blocked);
 }
 

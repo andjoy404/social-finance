@@ -1,6 +1,7 @@
 import dayjs from 'dayjs'
 import customParseFormat from 'dayjs/plugin/customParseFormat'
 import { ApiError, authenticatedApiRequest, getSessionPair } from '@/app/api'
+import { extractFilenameFromContentDisposition } from './gpsUtils'
 
 dayjs.extend(customParseFormat)
 
@@ -968,4 +969,328 @@ export async function apiMarkSecurityReadReceipt(
   if (!res.ok) {
     await parseOrThrow(res, 'Gagal menandai telah dibaca')
   }
+}
+
+// ── Export Report (Buku Tamu & Paket — XLSX / PDF) ───────────────────────────
+
+export interface DownloadedReportFile {
+  blob: Blob
+  filename: string
+}
+
+async function fetchReportBlob(
+  url: string,
+  fallbackFilename: string,
+  expectedFormat: 'pdf' | 'xlsx',
+): Promise<DownloadedReportFile> {
+  const res = await authenticatedApiRequest(url, {
+    method: 'GET',
+    headers: authHeaders(),
+  })
+  if (!res.ok) {
+    let serverMsg: string | undefined
+    let serverCode = 'export_error'
+    try {
+      const json = (await res.json()) as { error?: { code?: string; message?: string } }
+      serverMsg = json?.error?.message
+      if (json?.error?.code) serverCode = json.error.code
+    } catch {
+      // Non-JSON error body
+    }
+    const friendly =
+      res.status === 400
+        ? serverMsg || 'Filter atau parameter laporan tidak valid.'
+        : res.status === 401
+          ? 'Sesi Anda telah berakhir. Silakan login kembali.'
+          : res.status === 403
+            ? serverMsg || 'Anda tidak memiliki izin untuk mengekspor laporan ini.'
+            : res.status >= 500
+              ? 'Server gagal membuat file laporan. Silakan coba lagi.'
+              : serverMsg || 'Gagal mengunduh laporan.'
+    throw new ApiError(serverCode, friendly, undefined, res.status)
+  }
+  const contentType = (res.headers.get('Content-Type') || '').toLowerCase()
+  const expectedMime =
+    expectedFormat === 'pdf'
+      ? 'application/pdf'
+      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  if (contentType && !contentType.includes(expectedMime) && !contentType.includes('application/octet-stream')) {
+    throw new ApiError(
+      'invalid_export_mime',
+      `Format file laporan tidak sesuai (diterima ${contentType}).`,
+      undefined,
+      500,
+    )
+  }
+  const filename = extractFilenameFromContentDisposition(
+    res.headers.get('Content-Disposition'),
+    fallbackFilename,
+  )
+  const blob = await res.blob()
+  return { blob, filename }
+}
+
+export async function apiExportGuestBooks(
+  format: 'xlsx' | 'pdf',
+  params: {
+    status?: string
+    search?: string
+    date_from?: string
+    date_to?: string
+  } = {},
+): Promise<DownloadedReportFile> {
+  const qs = new URLSearchParams()
+  if (params.status) qs.set('status', params.status)
+  if (params.search?.trim()) qs.set('search', params.search.trim())
+  if (params.date_from) qs.set('date_from', params.date_from)
+  if (params.date_to) qs.set('date_to', params.date_to)
+  const query = qs.toString() ? `?${qs.toString()}` : ''
+  const slug =
+    params.date_from && params.date_to
+      ? params.date_from === params.date_to
+        ? params.date_from
+        : `${params.date_from}_sd_${params.date_to}`
+      : 'semua-periode'
+  return fetchReportBlob(
+    `${BASE}/security/guest-books/export/${format}${query}`,
+    `Laporan-Buku-Tamu-${slug}.${format}`,
+    format,
+  )
+}
+
+export async function apiExportPaketReports(
+  format: 'xlsx' | 'pdf',
+  params: {
+    status?: string
+    search?: string
+    date_from?: string
+    date_to?: string
+  } = {},
+): Promise<DownloadedReportFile> {
+  const qs = new URLSearchParams()
+  if (params.status && params.status !== 'all') qs.set('status', params.status)
+  if (params.search?.trim()) qs.set('search', params.search.trim())
+  if (params.date_from) qs.set('date_from', params.date_from)
+  if (params.date_to) qs.set('date_to', params.date_to)
+  const query = qs.toString() ? `?${qs.toString()}` : ''
+  const slug =
+    params.date_from && params.date_to
+      ? params.date_from === params.date_to
+        ? params.date_from
+        : `${params.date_from}_sd_${params.date_to}`
+      : 'semua-periode'
+  return fetchReportBlob(
+    `${BASE}/security/paket/reports/export/${format}${query}`,
+    `Laporan-Paket-${slug}.${format}`,
+    format,
+  )
+}
+
+// ── Guest Book Access & Attendance GPS Settings / Check-In / Check-Out ───────
+
+export interface GuestBookAccessStatus {
+  active_method: 'qr_code' | 'gps'
+  can_access: boolean
+  can_write: boolean
+  is_on_duty: boolean
+  access_mode: 'manager' | 'gps_officer' | 'denied'
+  reason?: string
+  message?: string
+  active_session_id?: string | null
+}
+
+export interface AttendanceMethodConfig {
+  rt_id: string
+  active_method: 'qr_code' | 'gps'
+  max_gps_accuracy_meters: number
+  updated_at?: string
+}
+
+export interface SecurityGpsLocation {
+  id: string
+  rt_id: string
+  name: string
+  latitude: number
+  longitude: number
+  radius_meters: number
+  is_active: boolean
+  created_at?: string
+  updated_at?: string
+}
+
+export interface AttendanceOccurrence {
+  schedule_id: string
+  shift_config_id: string
+  shift_date: string
+  date_label: string
+  date_label_id: string
+  shift_name: string
+  start_time: string
+  end_time: string
+  crosses_midnight: boolean
+  status: string
+  status_label: string
+  checked_in_at?: string | null
+  checked_out_at?: string | null
+  can_check_in: boolean
+  can_check_out: boolean
+  attendance_id?: string | null
+}
+
+export interface OfficerAttendanceOverview {
+  server_time: string
+  timezone: string
+  current_schedule?: SecuritySchedule | null
+  current_record?: AttendanceRecord | null
+  upcoming_shifts?: SecuritySchedule[]
+  recent_history?: AttendanceRecord[]
+  occurrences?: AttendanceOccurrence[]
+}
+
+export interface GpsAttendancePayload {
+  action: 'check_in' | 'check_out' | 'auto'
+  latitude: number
+  longitude: number
+  accuracy_meters: number
+  captured_at: string
+  shift_config_id?: string
+  is_mock_location?: boolean
+}
+
+export interface GpsAttendanceResult {
+  success: boolean
+  attendance_method: string
+  action: 'check_in' | 'check_out'
+  distance_meters: number
+  location_id: string
+  location_name: string
+  attendance_status: string
+  record: AttendanceRecord
+  server_time: string
+  message: string
+}
+
+export async function apiGetGuestBookAccess(): Promise<GuestBookAccessStatus> {
+  const res = await authenticatedApiRequest(`${BASE}/security/guest-books/access`, {
+    method: 'GET',
+    headers: authHeaders(),
+  })
+  return parseOrThrow(res, 'Gagal memeriksa akses Buku Tamu')
+}
+
+export async function apiGetAttendanceSettings(): Promise<AttendanceMethodConfig> {
+  const res = await authenticatedApiRequest(`${BASE}/security/settings`, {
+    method: 'GET',
+    headers: authHeaders(),
+  })
+  return parseOrThrow(res, 'Gagal memuat pengaturan metode absensi')
+}
+
+export async function apiSwitchAttendanceMethod(
+  active_method: 'qr_code' | 'gps',
+): Promise<AttendanceMethodConfig> {
+  const res = await authenticatedApiRequest(`${BASE}/security/settings/method`, {
+    method: 'PATCH',
+    headers: authHeaders(true),
+    body: JSON.stringify({ active_method }),
+  })
+  return parseOrThrow(res, 'Gagal mengubah metode absensi')
+}
+
+export async function apiUpdateGpsAccuracy(
+  max_gps_accuracy_meters: number,
+): Promise<AttendanceMethodConfig> {
+  const res = await authenticatedApiRequest(`${BASE}/security/settings/gps-accuracy`, {
+    method: 'PATCH',
+    headers: authHeaders(true),
+    body: JSON.stringify({ max_gps_accuracy_meters }),
+  })
+  return parseOrThrow(res, 'Gagal mengubah batas akurasi GPS')
+}
+
+export async function apiListGpsLocations(activeOnly = false): Promise<SecurityGpsLocation[]> {
+  const query = activeOnly ? '?active_only=true' : ''
+  const res = await authenticatedApiRequest(`${BASE}/security/gps-locations${query}`, {
+    method: 'GET',
+    headers: authHeaders(),
+  })
+  const data = await parseOrThrow<{ data?: SecurityGpsLocation[] } | SecurityGpsLocation[]>(
+    res,
+    'Gagal memuat daftar lokasi GPS',
+  )
+  return Array.isArray(data) ? data : (data.data ?? [])
+}
+
+export async function apiCreateGpsLocation(input: {
+  name: string
+  latitude: number
+  longitude: number
+  radius_meters: number
+}): Promise<SecurityGpsLocation> {
+  const res = await authenticatedApiRequest(`${BASE}/security/gps-locations`, {
+    method: 'POST',
+    headers: authHeaders(true),
+    body: JSON.stringify(input),
+  })
+  return parseOrThrow(res, 'Gagal menambahkan lokasi GPS')
+}
+
+export async function apiUpdateGpsLocation(
+  id: string,
+  input: {
+    name?: string
+    latitude?: number
+    longitude?: number
+    radius_meters?: number
+    is_active?: boolean
+  },
+): Promise<SecurityGpsLocation> {
+  const res = await authenticatedApiRequest(
+    `${BASE}/security/gps-locations/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      headers: authHeaders(true),
+      body: JSON.stringify(input),
+    },
+  )
+  return parseOrThrow(res, 'Gagal memperbarui lokasi GPS')
+}
+
+export async function apiDeleteGpsLocation(id: string): Promise<void> {
+  const res = await authenticatedApiRequest(
+    `${BASE}/security/gps-locations/${encodeURIComponent(id)}`,
+    {
+      method: 'DELETE',
+      headers: authHeaders(),
+    },
+  )
+  if (!res.ok) {
+    await parseOrThrow(res, 'Gagal menghapus lokasi GPS')
+  }
+}
+
+export async function apiGetMyAttendanceOverview(): Promise<OfficerAttendanceOverview> {
+  const res = await authenticatedApiRequest(`${BASE}/security/attendance/me`, {
+    method: 'GET',
+    headers: authHeaders(),
+  })
+  return parseOrThrow(res, 'Gagal memuat ringkasan absensi')
+}
+
+export async function apiSubmitGpsAttendance(
+  payload: GpsAttendancePayload,
+  idempotencyKey?: string,
+): Promise<GpsAttendanceResult> {
+  const headers: Record<string, string> = {
+    ...(authHeaders(true) as Record<string, string>),
+  }
+  if (idempotencyKey) {
+    headers['Idempotency-Key'] = idempotencyKey
+  }
+  const res = await authenticatedApiRequest(`${BASE}/security/attendance/gps`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+  })
+  return parseOrThrow(res, 'Gagal mengirim absensi GPS')
 }

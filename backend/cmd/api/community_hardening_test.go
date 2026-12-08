@@ -732,9 +732,20 @@ func TestCommunity_OrganizationContactPrivacy(t *testing.T) {
 		t.Fatalf("generate ketua rt token: %v", err)
 	}
 
-	// Super Admin token
+	// Super Admin user & token (disposable fresh DB safe — never assume hardcoded UUID exists).
+	var saUID string
+	if err := pool.Raw().QueryRowContext(context.Background(), `
+		INSERT INTO users (id, email, password_hash, full_name, system_role, is_active)
+		VALUES (gen_random_uuid(), $1, 'dummy', 'Super Admin Org Test', 'super_admin', true)
+		RETURNING id
+	`, fmt.Sprintf("sa-org-privacy-%d@test.local", time.Now().UnixNano())).Scan(&saUID); err != nil {
+		t.Fatalf("insert SA user: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM users WHERE id = $1::uuid`, saUID)
+	})
 	saToken, err := auth.GenerateAccessToken(auth.TokenClaims{
-		UserID:  "00000000-0000-0000-0000-000000000001",
+		UserID:  saUID,
 		RTID:    rtID,
 		SysRole: string(auth.SystemRoleSuperAdmin),
 	})

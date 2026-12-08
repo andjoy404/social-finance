@@ -34,6 +34,10 @@ cp .env.example .env
 | `BOOTSTRAP_EMAIL` | Email for first Super Admin (required for `--bootstrap`) | `admin@yourdomain.com` |
 | `BOOTSTRAP_PASSWORD` | Password for first Super Admin (required for `--bootstrap`) | `StrongPassword123!` |
 | `BOOTSTRAP_NAME` | Display name for first Super Admin | `Super Admin` |
+| `RUSTFS_ROOT_ACCESS_KEY` / `RUSTFS_ROOT_SECRET_KEY` | RustFS root identity; used only by RustFS and the one-shot `rustfs-init` IAM/bucket initializer | Set unique strong values (for legacy `.env` upgrades, move old `RUSTFS_ACCESS_KEY`/`RUSTFS_SECRET_KEY` here) |
+| `RUSTFS_API_ACCESS_KEY` / `RUSTFS_API_SECRET_KEY` | Dedicated non-root IAM identity (`sf-api`) and secret (min 32 bytes) for the backend API; auto-provisioned by `rustfs-init` | `sf-api` + `openssl rand -hex 32` |
+| `RUSTFS_BACKUP_ACCESS_KEY` / `RUSTFS_BACKUP_SECRET_KEY` | Dedicated non-root IAM identity (`sf-backup`) and secret (min 32 bytes) for the backup worker; auto-provisioned by `rustfs-init` | `sf-backup` + `openssl rand -hex 32` |
+| `BACKUP_SIGNING_KEY` | Independent random secret (min 32 bytes) for System Backup HMAC-SHA256 signing (never reuse `JWT_SECRET`) | `openssl rand -hex 32` |
 
 **Optional environment variables** with defaults:
 
@@ -49,8 +53,6 @@ cp .env.example .env
 | `JWT_EXPIRY` | `900` | Access token lifetime in seconds (15 minutes) |
 | `REFRESH_EXPIRY` | `604800` | Refresh token lifetime in seconds (7 days) |
 | `RUSTFS_ENDPOINT` | `rustfs:9000` | Object storage endpoint |
-| `RUSTFS_ACCESS_KEY` | `rustfsadmin` | Object storage access key |
-| `RUSTFS_SECRET_KEY` | `rustfsadmin123` | Object storage secret key |
 | `RUSTFS_BUCKET` | `social-finance-payment-proofs` | Object storage bucket name |
 | `RUSTFS_USE_SSL` | `false` | Use SSL for object storage |
 | `FCM_PROJECT_ID` | `social-finance-urena` | Firebase Cloud Messaging project ID |
@@ -104,6 +106,36 @@ Verify migration status:
 ```bash
 docker compose run --rm migrate version
 ```
+
+### 3.3.1 Automated RustFS IAM & Bucket Provisioning (`rustfs-init`)
+
+`rustfs-init` runs once after `rustfs` is healthy and before `backend` and `backup-worker` start (`depends_on: rustfs-init: condition: service_completed_successfully`). It performs the following idempotently:
+
+1. Waits for the RustFS Admin API (`/minio/admin/v3/*`) to become ready using `RUSTFS_ROOT_*`.
+2. Creates or updates two least-privilege policies:
+   - `sf-api-policy`: active bucket RW/delete + archive bucket read-only; **zero** backup bucket or admin access.
+   - `sf-backup-policy`: active bucket read/delete (post-archive cleanup, no `PutObject`) + archive bucket read/write (no `DeleteObject`) + backup bucket RW/delete; **zero** admin access.
+3. Creates or updates the `RUSTFS_API_ACCESS_KEY` (`sf-api`) and `RUSTFS_BACKUP_ACCESS_KEY` (`sf-backup`) IAM users, syncing their secrets from `.env` on restart/rotation.
+4. Attaches `sf-api-policy` to `sf-api` and `sf-backup-policy` to `sf-backup`.
+5. Ensures all three buckets (`RUSTFS_BUCKET`, `RUSTFS_ARCHIVE_BUCKET`, `RUSTFS_BACKUP_BUCKET`) exist.
+6. Verifies both identities authenticate and that `sf-api` is denied access to the backup bucket and neither identity has Admin API access. If any step fails, `rustfs-init` exits non-zero and blocks `backend` and `backup-worker` from starting.
+
+**Legacy `.env` upgrade:** If upgrading from an older `.env` that had `RUSTFS_ACCESS_KEY` / `RUSTFS_SECRET_KEY`, those were the RustFS **root** credentials. Move them to `RUSTFS_ROOT_ACCESS_KEY` / `RUSTFS_ROOT_SECRET_KEY` (matching the existing RustFS volume), then set distinct strong secrets for `RUSTFS_API_*`, `RUSTFS_BACKUP_*`, and `BACKUP_SIGNING_KEY`. Do **not** delete the `rustfs_data` volume.
+
+**Verification & testing:**
+- `docker compose config --quiet` — validates `docker-compose.yml` without requiring any `TEST_*` variables.
+- `make test-rustfs-credentials` — verifies Compose credential separation, production Dockerfiles, worker healthcheck, and security hardening on the unified `docker-compose.yml` plus the pinned RustFS image digest.
+- Production deployment uses the same unified `docker-compose.yml` (see `docs/production-deployment-runbook.md`).
+
+#### Local Development, Emulator & Mobile LAN Compatibility (Single `docker-compose.yml`)
+
+By default, `docker-compose.yml` binds `backend` (`127.0.0.1:8080`) and `frontend` (`127.0.0.1:8081`) to loopback only (production-safe behind Nginx/Caddy) and keeps `postgres` and `rustfs` internal to `social-finance-internal`:
+
+- **Local Web (Backend + Frontend)**: keep defaults (`BACKEND_BIND_IP=127.0.0.1`, `FRONTEND_BIND_IP=127.0.0.1`) and access `http://127.0.0.1:8080` and `http://127.0.0.1:8081`.
+- **Android Emulator (`10.0.2.2:8080`)**: set `BACKEND_BIND_IP=0.0.0.0` in local `.env` so the emulator can reach the host backend on `http://10.0.2.2:8080`.
+- **Android Physical Device & iOS Development via LAN**: set `BACKEND_BIND_IP=0.0.0.0`, `FRONTEND_BIND_IP=0.0.0.0`, and `PUBLIC_BASE_URL=http://<YOUR_LAN_IP>:8080` in local `.env` (never commit `.env`), and ensure the host firewall allows port `8080` on the local LAN.
+- **Local PostgreSQL & RustFS Inspection**: access PostgreSQL without exposing port `5432` to the host via `docker compose exec postgres psql -U "$DB_USER" -d "$DB_NAME"`. For automated Go tests against disposable PostgreSQL + RustFS, run `make test-go-disposable`.
+- For isolated Go integration tests without touching persistent stacks, use `make test-go-disposable`.
 
 ### 3.4 Start Backend
 

@@ -1227,8 +1227,7 @@ func (h *Handler) GetResident(w http.ResponseWriter, r *http.Request) {
 		var err error
 		if targetRT != "" {
 			resident, err = svc.GetResidentByID(ctx, tx, id, targetRT)
-		}
-		if resident == nil || errors.Is(err, ErrNotFound) {
+		} else {
 			resident, err = svc.GetAllResidentByID(ctx, tx, id)
 		}
 		if err != nil {

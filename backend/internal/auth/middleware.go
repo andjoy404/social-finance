@@ -396,6 +396,57 @@ func RequirePermission(pool *database.Pool, permission string) func(http.Handler
 	}
 }
 
+// RequireStrictPermission enforces position-based permissions WITHOUT allowing
+// role-only users (ac.Jabatan == "") to pass through.
+// Only system-level super_admin or users whose live DB jabatan holds the
+// exact permission code in position_permissions are permitted.
+func RequireStrictPermission(pool *database.Pool, permission string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ac, ok := r.Context().Value(AuthContextKey).(*AuthContext)
+			if !ok || ac == nil {
+				httpx.ErrorJSON(w, http.StatusUnauthorized, "unauthorized", "missing authentication")
+				return
+			}
+
+			if ac.SystemRole == SystemRoleSuperAdmin {
+				next.ServeHTTP(w, r)
+				return
+			}
+
+			// Fail closed for role-only users without an active jabatan.
+			if ac.Jabatan == "" || ac.MembershipID == "" || ac.RTID == "" {
+				httpx.ErrorJSON(w, http.StatusForbidden, "forbidden", "insufficient permissions")
+				return
+			}
+
+			ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+			defer cancel()
+
+			tx, err := pool.BeginTx(ctx)
+			if err != nil {
+				httpx.ErrorJSON(w, http.StatusInternalServerError, "internal_error", "could not begin transaction")
+				return
+			}
+			defer tx.Rollback()
+
+			pr := NewPermissionResolver(pool)
+			has, err := pr.HasPermission(ctx, tx, ac, permission)
+			if err != nil {
+				httpx.ErrorJSON(w, http.StatusInternalServerError, "internal_error", "failed to check permission")
+				return
+			}
+
+			if !has {
+				httpx.ErrorJSON(w, http.StatusForbidden, "forbidden", "insufficient permissions")
+				return
+			}
+
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // RequirePermissionOrJabatan returns a middleware that enforces position-based permissions
 // for jabatan-based users, but allows users with specific jabatans to pass through.
 // Super admin always passes. Role-based users (no jabatan) pass through to be evaluated by RequireRole.

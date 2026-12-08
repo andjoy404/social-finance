@@ -6,7 +6,9 @@ import { buildKasReport } from './kasReportModel'
 import { generateKasReportPdf, generateKasReportXlsx } from './kasReportExport'
 import { FIXTURE } from './kasReportFixture'
 
-const out = resolve(process.cwd(), '../artifacts/kas-report-acceptance')
+const out = process.env.KAS_REPORT_ARTIFACTS_DIR
+  ? resolve(process.env.KAS_REPORT_ARTIFACTS_DIR)
+  : resolve(process.cwd(), '../artifacts/kas-report-acceptance')
 const logoDataUrl = `data:image/png;base64,${readFileSync(resolve(process.cwd(), 'src/assets/logo.png')).toString('base64')}`
 const model = buildKasReport({
   transactions: FIXTURE,

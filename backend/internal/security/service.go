@@ -175,8 +175,8 @@ func validateShiftRequest(req UpsertShiftRequest) (startNorm, endNorm string, cr
 	if sh == eh && sm == em {
 		return "", "", false, newAppError(400, "validation_error", "shift start_time and end_time cannot be identical", ErrValidation)
 	}
-	if req.LatenessToleranceMinutes < 0 || req.LatenessToleranceMinutes > 180 {
-		return "", "", false, newAppError(400, "validation_error", "lateness_tolerance_minutes must be 0..180", ErrValidation)
+	if req.LatenessToleranceMinutes < 0 || req.LatenessToleranceMinutes > 240 {
+		return "", "", false, newAppError(400, "validation_error", "lateness_tolerance_minutes must be 0..240", ErrValidation)
 	}
 	if req.CheckInWindowBeforeMinutes < 0 || req.CheckInWindowBeforeMinutes > 360 {
 		return "", "", false, newAppError(400, "validation_error", "check_in_window_before_minutes must be 0..360", ErrValidation)
@@ -465,7 +465,7 @@ func (s *Service) GetOfficerOverview(ctx context.Context, rtID, userID string) (
 			}
 
 			openAt := occStart.Add(-time.Duration(winBefore) * time.Minute)
-			closeAt := occStart.Add(time.Duration(winAfter) * time.Minute)
+			closeAt := occEnd.Add(time.Duration(winAfter) * time.Minute)
 			maxOut := occEnd.Add(time.Duration(missOutMin) * time.Minute)
 
 			// Look up matching record

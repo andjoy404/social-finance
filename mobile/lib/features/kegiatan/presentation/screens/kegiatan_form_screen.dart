@@ -12,15 +12,19 @@ import 'package:social_finance/core/widgets/community_image.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 import 'package:social_finance/features/dashboard/presentation/widgets/banner_style_editor.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
+import 'package:social_finance/features/security/data/gps_location_service.dart';
 
 class KegiatanFormScreen extends ConsumerStatefulWidget {
   final String? activityId;
   final CommunityActivity? initialActivity;
+  final GpsLocationService? gpsService;
 
   const KegiatanFormScreen({
     super.key,
     this.activityId,
     this.initialActivity,
+    this.gpsService,
   });
 
   @override
@@ -36,6 +40,13 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
 
   DateTime _startDate = DateTime.now().add(const Duration(days: 3));
   DateTime? _endDate;
+  DateTime? _publishStartsAt;
+  DateTime? _publishEndsAt;
+  double? _locationLatitude;
+  double? _locationLongitude;
+  String? _locationAddress;
+  List<CommunityAdditionalLink> _additionalLinks = const [];
+  List<CommunityOrganizerContact> _organizerContacts = const [];
   bool _showOnBanner = true;
   bool _publishNow = false;
   String? _posterUrl;
@@ -59,10 +70,17 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     'title': _titleCtrl.text,
     'desc': _descCtrl.text,
     'location': _locationCtrl.text,
+    'locationLatitude': _locationLatitude,
+    'locationLongitude': _locationLongitude,
+    'locationAddress': _locationAddress,
+    'additionalLinks': _additionalLinks.map((l) => l.toJson()).toList(),
+    'organizerContacts': _organizerContacts.map((c) => c.toJson()).toList(),
     'picName': _picNameCtrl.text,
     'budget': _budgetCtrl.text,
     'startDate': _startDate,
     'endDate': _endDate,
+    'publishStartsAt': _publishStartsAt,
+    'publishEndsAt': _publishEndsAt,
     'showOnBanner': _showOnBanner,
     'publishNow': _publishNow,
     'posterUrl': _posterUrl,
@@ -85,10 +103,21 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       _titleCtrl.text = existing.title;
       _descCtrl.text = existing.description;
       _locationCtrl.text = existing.location;
+      _locationLatitude = existing.locationLatitude;
+      _locationLongitude = existing.locationLongitude;
+      _locationAddress = existing.locationAddress;
+      _additionalLinks = List<CommunityAdditionalLink>.from(
+        existing.additionalLinks,
+      );
+      _organizerContacts = List<CommunityOrganizerContact>.from(
+        existing.organizerContacts,
+      );
       _picNameCtrl.text = existing.picName ?? '';
       _budgetCtrl.text = existing.budgetPlanned ?? '';
       _startDate = existing.startDate.toLocal();
       _endDate = existing.endDate?.toLocal();
+      _publishStartsAt = existing.publishStartsAt?.toLocal();
+      _publishEndsAt = existing.publishEndsAt?.toLocal();
       _showOnBanner = existing.showOnBanner;
       _publishNow = existing.publicationStatus == 'published';
       _posterUrl = existing.posterUrl;
@@ -134,10 +163,21 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           _titleCtrl.text = existing.title;
           _descCtrl.text = existing.description;
           _locationCtrl.text = existing.location;
+          _locationLatitude = existing.locationLatitude;
+          _locationLongitude = existing.locationLongitude;
+          _locationAddress = existing.locationAddress;
+          _additionalLinks = List<CommunityAdditionalLink>.from(
+            existing.additionalLinks,
+          );
+          _organizerContacts = List<CommunityOrganizerContact>.from(
+            existing.organizerContacts,
+          );
           _picNameCtrl.text = existing.picName ?? '';
           _budgetCtrl.text = existing.budgetPlanned ?? '';
           _startDate = existing.startDate.toLocal();
           _endDate = existing.endDate?.toLocal();
+          _publishStartsAt = existing.publishStartsAt?.toLocal();
+          _publishEndsAt = existing.publishEndsAt?.toLocal();
           _showOnBanner = existing.showOnBanner;
           _posterUrl = existing.posterUrl;
           _styleConfig = existing.styleConfig ??
@@ -214,7 +254,8 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
     );
   }
 
-  Future<void> _submit() async {
+  Future<void> _submit({bool publish = false}) async {
+    if (_isSaving) return;
     final title = _titleCtrl.text.trim();
     final location = _locationCtrl.text.trim();
     final description = _descCtrl.text.trim();
@@ -229,6 +270,25 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       setState(() => _error = 'Waktu selesai harus setelah waktu mulai');
       return;
     }
+    if (_publishStartsAt != null &&
+        _publishEndsAt != null &&
+        !_publishEndsAt!.isAfter(_publishStartsAt!)) {
+      setState(
+        () => _error = 'Selesai Publikasi harus setelah Mulai Publikasi',
+      );
+      return;
+    }
+
+    final linkCheck = validateCommunityAdditionalLinks(_additionalLinks);
+    if (linkCheck.error != null) {
+      setState(() => _error = linkCheck.error);
+      return;
+    }
+    final contactCheck = validateCommunityOrganizerContacts(_organizerContacts);
+    if (contactCheck.error != null) {
+      setState(() => _error = contactCheck.error);
+      return;
+    }
 
     setState(() {
       _isSaving = true;
@@ -239,14 +299,31 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
         ? (_styleConfig?.image?.url ?? _posterUrl)
         : _posterUrl;
 
+    final hasGps = isValidCommunityCoordinate(
+      _locationLatitude,
+      _locationLongitude,
+    );
     final payload = <String, dynamic>{
       'title': title,
       'location': location,
+      'location_latitude': hasGps ? _locationLatitude : null,
+      'location_longitude': hasGps ? _locationLongitude : null,
+      'location_address': hasGps &&
+              _locationAddress != null &&
+              _locationAddress!.trim().isNotEmpty
+          ? _locationAddress!.trim()
+          : null,
+      'additional_links': linkCheck.links.map((l) => l.toJson()).toList(),
+      'organizer_contacts': contactCheck.contacts
+          .map((c) => c.toJson())
+          .toList(),
       'description': description.isEmpty ? null : description,
       'pic_name': picName.isEmpty ? null : picName,
       'budget_planned': budget.isEmpty ? null : budget,
       'starts_at': _startDate.toUtc().toIso8601String(),
       'ends_at': _endDate?.toUtc().toIso8601String(),
+      'publish_starts_at': _publishStartsAt?.toUtc().toIso8601String(),
+      'publish_ends_at': _publishEndsAt?.toUtc().toIso8601String(),
       'show_on_banner': _showOnBanner,
       'poster_url': effectivePosterUrl,
       'style_config': _showOnBanner && _styleConfig != null
@@ -258,7 +335,19 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
       final repo = ref.read(communityRepositoryProvider);
       if (_isEditing) {
         await repo.updateActivity(widget.activityId!, payload);
+        if (publish) {
+          await repo.publishActivity(widget.activityId!);
+        }
         if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              publish
+                  ? 'Kegiatan berhasil diterbitkan'
+                  : 'Perubahan kegiatan berhasil disimpan',
+            ),
+          ),
+        );
         FormNavigationGuard.exitAfterSave(
           context,
           routePath: _routePath,
@@ -266,9 +355,19 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
           result: true,
         );
       } else {
-        payload['publication_status'] = _publishNow ? 'published' : 'draft';
+        final shouldPublish = publish || _publishNow;
+        payload['publish_now'] = shouldPublish;
         await repo.createActivity(payload);
         if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              shouldPublish
+                  ? 'Kegiatan berhasil diterbitkan'
+                  : 'Draf kegiatan berhasil disimpan',
+            ),
+          ),
+        );
         FormNavigationGuard.exitAfterSave(
           context,
           routePath: _routePath,
@@ -377,11 +476,41 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                   ),
                   const SizedBox(height: AppSpacing.base),
 
-                  TextField(
+                  ExpandableDescriptionField(
                     controller: _descCtrl,
-                    decoration: decoration('Deskripsi Kegiatan'),
-                    minLines: 3,
-                    maxLines: 6,
+                    label: 'Deskripsi Kegiatan',
+                    hintText: 'Jelaskan detail kegiatan...',
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
+                  CommunityOrganizerContactsEditor(
+                    contacts: _organizerContacts,
+                    onChanged: (next) {
+                      setState(() => _organizerContacts = next);
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
+                  CommunityGpsLocationPicker(
+                    latitude: _locationLatitude,
+                    longitude: _locationLongitude,
+                    address: _locationAddress,
+                    gpsService: widget.gpsService,
+                    onChanged: (lat, lng, addr) {
+                      setState(() {
+                        _locationLatitude = lat;
+                        _locationLongitude = lng;
+                        _locationAddress = addr;
+                      });
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
+                  CommunityAdditionalLinksEditor(
+                    links: _additionalLinks,
+                    onChanged: (next) {
+                      setState(() => _additionalLinks = next);
+                    },
                   ),
                   const SizedBox(height: AppSpacing.base),
 
@@ -426,6 +555,54 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                       }
                     },
                     onClear: () => setState(() => _endDate = null),
+                  ),
+                  const SizedBox(height: 8),
+                  CommunityCopyScheduleButton(
+                    startsAt: _startDate,
+                    endsAt: _endDate,
+                  ),
+                  const SizedBox(height: AppSpacing.base),
+
+                  Text(
+                    'Jadwal Publikasi (Banner Beranda)',
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Atur kapan banner mulai dan berhenti tampil di Beranda secara terpisah dari jadwal kegiatan.',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  _scheduleTile(
+                    label: 'Mulai Publikasi (Opsional)',
+                    value: _publishStartsAt,
+                    onPick: () async {
+                      final picked = await _pickDateTime(
+                        _publishStartsAt ?? DateTime.now(),
+                      );
+                      if (picked != null) {
+                        setState(() => _publishStartsAt = picked);
+                      }
+                    },
+                    onClear: () => setState(() => _publishStartsAt = null),
+                  ),
+                  const SizedBox(height: 8),
+                  _scheduleTile(
+                    label: 'Selesai Publikasi (Opsional)',
+                    value: _publishEndsAt,
+                    onPick: () async {
+                      final picked = await _pickDateTime(
+                        _publishEndsAt ??
+                            (_publishStartsAt ?? DateTime.now())
+                                .add(const Duration(days: 7)),
+                      );
+                      if (picked != null) {
+                        setState(() => _publishEndsAt = picked);
+                      }
+                    },
+                    onClear: () => setState(() => _publishEndsAt = null),
                   ),
                   const SizedBox(height: AppSpacing.base),
 
@@ -504,35 +681,84 @@ class _KegiatanFormScreenState extends ConsumerState<KegiatanFormScreen> {
                       Expanded(
                         child: SizedBox(
                           height: 48,
-                          child: ElevatedButton(
+                          child: ElevatedButton.icon(
+                            key: const Key('kegiatan-cancel-btn'),
                             onPressed: _isSaving ? null : _handlePop,
+                            icon: const Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Batal', maxLines: 1),
+                            ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.danger,
                               foregroundColor: Colors.white,
                               elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(AppRadius.base),
                               ),
                             ),
-                            child: const Text('Batal'),
                           ),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: SizedBox(
                           height: 48,
-                          child: ElevatedButton(
-                            onPressed: _isSaving ? null : _submit,
+                          child: OutlinedButton(
+                            key: const Key('kegiatan-save-btn'),
+                            onPressed: _isSaving ? null : () => _submit(publish: false),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.base),
+                              ),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(_isSaving ? '...' : 'Simpan', maxLines: 1),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: SizedBox(
+                          height: 48,
+                          child: ElevatedButton.icon(
+                            key: const Key('kegiatan-publish-btn'),
+                            onPressed: _isSaving ? null : () => _submit(publish: true),
+                            icon: _isSaving
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.publish_rounded,
+                                    size: 16,
+                                    color: Colors.white,
+                                  ),
+                            label: const FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text('Terbitkan', maxLines: 1),
+                            ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: AppColors.success,
                               foregroundColor: Colors.white,
                               elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
                               shape: RoundedRectangleBorder(
                                 borderRadius: BorderRadius.circular(AppRadius.base),
                               ),
                             ),
-                            child: Text(_isSaving ? 'Menyimpan...' : 'Simpan'),
                           ),
                         ),
                       ),

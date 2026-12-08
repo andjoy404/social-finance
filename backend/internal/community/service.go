@@ -70,6 +70,7 @@ type Service struct {
 	storage          storage.Service
 	onDutyReader     OnDutyReaderFunc
 	activityNotifier ActivityNotifier
+	nowFunc          func() time.Time
 }
 
 // NewService creates a new community Service.
@@ -77,7 +78,22 @@ func NewService(repo *Repository, store storage.Service) *Service {
 	return &Service{
 		repo:    repo,
 		storage: store,
+		nowFunc: time.Now,
 	}
+}
+
+// WithClock overrides the clock used for deterministic time-boundary tests.
+func (s *Service) WithClock(fn func() time.Time) {
+	if fn != nil {
+		s.nowFunc = fn
+	}
+}
+
+func (s *Service) now() time.Time {
+	if s.nowFunc != nil {
+		return s.nowFunc()
+	}
+	return time.Now()
 }
 
 // WithOnDutyReader attaches a security module reader for live on-duty officer status on Beranda.
@@ -288,6 +304,31 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		styleJSON = b
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
+
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
+
 	a := Activity{
 		RTID:              rtID,
 		Title:             strings.TrimSpace(req.Title),
@@ -295,8 +336,15 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		PosterURL:         req.PosterURL,
 		StartsAt:          startsAt,
 		EndsAt:            endsAt,
+		PublishStartsAt:   pubStartsAt,
+		PublishEndsAt:     pubEndsAt,
 		Location:          req.Location,
+		LocationLatitude:  locLat,
+		LocationLongitude: locLng,
+		LocationAddress:   locAddr,
+		AdditionalLinks:   additionalLinks,
 		Organizer:         req.Organizer,
+		OrganizerContacts: organizerContacts,
 		Status:            "upcoming",
 		PublicationStatus: pubStatus,
 		ShowOnBanner:      req.ShowOnBanner,
@@ -369,18 +417,51 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 		endsAt = &t
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
+
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
+
 	existing.Title = strings.TrimSpace(req.Title)
 	existing.Description = req.Description
 	existing.PosterURL = req.PosterURL
 	existing.StartsAt = startsAt
 	existing.EndsAt = endsAt
+	existing.PublishStartsAt = pubStartsAt
+	existing.PublishEndsAt = pubEndsAt
 	existing.Location = req.Location
+	existing.LocationLatitude = locLat
+	existing.LocationLongitude = locLng
+	existing.LocationAddress = locAddr
+	existing.AdditionalLinks = additionalLinks
 	existing.Organizer = req.Organizer
+	existing.OrganizerContacts = organizerContacts
 	existing.ShowOnBanner = req.ShowOnBanner
 	existing.UpdatedBy = &userID
 
 	if req.StyleConfig != nil {
-		normStyle, err := ValidateAndNormalizeStyleConfig(req.StyleConfig)
+		preparedStyle := preserveOrResetImageTransform(existing.StyleConfig, req.StyleConfig)
+		normStyle, err := ValidateAndNormalizeStyleConfig(preparedStyle)
 		if err != nil {
 			return nil, err
 		}
@@ -585,18 +666,27 @@ func (s *Service) UnarchiveActivity(ctx context.Context, rtID, id, userID string
 
 func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activity) error {
 	snapshot, _ := json.Marshal(map[string]any{
-		"activity_id":  a.ID,
-		"title":        a.Title,
-		"description":  a.Description,
-		"starts_at":    a.StartsAt,
-		"ends_at":      a.EndsAt,
-		"location":     a.Location,
-		"organizer":    a.Organizer,
-		"poster_url":   a.PosterURL,
-		"style_config": a.StyleConfig,
+		"activity_id":        a.ID,
+		"title":              a.Title,
+		"description":        a.Description,
+		"starts_at":          a.StartsAt,
+		"ends_at":            a.EndsAt,
+		"publish_starts_at":  a.PublishStartsAt,
+		"publish_ends_at":    a.PublishEndsAt,
+		"location":           a.Location,
+		"location_latitude":  a.LocationLatitude,
+		"location_longitude": a.LocationLongitude,
+		"location_address":   a.LocationAddress,
+		"additional_links":   a.AdditionalLinks,
+		"organizer":          a.Organizer,
+		"organizer_contacts": a.OrganizerContacts,
+		"poster_url":         a.PosterURL,
+		"style_config":       a.StyleConfig,
 	})
 
 	link := fmt.Sprintf("/kegiatan/%s", a.ID)
+	// Beranda Banner visibility strictly follows independent Publication Schedule
+	// (publish_starts_at / publish_ends_at), NOT the activity execution schedule (starts_at / ends_at).
 	b := Banner{
 		RTID:            a.RTID,
 		SourceType:      "activity",
@@ -605,8 +695,8 @@ func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activit
 		Body:            a.Description,
 		ImageURL:        a.PosterURL,
 		DeepLink:        &link,
-		StartAt:         &a.StartsAt,
-		EndAt:           a.EndsAt,
+		StartAt:         a.PublishStartsAt,
+		EndAt:           a.PublishEndsAt,
 		Priority:        4,
 		DisplayOrder:    0,
 		IsPinned:        false,
@@ -731,6 +821,17 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 	if schedStart != nil && schedEnd != nil && !schedEnd.After(*schedStart) {
 		return nil, fmt.Errorf("%w: scheduled_end must be after scheduled_start", ErrValidation)
 	}
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
 
 	var styleJSON json.RawMessage
 	if req.StyleConfig != nil {
@@ -743,6 +844,19 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 			return nil, fmt.Errorf("%w: failed to marshal style config: %v", ErrValidation, err)
 		}
 		styleJSON = b
+	}
+
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
 	}
 
 	priority := req.Priority
@@ -764,30 +878,42 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 			status = "scheduled"
 		}
 		snapshotBytes, _ = json.Marshal(map[string]any{
-			"title":        req.Title,
-			"body":         req.Body,
-			"image_url":    req.ImageURL,
-			"deep_link":    deepLink,
-			"style_config": styleJSON,
+			"title":              req.Title,
+			"body":               req.Body,
+			"image_url":          req.ImageURL,
+			"deep_link":          deepLink,
+			"location_latitude":  locLat,
+			"location_longitude": locLng,
+			"location_address":   locAddr,
+			"additional_links":   additionalLinks,
+			"organizer_contacts": organizerContacts,
+			"style_config":       styleJSON,
 		})
 	}
 
 	an := Announcement{
-		RTID:            rtID,
-		Title:           strings.TrimSpace(req.Title),
-		Body:            strings.TrimSpace(req.Body),
-		ImageURL:        req.ImageURL,
-		DeepLink:        deepLink,
-		TemplateID:      req.TemplateID,
-		ScheduledStart:  schedStart,
-		ScheduledEnd:    schedEnd,
-		Priority:        priority,
-		DisplayOrder:    req.DisplayOrder,
-		Status:          status,
-		PublishedAt:     pubAt,
-		SnapshotContent: snapshotBytes,
-		StyleConfig:     styleJSON,
-		CreatedBy:       &userID,
+		RTID:              rtID,
+		Title:             strings.TrimSpace(req.Title),
+		Body:              strings.TrimSpace(req.Body),
+		ImageURL:          req.ImageURL,
+		DeepLink:          deepLink,
+		LocationLatitude:  locLat,
+		LocationLongitude: locLng,
+		LocationAddress:   locAddr,
+		AdditionalLinks:   additionalLinks,
+		OrganizerContacts: organizerContacts,
+		TemplateID:        req.TemplateID,
+		ScheduledStart:    schedStart,
+		ScheduledEnd:      schedEnd,
+		PublishStartsAt:   pubStartsAt,
+		PublishEndsAt:     pubEndsAt,
+		Priority:          priority,
+		DisplayOrder:      req.DisplayOrder,
+		Status:            status,
+		PublishedAt:       pubAt,
+		SnapshotContent:   snapshotBytes,
+		StyleConfig:       styleJSON,
+		CreatedBy:         &userID,
 	}
 
 	tx, err := s.repo.BeginTx(ctx)
@@ -859,6 +985,30 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	if schedStart != nil && schedEnd != nil && !schedEnd.After(*schedStart) {
 		return nil, fmt.Errorf("%w: scheduled_end must be after scheduled_start", ErrValidation)
 	}
+	pubStartsAt, err := parseScheduleField(req.PublishStartsAt, "publish_starts_at")
+	if err != nil {
+		return nil, err
+	}
+	pubEndsAt, err := parseScheduleField(req.PublishEndsAt, "publish_ends_at")
+	if err != nil {
+		return nil, err
+	}
+	if pubStartsAt != nil && pubEndsAt != nil && !pubEndsAt.After(*pubStartsAt) {
+		return nil, fmt.Errorf("%w: publish_ends_at must be after publish_starts_at", ErrValidation)
+	}
+
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+	organizerContacts, err := ValidateAndNormalizeOrganizerContacts(req.OrganizerContacts)
+	if err != nil {
+		return nil, err
+	}
 
 	priority := req.Priority
 	if priority <= 0 {
@@ -869,15 +1019,23 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	existing.Body = strings.TrimSpace(req.Body)
 	existing.ImageURL = req.ImageURL
 	existing.DeepLink = deepLink
+	existing.LocationLatitude = locLat
+	existing.LocationLongitude = locLng
+	existing.LocationAddress = locAddr
+	existing.AdditionalLinks = additionalLinks
+	existing.OrganizerContacts = organizerContacts
 	existing.TemplateID = req.TemplateID
 	existing.ScheduledStart = schedStart
 	existing.ScheduledEnd = schedEnd
+	existing.PublishStartsAt = pubStartsAt
+	existing.PublishEndsAt = pubEndsAt
 	existing.Priority = priority
 	existing.DisplayOrder = req.DisplayOrder
 	existing.UpdatedBy = &userID
 
 	if req.StyleConfig != nil {
-		normStyle, err := ValidateAndNormalizeStyleConfig(req.StyleConfig)
+		preparedStyle := preserveOrResetImageTransform(existing.StyleConfig, req.StyleConfig)
+		normStyle, err := ValidateAndNormalizeStyleConfig(preparedStyle)
 		if err != nil {
 			return nil, err
 		}
@@ -929,13 +1087,18 @@ func (s *Service) PublishAnnouncement(ctx context.Context, rtID, id, userID stri
 	}
 
 	snapshot, _ := json.Marshal(map[string]any{
-		"announcement_id": an.ID,
-		"title":           an.Title,
-		"body":            an.Body,
-		"image_url":       an.ImageURL,
-		"deep_link":       an.DeepLink,
-		"style_config":    an.StyleConfig,
-		"published_at":    time.Now().Format(time.RFC3339),
+		"announcement_id":    an.ID,
+		"title":              an.Title,
+		"body":               an.Body,
+		"image_url":          an.ImageURL,
+		"deep_link":          an.DeepLink,
+		"location_latitude":  an.LocationLatitude,
+		"location_longitude": an.LocationLongitude,
+		"location_address":   an.LocationAddress,
+		"additional_links":   an.AdditionalLinks,
+		"organizer_contacts": an.OrganizerContacts,
+		"style_config":       an.StyleConfig,
+		"published_at":       time.Now().Format(time.RFC3339),
 	})
 
 	// Explicit publish action: future schedule start lands in 'scheduled',
@@ -1044,6 +1207,17 @@ func (s *Service) syncAnnouncementBanner(ctx context.Context, tx *sql.Tx, an *An
 		sourceType = "iuran_reminder"
 	}
 
+	// Use independent Publication Schedule when provided; fall back to legacy
+	// scheduled_start / scheduled_end for older announcements without publish_* fields.
+	bannerStart := an.PublishStartsAt
+	if bannerStart == nil {
+		bannerStart = an.ScheduledStart
+	}
+	bannerEnd := an.PublishEndsAt
+	if bannerEnd == nil {
+		bannerEnd = an.ScheduledEnd
+	}
+
 	b := Banner{
 		RTID:            an.RTID,
 		SourceType:      sourceType,
@@ -1053,8 +1227,8 @@ func (s *Service) syncAnnouncementBanner(ctx context.Context, tx *sql.Tx, an *An
 		Body:            &an.Body,
 		ImageURL:        imgURL,
 		DeepLink:        an.DeepLink,
-		StartAt:         an.ScheduledStart,
-		EndAt:           an.ScheduledEnd,
+		StartAt:         bannerStart,
+		EndAt:           bannerEnd,
 		Priority:        an.Priority,
 		DisplayOrder:    an.DisplayOrder,
 		IsPinned:        an.Priority >= 10,
@@ -1090,7 +1264,7 @@ func (s *Service) GetBannerTemplateByID(ctx context.Context, rtID, id string) (*
 // -----------------------------------------------------------------------------
 
 func (s *Service) ListActiveBanners(ctx context.Context, rtID string) ([]Banner, error) {
-	banners, err := s.repo.ListActiveBanners(ctx, nil, rtID)
+	banners, err := s.repo.ListActiveBanners(ctx, nil, rtID, s.now())
 	if err != nil {
 		return nil, err
 	}

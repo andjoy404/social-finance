@@ -3,6 +3,7 @@ package notification_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -52,7 +53,7 @@ func (m *mockStorageService) UploadNotificationImage(ctx context.Context, rtID, 
 	// Replicate real storage validation: size limit
 	maxSize := int64(5 * 1024 * 1024) // 5MB
 	if size > maxSize || int64(len(data)) > maxSize {
-		return nil, fmt.Errorf("file too large: max 5MB")
+		return nil, fmt.Errorf("%w: max 5MB", storage.ErrFileTooLarge)
 	}
 
 	// Replicate real storage validation: MIME type detection
@@ -69,7 +70,7 @@ func (m *mockStorageService) UploadNotificationImage(ctx context.Context, rtID, 
 		"image/webp": true,
 	}
 	if !allowedMimeTypes[contentType] {
-		return nil, fmt.Errorf("unsupported content type: %s", contentType)
+		return nil, fmt.Errorf("%w: %s", storage.ErrInvalidFormat, contentType)
 	}
 
 	key := fmt.Sprintf("notifications/%s/%s/%d_%s", eventType, rtID, 12345678, "mock.png")
@@ -818,4 +819,152 @@ func TestImage_UploadZeroSideEffectOnRejection(t *testing.T) {
 	if len(store.objects) != 0 {
 		t.Errorf("expected empty store after rejected upload, got %d objects", len(store.objects))
 	}
+}
+
+func TestImage_ManualPushRTPerangkatAndValidationMatrix(t *testing.T) {
+	validPNG := []byte{
+		0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+		0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+		0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+		0x42, 0x60, 0x82,
+	}
+
+	ketuaAC := &auth.AuthContext{
+		UserID:     "ketua-user",
+		RTID:       "rt-002",
+		TenantRole: auth.RolePengurus,
+		Jabatan:    "ketua",
+	}
+
+	makeUploadReq := func(eventType, fieldName, filename string, payload []byte, ac *auth.AuthContext) *http.Request {
+		body := &bytes.Buffer{}
+		writer := multipart.NewWriter(body)
+		if eventType != "" {
+			_ = writer.WriteField("event_type", eventType)
+		}
+		if fieldName != "" {
+			fw, _ := writer.CreateFormFile(fieldName, filename)
+			_, _ = fw.Write(payload)
+		}
+		_ = writer.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/notifications/upload-image", body)
+		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("X-RT-ID", "rt-002")
+		if ac != nil {
+			req = req.WithContext(context.WithValue(req.Context(), auth.AuthContextKey, ac))
+		}
+		return req
+	}
+
+	routerWithRealMockStorage := func(store storage.Service) chi.Router {
+		svc := notification.NewService(nil, nil)
+		h := notification.NewHandler(svc, nil, store)
+		r := chi.NewRouter()
+		r.Post("/api/v1/notifications/upload-image", h.UploadImage)
+		r.Get("/api/v1/notifications/images/*", h.GetImage)
+		return r
+	}
+
+	t.Run("valid upload for manual_push_rt_perangkat and other supported events", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		router := routerWithRealMockStorage(store)
+
+		for _, ev := range []string{
+			notification.EventManualPushRTPerangkat,
+			notification.EventManualPush,
+			notification.EventWasteTruckArrival,
+		} {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, makeUploadReq(ev, "file", "banner.png", validPNG, ketuaAC))
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("event %s: expected 201 Created, got %d: %s", ev, rec.Code, rec.Body.String())
+			}
+
+			var resp struct {
+				Status   string `json:"status"`
+				ImageURL string `json:"image_url"`
+				Key      string `json:"key"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("event %s: decode response: %v", ev, err)
+			}
+			if resp.Status != "uploaded" || !strings.HasPrefix(resp.ImageURL, "/api/v1/notifications/images/notifications/") || resp.Key == "" {
+				t.Fatalf("event %s: unexpected upload response: %+v", ev, resp)
+			}
+
+			// Verify uploaded image can be retrieved through authenticated GetImage endpoint
+			getReq := httptest.NewRequest(http.MethodGet, resp.ImageURL, nil)
+			getReq = getReq.WithContext(context.WithValue(getReq.Context(), auth.AuthContextKey, ketuaAC))
+			getRec := httptest.NewRecorder()
+			router.ServeHTTP(getRec, getReq)
+			if getRec.Code != http.StatusOK {
+				t.Fatalf("event %s: expected 200 on GetImage(%s), got %d: %s", ev, resp.ImageURL, getRec.Code, getRec.Body.String())
+			}
+		}
+	})
+
+	t.Run("unsupported MIME type returns 400", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		router := routerWithRealMockStorage(store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeUploadReq(notification.EventManualPushRTPerangkat, "file", "notes.txt", []byte("plain text not an image"), ketuaAC))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for unsupported MIME type, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("file exceeding 5MB limit returns 400", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		router := routerWithRealMockStorage(store)
+
+		oversized := append(append([]byte{}, validPNG...), make([]byte, 5*1024*1024+1024)...)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeUploadReq(notification.EventManualPushRTPerangkat, "file", "huge.png", oversized, ketuaAC))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for >5MB file, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("wrong multipart field name returns 400", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		router := routerWithRealMockStorage(store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeUploadReq(notification.EventManualPushRTPerangkat, "attachment", "banner.png", validPNG, ketuaAC))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for mismatched multipart field, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("unauthenticated upload returns 401", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		router := routerWithRealMockStorage(store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeUploadReq(notification.EventManualPushRTPerangkat, "file", "banner.png", validPNG, nil))
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauthenticated upload, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("storage failure returns 500 without leaking internal details", func(t *testing.T) {
+		store := storage.NewMockStorage()
+		store.UploadErr = fmt.Errorf("put object: dial tcp 10.0.0.99:9000: connection refused secret-endpoint")
+		router := routerWithRealMockStorage(store)
+
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, makeUploadReq(notification.EventManualPushRTPerangkat, "file", "banner.png", validPNG, ketuaAC))
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("expected 500 for storage failure, got %d: %s", rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "secret-endpoint") || strings.Contains(rec.Body.String(), "10.0.0.99") {
+			t.Errorf("storage error leaked internal details: %s", rec.Body.String())
+		}
+	})
 }

@@ -1,6 +1,6 @@
 import { useState, useCallback, type MouseEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { useAuth, isAllowedRT, isSuperAdminUser, canAccessNotificationAdmin, hasPermission, type RWMembership } from '@/app/AuthContext'
+import { useAuth, isAllowedRT, isSuperAdminUser, canAccessBackupMenu, canAccessNotificationAdmin, hasPermission, type RWMembership } from '@/app/AuthContext'
 import { useUnsavedChangesContext } from '@/contexts/UnsavedChangesContext'
 import { DownOutlined } from '@ant-design/icons'
 import {
@@ -22,6 +22,8 @@ import {
   ScheduleOutlined,
   SecurityScanOutlined,
   InboxOutlined,
+  EnvironmentOutlined,
+  DatabaseOutlined,
 } from '@ant-design/icons'
 
 function isActive(route: string, pathname: string, itemId?: string): boolean {
@@ -135,12 +137,14 @@ export function Sidebar() {
     items.push(
       { to: '/warga', label: 'Warga', icon: <UserOutlined />, id: 'warga' },
       { to: '/patroli', label: 'Patroli', icon: <SecurityScanOutlined />, id: 'patroli' },
+      { to: '/absensi', label: 'Absensi', icon: <EnvironmentOutlined />, id: 'absensi' },
       {
         to: '/monitoring',
         label: 'Sampah',
         icon: <ScheduleOutlined />,
         id: 'monitoring',
       },
+      { to: '/buku-tamu', label: 'Buku Tamu', icon: <BookOutlined />, id: 'buku-tamu' },
       { to: '/paket', label: 'Paket', icon: <InboxOutlined />, id: 'paket' },
     )
   } else if (isCleaningOfficer) {
@@ -154,9 +158,17 @@ export function Sidebar() {
     // Anggota RT & Anggota RW: simplified sidebar — only Data RW and Notifikasi.
     // Kas RT, Iuran, Keamanan, and other RT features are hidden.
   } else if (allowedRT) {
-    const isRestrictedFinance = jabatan === 'sosial' || jabatan === 'operasional'
     const isHumas = jabatan === 'humas'
-    if (!isRestrictedFinance) {
+    const isOperasional = jabatan === 'operasional'
+    const isSosial = jabatan === 'sosial'
+    const hasPermsList = Array.isArray(user?.effectivePermissions)
+    const hasFinanceRead = hasPermsList
+      ? user!.effectivePermissions!.includes('finance.read')
+      : (isSuperAdmin || (!isOperasional && !isSosial && !isHumas))
+    // Show Keuangan menu if user has finance.read permission,
+    // or is SuperAdmin, or is Humas with RW scope (read-only access)
+    const showKeuangan = isSuperAdmin || hasFinanceRead || (isHumas && Boolean(userRwId))
+    if (showKeuangan) {
       items.push({
         to: isHumas && userRwId ? `/rw-view/${userRwId}/dashboard` : '/keuangan',
         label: 'Keuangan',
@@ -166,13 +178,13 @@ export function Sidebar() {
     }
     const canAccessLokasiDana =
         (user?.role !== 'warga' || (user?.jabatan?.trim() ?? '') !== '') &&
-        !isRestrictedFinance &&
-        !isHumas
+        !isHumas &&
+        !isOperasional &&
+        !isSosial
     // Sekretaris RT can access Kas (transactions) AND Iuran personal view (own bills/payments).
     // Admin Iuran operations (Kelola Iuran, Iuran Warga) are blocked by the backend.
-    // Sosial and Operasional can access Iuran (own bills/payments) but NOT Kas.
     // Humas accesses Kas RW (read-only) via /rw-view/${userRwId}/kas.
-    if (!isRestrictedFinance) {
+    if (!isOperasional) {
       items.push({
         to: isHumas && userRwId ? `/rw-view/${userRwId}/kas` : '/kas',
         label: 'Kas',
@@ -272,6 +284,19 @@ export function Sidebar() {
       { to: '/rt', label: 'Kelola RT', icon: <ApartmentOutlined />, id: 'rt' },
       { to: '/rw', label: 'Kelola RW', icon: <ApartmentOutlined />, id: 'rw' },
     )
+  }
+
+  const canAccessBackup =
+    !isSecurityOfficer &&
+    !isCleaningOfficer &&
+    canAccessBackupMenu(user)
+  if (canAccessBackup) {
+    items.push({
+      to: '/backup',
+      label: 'Backup',
+      icon: <DatabaseOutlined />,
+      id: 'backup',
+    })
   }
 
   const canAccessNotifikasi =

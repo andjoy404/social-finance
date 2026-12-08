@@ -16,8 +16,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"social-finance/internal/auth"
 	"social-finance/internal/database"
-	"social-finance/internal/notification"
 	httpx "social-finance/internal/http"
+	"social-finance/internal/notification"
 	"social-finance/internal/testutil"
 )
 
@@ -526,15 +526,21 @@ func TestRWJabatanRouteRegistration(t *testing.T) {
 	setupEnv()
 	token := superAdminToken(t)
 
-	pool.Raw().Exec("DELETE FROM rws WHERE rw_number IN (880, 881)")
-	t.Cleanup(func() {
-		pool.Raw().Exec("DELETE FROM rws WHERE rw_number IN (880, 881)")
-		pool.Close()
-	})
+	t.Cleanup(pool.Close)
+	var rwNumber int
+	if err := pool.Raw().QueryRowContext(context.Background(), `
+		SELECT n
+		FROM generate_series(100, 999) AS n
+		WHERE NOT EXISTS (SELECT 1 FROM rws WHERE rw_number = n)
+		ORDER BY n
+		LIMIT 1
+	`).Scan(&rwNumber); err != nil {
+		t.Fatalf("find unused RW number for fixture: %v", err)
+	}
 
 	// Create RW for tests
 	createReq := httptest.NewRequest("POST", "/api/v1/rws",
-		bytes.NewBufferString(`{"rw_number":880,"name":"RW 880"}`))
+		bytes.NewBufferString(fmt.Sprintf(`{"rw_number":%d,"name":"RW route registration %d"}`, rwNumber, rwNumber)))
 	createReq.Header.Set("Content-Type", "application/json")
 	createReq.Header.Set("Authorization", "Bearer "+token)
 	createRec := httptest.NewRecorder()
@@ -542,9 +548,19 @@ func TestRWJabatanRouteRegistration(t *testing.T) {
 	if createRec.Code != http.StatusCreated {
 		t.Fatalf("create RW failed: %d %s", createRec.Code, createRec.Body.String())
 	}
-	var rwResp map[string]string
-	json.Unmarshal(createRec.Body.Bytes(), &rwResp)
-	rwID := rwResp["id"]
+	var rwResp struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(createRec.Body.Bytes(), &rwResp); err != nil {
+		t.Fatalf("decode created RW: %v", err)
+	}
+	rwID := rwResp.ID
+	if rwID == "" {
+		t.Fatal("create RW response did not contain an id")
+	}
+	t.Cleanup(func() {
+		_, _ = pool.Raw().ExecContext(context.Background(), `DELETE FROM rws WHERE id = $1`, rwID)
+	})
 
 	// Test PUT route is registered and reaches handler (not 404)
 	putReq := httptest.NewRequest("PUT",

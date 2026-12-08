@@ -33,6 +33,11 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { CommunityImage } from '@/components/CommunityImage'
+import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
 import { ActivityModal } from './ActivityModal'
 
 function formatDateId(date: Date): string {
@@ -353,7 +358,18 @@ export function ActivityList() {
                             )}
                           </div>
                           {act.description && (
-                            <div style={{ color: 'var(--sf-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12 }}>
+                            <div
+                              dir="auto"
+                              style={{
+                                color: 'var(--sf-text-muted)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontSize: 12,
+                                unicodeBidi: 'plaintext',
+                                textAlign: 'start',
+                              }}
+                            >
                               {act.description}
                             </div>
                           )}
@@ -542,22 +558,30 @@ export function ActivityList() {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginBottom: 16 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                <ClockCircleOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.schedule, fontSize: 15 }} />
                 <span>
                   {formatDateId(new Date(viewingActivity.starts_at))} —{' '}
                   {formatTimeId(new Date(viewingActivity.starts_at))} WIB
-                  {viewingActivity.ends_at && ` — ${formatTimeId(new Date(viewingActivity.ends_at))} WIB`}
                 </span>
               </div>
+              {viewingActivity.ends_at && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
+                  <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.endTime, fontSize: 15 }} />
+                  <span>
+                    Berakhir: {formatDateId(new Date(viewingActivity.ends_at))} —{' '}
+                    {formatTimeId(new Date(viewingActivity.ends_at))} WIB
+                  </span>
+                </div>
+              )}
               {viewingActivity.location && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                  <EnvironmentOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                  <EnvironmentOutlined style={{ color: COMMUNITY_ICON_COLORS.location, fontSize: 15 }} />
                   <span>{viewingActivity.location}</span>
                 </div>
               )}
               {viewingActivity.organizer && (
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--sf-text)' }}>
-                  <UserOutlined style={{ color: 'var(--sf-accent)', fontSize: 14 }} />
+                  <UserOutlined style={{ color: COMMUNITY_ICON_COLORS.contact, fontSize: 15 }} />
                   <span>Penyelenggara: {viewingActivity.organizer}</span>
                 </div>
               )}
@@ -568,11 +592,19 @@ export function ActivityList() {
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}>
                   DESKRIPSI
                 </div>
-                <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-                  {viewingActivity.description}
-                </p>
+                <CommunityDescriptionDisplay text={viewingActivity.description} lineHeight={1.6} />
               </div>
             )}
+
+            <div style={{ marginBottom: 16 }}>
+              <CommunityLocationAndLinksDisplay
+                latitude={viewingActivity.location_latitude}
+                longitude={viewingActivity.location_longitude}
+                address={viewingActivity.location_address}
+                links={viewingActivity.additional_links}
+                contacts={viewingActivity.organizer_contacts}
+              />
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--sf-border)' }}>
               <button

@@ -16,6 +16,7 @@ import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 import 'package:social_finance/core/widgets/accent_action_fab.dart';
 import 'package:social_finance/features/kegiatan/presentation/screens/kegiatan_form_screen.dart';
 
@@ -37,6 +38,7 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
   int _page = 1;
   int _totalPages = 1;
   String? _error;
+  final Set<String> _busyActivityIds = <String>{};
 
   @override
   void initState() {
@@ -126,7 +128,7 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
       appBar: AppBar(
         automaticallyImplyLeading: false,
         centerTitle: false,
-        title: const MenuAppBarTitle(title: 'Kegiatan Warga'),
+        title: const MenuAppBarTitle(title: 'Kegiatan'),
       ),
       floatingActionButton: canManage
           ? AccentActionFab(
@@ -401,61 +403,143 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    IconButton(
-                      icon: const Icon(
-                        Icons.visibility_outlined,
-                        size: 20,
-                        color: AppColors.infoBlue,
+                Builder(
+                  builder: (context) {
+                    final isDraft = act.publicationStatus == 'draft';
+                    final isCancelled = act.status == 'cancelled';
+                    final isBusy = _busyActivityIds.contains(act.id);
+                    final showPublish = canManage && (isDraft || !isCancelled);
+                    final showCancel = canManage && !isCancelled;
+
+                    return Align(
+                      alignment: Alignment.centerRight,
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 2,
+                        runSpacing: 2,
+                        children: [
+                          if (isBusy)
+                            const Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 6),
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            ),
+                          IconButton(
+                            key: Key('kegiatan-preview-action-${act.id}'),
+                            icon: const Icon(
+                              Icons.visibility_outlined,
+                              size: 20,
+                              color: AppColors.infoBlue,
+                            ),
+                            tooltip: 'Detail',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                context.push('/home/kegiatan/${act.id}'),
+                          ),
+                          if (canManage) ...[
+                            IconButton(
+                              key: Key('kegiatan-edit-action-${act.id}'),
+                              icon: const Icon(
+                                Icons.edit_outlined,
+                                size: 20,
+                                color: AppColors.accent,
+                              ),
+                              tooltip: 'Ubah',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: isBusy
+                                  ? null
+                                  : () => _showEditActivityDialog(context, act),
+                            ),
+                            if (showPublish)
+                              IconButton(
+                                key: Key('kegiatan-publish-action-${act.id}'),
+                                icon: const Icon(
+                                  Icons.publish_rounded,
+                                  size: 20,
+                                  color: AppColors.success,
+                                ),
+                                tooltip: isDraft
+                                    ? 'Publikasikan'
+                                    : 'Terbitkan Ulang',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _confirmPublishDialog(context, act),
+                              ),
+                            if (showCancel)
+                              IconButton(
+                                key: Key('kegiatan-cancel-action-${act.id}'),
+                                icon: const Icon(
+                                  Icons.cancel_outlined,
+                                  size: 20,
+                                  color: AppColors.danger,
+                                ),
+                                tooltip: 'Batalkan',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _showCancelConfirmationDialog(
+                                        context,
+                                        act,
+                                      ),
+                              ),
+                            if (isDraft)
+                              IconButton(
+                                key: Key('kegiatan-delete-action-${act.id}'),
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  size: 20,
+                                  color: AppColors.danger,
+                                ),
+                                tooltip: 'Hapus',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _showDeleteConfirmationDialog(
+                                        context,
+                                        act,
+                                      ),
+                              ),
+                            if (act.archivedAt == null)
+                              IconButton(
+                                key: Key('kegiatan-archive-action-${act.id}'),
+                                icon: const Icon(
+                                  Icons.archive_outlined,
+                                  size: 20,
+                                  color: AppColors.warning,
+                                ),
+                                tooltip: 'Arsipkan',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: isBusy
+                                    ? null
+                                    : () => _confirmArchiveDialog(context, act),
+                              ),
+                            if (act.archivedAt != null)
+                              IconButton(
+                                key: Key('kegiatan-unarchive-action-${act.id}'),
+                                icon: const Icon(
+                                  Icons.unarchive_outlined,
+                                  size: 20,
+                                  color: AppColors.success,
+                                ),
+                                tooltip: 'Buka dari Arsip',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: isBusy
+                                    ? null
+                                    : () =>
+                                        _confirmUnarchiveDialog(context, act),
+                              ),
+                          ],
+                        ],
                       ),
-                      tooltip: 'Detail',
-                      onPressed: () => context.push('/home/kegiatan/${act.id}'),
-                    ),
-                    if (canManage) ...[
-                      IconButton(
-                        icon: const Icon(
-                          Icons.edit_outlined,
-                          size: 20,
-                          color: AppColors.accent,
-                        ),
-                        tooltip: 'Ubah',
-                        onPressed: () => _showEditActivityDialog(context, act),
-                      ),
-                      if (act.publicationStatus == 'draft')
-                        IconButton(
-                          icon: const Icon(
-                            Icons.delete_outline,
-                            size: 20,
-                            color: AppColors.danger,
-                          ),
-                          tooltip: 'Hapus',
-                          onPressed: () =>
-                              _showDeleteConfirmationDialog(context, act),
-                        ),
-                      if (act.archivedAt == null)
-                        IconButton(
-                          icon: const Icon(
-                            Icons.archive_outlined,
-                            size: 20,
-                            color: AppColors.warning,
-                          ),
-                          tooltip: 'Arsipkan',
-                          onPressed: () => _confirmArchiveDialog(context, act),
-                        ),
-                      if (act.archivedAt != null)
-                        IconButton(
-                          icon: const Icon(
-                            Icons.unarchive_outlined,
-                            size: 20,
-                            color: AppColors.success,
-                          ),
-                          tooltip: 'Buka dari Arsip',
-                          onPressed: () => _confirmUnarchiveDialog(context, act),
-                        ),
-                    ],
-                  ],
+                    );
+                  },
                 ),
               ],
             ),
@@ -556,7 +640,7 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
                     const Icon(
                       Icons.location_on_outlined,
                       size: 16,
-                      color: Colors.grey,
+                      color: CommunityIconColors.location,
                     ),
                     const SizedBox(width: 4),
                     Text(act.location, style: theme.textTheme.bodyMedium),
@@ -566,7 +650,10 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
                   const SizedBox(height: 12),
                   Text('Deskripsi:', style: theme.textTheme.titleSmall),
                   const SizedBox(height: 4),
-                  Text(act.description, style: theme.textTheme.bodyMedium),
+                  CommunityDescriptionText(
+                    text: act.description,
+                    style: theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+                  ),
                 ],
                 if (act.picName != null && act.picName!.isNotEmpty) ...[
                   const SizedBox(height: 12),
@@ -845,7 +932,68 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
     );
   }
 
+  void _confirmPublishDialog(BuildContext context, CommunityActivity act) {
+    if (_busyActivityIds.contains(act.id)) return;
+    final isDraft = act.publicationStatus == 'draft';
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isDraft ? 'Publikasikan Kegiatan?' : 'Terbitkan Ulang Kegiatan?'),
+        content: Text(
+          'Publikasikan / terbitkan ulang kegiatan "${act.title}"? Banner Beranda ikut diperbarui.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.success,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () async {
+              final messenger = ScaffoldMessenger.of(context);
+              Navigator.pop(ctx);
+              if (_busyActivityIds.contains(act.id)) return;
+              setState(() => _busyActivityIds.add(act.id));
+              try {
+                await ref
+                    .read(communityRepositoryProvider)
+                    .publishActivity(act.id);
+                if (mounted) {
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      const SnackBar(
+                        content: Text('Kegiatan berhasil diterbitkan'),
+                      ),
+                    );
+                }
+                await _loadActivities();
+              } catch (e) {
+                if (mounted) {
+                  messenger.showSnackBar(
+                    SnackBar(
+                      content: Text('Gagal mempublikasikan kegiatan: $e'),
+                    ),
+                  );
+                }
+              } finally {
+                if (mounted) {
+                  setState(() => _busyActivityIds.remove(act.id));
+                }
+              }
+            },
+            child: Text(isDraft ? 'Ya, Publikasikan' : 'Ya, Terbitkan Ulang'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showCancelConfirmationDialog(BuildContext context, CommunityActivity act) {
+    if (_busyActivityIds.contains(act.id)) return;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -868,16 +1016,31 @@ class _KegiatanScreenState extends ConsumerState<KegiatanScreen> {
             onPressed: () async {
               final messenger = ScaffoldMessenger.of(context);
               Navigator.pop(ctx);
+              if (_busyActivityIds.contains(act.id)) return;
+              setState(() => _busyActivityIds.add(act.id));
               try {
                 await ref
                     .read(communityRepositoryProvider)
                     .cancelActivity(act.id);
-                _loadActivities();
+                if (mounted) {
+                  messenger
+                    ..hideCurrentSnackBar()
+                    ..showSnackBar(
+                      const SnackBar(
+                        content: Text('Kegiatan berhasil dibatalkan'),
+                      ),
+                    );
+                }
+                await _loadActivities();
               } catch (e) {
                 if (mounted) {
                   messenger.showSnackBar(
                     SnackBar(content: Text('Gagal membatalkan kegiatan: $e')),
                   );
+                }
+              } finally {
+                if (mounted) {
+                  setState(() => _busyActivityIds.remove(act.id));
                 }
               }
             },

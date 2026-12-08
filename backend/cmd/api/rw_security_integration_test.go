@@ -40,7 +40,7 @@ func setupRWSecurityRouter(t *testing.T, rwIDs []string) (*database.Pool, http.H
 		RTIDs: []string{"a95c1cb5-2f67-4ea5-9197-bfec537b6d7b"},
 		RWIDs: rwIDs,
 	}
-	router := buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	router := buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 	return pool, router
 }
 

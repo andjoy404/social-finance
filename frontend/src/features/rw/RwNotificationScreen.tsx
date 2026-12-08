@@ -448,7 +448,7 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
         const data = await apiPreviewRWTemplate(pair.accessToken, rwId, tmpl.id)
         setPreviewData(data)
       }
-    } catch (_err: any) {
+    } catch {
       const fallbackTitle = tmpl.title
         .replace(/\{\{rw_name\}\}/g, rwName || 'RW 05')
         .replace(/\{\{nama\}\}/g, 'Budi Santoso')

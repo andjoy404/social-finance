@@ -76,6 +76,19 @@ describe('NotificationScreen', () => {
 
   const mockTemplates = [
     {
+      id: 'tmpl-waste',
+      rt_id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
+      event_type: 'manual_push',
+      name: 'Pengumuman Pengurus',
+      channel: 'push',
+      title: 'Pengumuman Warga',
+      body: 'Informasi untuk warga.',
+      is_active: true,
+      variables: [],
+      created_at: '2026-10-29T00:00:00Z',
+      updated_at: '2026-10-29T00:00:00Z',
+    },
+    {
       id: 'tmpl-1',
       rt_id: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
       event_type: 'iuran_payment_reminder',
@@ -213,7 +226,7 @@ describe('NotificationScreen', () => {
     await waitFor(() => {
       expect(screen.getByText('Tagihan Bulanan RT 02')).toBeInTheDocument()
       expect(screen.getByText('Halo Warga, Tagihan Terbit')).toBeInTheDocument()
-      expect(screen.getByText('Aktif')).toBeInTheDocument()
+      expect(screen.getAllByText('Aktif').length).toBeGreaterThan(0)
     })
   })
 
@@ -315,10 +328,12 @@ describe('NotificationScreen', () => {
     )
 
     await waitFor(() => {
+      expect(api.apiGetNotificationTemplates).toHaveBeenCalled()
       expect(screen.getByText('Kedatangan Mobil Sampah')).toBeInTheDocument()
     })
 
-    const testButton = screen.getByRole('button', { name: /Test Notifikasi/i })
+    fireEvent.click(screen.getByRole('button', { name: /TEMPLATE KUSTOM/i }))
+    const testButton = await screen.findByTitle('Test Notifikasi (Hanya Super Admin)')
     expect(testButton).toBeInTheDocument()
     fireEvent.click(testButton)
 
@@ -326,9 +341,9 @@ describe('NotificationScreen', () => {
       expect(api.apiTestPush).toHaveBeenCalledWith(
         'mock-token',
         expect.objectContaining({
-          event_type: 'waste_truck_arrival',
-          title: 'Mobil Sampah Tiba',
-          body: 'Truk pengangkut sampah sudah berada di lingkungan RT.',
+          event_type: 'manual_push',
+          title: 'Pengumuman Warga',
+          body: 'Informasi untuk warga.',
         })
       )
       expect(screen.getByText(/Uji notifikasi berhasil dikirim/i)).toBeInTheDocument()
@@ -343,11 +358,12 @@ describe('NotificationScreen', () => {
     )
 
     await waitFor(() => {
+      expect(api.apiGetNotificationTemplates).toHaveBeenCalled()
       expect(screen.getByText('Kedatangan Mobil Sampah')).toBeInTheDocument()
     })
 
-    const kirimButton = screen.getByRole('button', { name: /Kirim Notifikasi/i })
-    fireEvent.click(kirimButton)
+    fireEvent.click(screen.getByRole('button', { name: /TEMPLATE KUSTOM/i }))
+    fireEvent.click(await screen.findByTitle('Kirim Notifikasi Siaran ke Warga'))
 
     await waitFor(() => {
       expect(screen.getByText(/Konfirmasi Kirim Notifikasi Siaran/i)).toBeInTheDocument()
@@ -361,8 +377,8 @@ describe('NotificationScreen', () => {
       expect(api.apiTriggerManualPush).toHaveBeenCalledWith(
         'mock-token',
         expect.objectContaining({
-          title: 'Mobil Sampah Tiba',
-          body: 'Truk pengangkut sampah sudah berada di lingkungan RT.',
+          title: 'Pengumuman Warga',
+          body: 'Informasi untuk warga.',
         })
       )
       expect(screen.getByText(/Notifikasi berhasil disiarkan ke seluruh warga RT!/i)).toBeInTheDocument()
@@ -404,12 +420,11 @@ describe('NotificationScreen', () => {
     expect(screen.getByRole('button', { name: /Template Kustom/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Riwayat Sistem/i })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Riwayat Saya/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Kirim Notifikasi/i })).toBeInTheDocument()
-    // Top-right toolbar buttons removed; inside "Template Kustom" tab, the button is present
     fireEvent.click(screen.getByRole('button', { name: /Template Kustom/i }))
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /Tambah Template/i })).toBeInTheDocument()
     })
+    expect(screen.getByTitle('Kirim Notifikasi Siaran ke Warga')).toBeInTheDocument()
     // SuperAdmin-only test push button must NOT be shown to Ketua RT
     expect(screen.queryByRole('button', { name: /Test Notifikasi/i })).not.toBeInTheDocument()
   })

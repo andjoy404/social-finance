@@ -28,12 +28,12 @@ func TestFetchActivityInfo_ValidMapping(t *testing.T) {
 	repo := NewRepository(pool).(*pgRepository)
 
 	tests := []struct {
-		name              string
-		activityID        string
-		wantStatus        string
-		wantPubStatus     string
-		wantCancelEndsAt  bool
-		wantCompletedAt   bool
+		name             string
+		activityID       string
+		wantStatus       string
+		wantPubStatus    string
+		wantCancelEndsAt bool
+		wantCompletedAt  bool
 	}{
 		{name: "published", activityID: actPublished, wantStatus: "upcoming", wantPubStatus: "published"},
 		{name: "cancelled", activityID: actCancelled, wantStatus: "cancelled", wantPubStatus: "published"},
@@ -126,9 +126,15 @@ func TestFetchActivityInfo_StatusMappingSweep(t *testing.T) {
 		t.Fatalf("ListActivityStateCandidates err: %v", err)
 	}
 
+	fixtureIDs := map[string]struct{}{
+		actCompleted: {},
+		actCancelled: {},
+	}
 	foundByID := map[string]ActivityPayload{}
 	for _, c := range candidates {
-		foundByID[c.ID] = c
+		if _, isFixture := fixtureIDs[c.ID]; isFixture {
+			foundByID[c.ID] = c
+		}
 	}
 
 	if _, ok := foundByID[actCompleted]; !ok {

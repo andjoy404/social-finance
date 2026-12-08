@@ -116,11 +116,11 @@ func TestActivityEventTypesRegistered(t *testing.T) {
 	// By-System events are permanent and cannot be created/scheduled/toggled/deleted
 	// by default Pengurus actions. Activity reminder (terjadwal) stays configurable.
 	expectFixed := map[string]bool{
-		EventActivityCreated:   true,
-		EventActivityUpdated:   true,
+		EventActivityCreated:   false,
+		EventActivityUpdated:   false,
 		EventActivityReminder:  false,
-		EventActivityCancelled: true,
-		EventActivityCompleted: true,
+		EventActivityCancelled: false,
+		EventActivityCompleted: false,
 	}
 	for _, ev := range []string{
 		EventActivityCreated, EventActivityUpdated, EventActivityReminder,
@@ -611,16 +611,16 @@ func TestActivityEventTemplateValidationRejectsUnknownVariables(t *testing.T) {
 	})
 	require.Error(t, err, "template with unknown variable must be rejected")
 
-	// By System trigger events (activity_created) are permanent system events:
-	// pengurus cannot create custom templates for them even with valid variables.
-	_, err = svc.CreateTemplate(context.Background(), rtID, CreateTemplateInput{
-		Name:      "Custom Forbidden",
+	// activity_created is manually triggered and supports custom templates.
+	activityCreatedTemplate, err := svc.CreateTemplate(context.Background(), rtID, CreateTemplateInput{
+		Name:      "Custom Activity Created",
 		EventType: EventActivityCreated,
 		Channel:   "push",
 		Title:     "{{nama_kegiatan}}",
 		Body:      "Kegiatan {{nama_kegiatan}}",
 	})
-	require.Error(t, err, "by_system events cannot be customized via custom template creation")
+	require.NoError(t, err)
+	require.NotNil(t, activityCreatedTemplate)
 
 	// A valid template with allowed activity reminder variables should succeed.
 	created, err := svc.CreateTemplate(context.Background(), rtID, CreateTemplateInput{

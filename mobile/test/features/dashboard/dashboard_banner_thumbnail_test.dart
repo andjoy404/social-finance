@@ -28,7 +28,12 @@ class _MockAuthRepo extends AuthRepository {
   }
 }
 
-HomeDashboardData _dataWithBanner({String? imageUrl}) {
+HomeDashboardData _dataWithBanner({
+  String? imageUrl,
+  String sourceType = 'announcement',
+  String title = 'Pengumuman Penting',
+  String description = 'Isi pengumuman',
+}) {
   return HomeDashboardData(
     greeting: 'Selamat datang,',
     userName: 'Warga',
@@ -40,10 +45,10 @@ HomeDashboardData _dataWithBanner({String? imageUrl}) {
       CommunityBanner(
         id: 'b1',
         rtId: 'a95c1cb5-2f67-4ea5-9197-bfec537b6d7b',
-        title: 'Pengumuman Penting',
-        description: 'Isi pengumuman',
+        title: title,
+        description: description,
         imageUrl: imageUrl,
-        sourceType: 'announcement',
+        sourceType: sourceType,
         sourceId: 'a1',
         actionUrl: '/pengumuman',
         createdAt: DateTime(2026, 11, 11),
@@ -106,5 +111,30 @@ void main() {
 
       expect(find.byType(CommunityImage), findsNothing);
     });
+
+    for (final sourceType in ['announcement', 'activity']) {
+      testWidgets('clamps title and detail to maxLines 1 with ellipsis for $sourceType banner', (tester) async {
+        final longTitle = 'Judul $sourceType sangat panjang sekali untuk memastikan hanya satu baris';
+        final longDesc =
+            'Detail informasi $sourceType sangat panjang untuk memastikan teks terpotong satu baris dengan ellipsis tanpa overflow.';
+        final data = _dataWithBanner(
+          imageUrl: null,
+          sourceType: sourceType,
+          title: longTitle,
+          description: longDesc,
+        );
+
+        await tester.pumpWidget(buildApp(data, withImage: false));
+        await tester.pumpAndSettle();
+
+        final titleWidget = tester.widget<Text>(find.text(longTitle));
+        final descWidget = tester.widget<Text>(find.text(longDesc));
+
+        expect(titleWidget.maxLines, equals(1));
+        expect(titleWidget.overflow, equals(TextOverflow.ellipsis));
+        expect(descWidget.maxLines, equals(1));
+        expect(descWidget.overflow, equals(TextOverflow.ellipsis));
+      });
+    }
   });
 }

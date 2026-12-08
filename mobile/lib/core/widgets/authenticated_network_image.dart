@@ -47,6 +47,7 @@ class _AuthenticatedNetworkImageState
   bool _loading = true;
   bool _failed = false;
   CancelToken? _cancelToken;
+  bool _archived = false;
   String? _loadedKey;
   String? _lastAttemptedKey;
 
@@ -63,7 +64,8 @@ class _AuthenticatedNetworkImageState
   @override
   void didUpdateWidget(covariant AuthenticatedNetworkImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.imageUrl != widget.imageUrl || oldWidget.rtId != widget.rtId) {
+    if (oldWidget.imageUrl != widget.imageUrl ||
+        oldWidget.rtId != widget.rtId) {
       _loadImage();
     }
   }
@@ -80,7 +82,10 @@ class _AuthenticatedNetworkImageState
     if (trimmed.isEmpty) return null;
 
     String resolved =
-        ApiConfig.resolveImageUrl(trimmed, fallbackBaseUrl: apiClient.baseUrl) ??
+        ApiConfig.resolveImageUrl(
+          trimmed,
+          fallbackBaseUrl: apiClient.baseUrl,
+        ) ??
         '';
     if (resolved.isEmpty) {
       if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
@@ -140,6 +145,7 @@ class _AuthenticatedNetworkImageState
           _bytes = null;
           _loading = false;
           _failed = true;
+          _archived = false;
           _loadedKey = null;
           _lastAttemptedKey = requestKey;
         });
@@ -160,6 +166,7 @@ class _AuthenticatedNetworkImageState
       setState(() {
         _loading = true;
         _failed = false;
+        _archived = false;
       });
     }
 
@@ -191,6 +198,7 @@ class _AuthenticatedNetworkImageState
           _bytes = null;
           _loading = false;
           _failed = true;
+          _archived = false;
           _loadedKey = null;
         });
         return;
@@ -200,6 +208,7 @@ class _AuthenticatedNetworkImageState
         _bytes = Uint8List.fromList(data);
         _loading = false;
         _failed = false;
+        _archived = false;
         _loadedKey = completedKey;
         _lastAttemptedKey = completedKey;
       });
@@ -207,10 +216,12 @@ class _AuthenticatedNetworkImageState
       if (CancelToken.isCancel(e) || !mounted || cancelToken.isCancelled) {
         return;
       }
+      final isArchived = e.response?.statusCode == 410;
       setState(() {
         _bytes = null;
         _loading = false;
         _failed = true;
+        _archived = isArchived;
         _loadedKey = null;
       });
     } catch (_) {
@@ -219,6 +230,7 @@ class _AuthenticatedNetworkImageState
         _bytes = null;
         _loading = false;
         _failed = true;
+        _archived = false;
         _loadedKey = null;
       });
     }
@@ -286,6 +298,47 @@ class _AuthenticatedNetworkImageState
   }
 
   Widget _buildFallback() {
+    if (_archived) {
+      const message = 'File telah dipindahkan ke Arsip Permanen';
+      return Container(
+        width: widget.width,
+        height: widget.height ?? 140,
+        padding: const EdgeInsets.all(12),
+        color: Colors.grey.shade200,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact =
+                (constraints.maxWidth.isFinite && constraints.maxWidth < 72) ||
+                (constraints.maxHeight.isFinite && constraints.maxHeight < 72);
+            if (compact) {
+              return Center(
+                child: Tooltip(
+                  message: message,
+                  child: Semantics(
+                    label: message,
+                    child: Icon(Icons.archive_outlined, color: Colors.grey),
+                  ),
+                ),
+              );
+            }
+            return const Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.archive_outlined, color: Colors.grey),
+                  SizedBox(height: 6),
+                  Text(
+                    message,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: Colors.grey),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    }
     if (widget.errorBuilder != null) {
       return widget.errorBuilder!(context, _handleRetry);
     }

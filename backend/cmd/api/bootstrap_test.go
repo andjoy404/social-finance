@@ -10,32 +10,20 @@ import (
 	"social-finance/internal/testutil"
 )
 
-// setBootstrapEnv configures bootstrap env vars and configures the DB to
-// use the test database so runBootstrap() operates on the same pool as the test.
+// setBootstrapEnv configures the application command to use the already-selected
+// disposable test target. It never installs a localhost/default DB fallback.
 func setBootstrapEnv(t *testing.T) {
 	t.Helper()
-	setIfEmpty := func(key, val string) {
-		if os.Getenv(key) == "" {
-			os.Setenv(key, val)
-			t.Cleanup(func() { os.Unsetenv(key) })
-		}
-	}
-	setIfEmpty("DB_HOST", "localhost")
-	setIfEmpty("DB_PORT", "5432")
-	setIfEmpty("DB_USER", "social_finance")
-	setIfEmpty("DB_PASSWORD", "social_finance_dev_password")
-	setIfEmpty("JWT_SECRET", "test_jwt_secret_must_be_32_bytes_long_minimum")
+	setBootstrapDatabaseEnv(t)
+	t.Setenv("JWT_SECRET", "test_jwt_secret_must_be_32_bytes_long_minimum")
+	t.Setenv("BOOTSTRAP_EMAIL", "admin@test.local")
+	t.Setenv("BOOTSTRAP_PASSWORD", "TestUser123!")
+	t.Setenv("BOOTSTRAP_NAME", "Super Admin")
+}
 
-	os.Setenv("DB_NAME", "social_finance_test")
-	os.Setenv("BOOTSTRAP_EMAIL", "admin@test.local")
-	os.Setenv("BOOTSTRAP_PASSWORD", "TestUser123!")
-	os.Setenv("BOOTSTRAP_NAME", "Super Admin")
-	t.Cleanup(func() {
-		os.Unsetenv("DB_NAME")
-		os.Unsetenv("BOOTSTRAP_EMAIL")
-		os.Unsetenv("BOOTSTRAP_PASSWORD")
-		os.Unsetenv("BOOTSTRAP_NAME")
-	})
+func setBootstrapDatabaseEnv(t *testing.T) {
+	t.Helper()
+	testutil.ConfigureApplicationDBEnv(t)
 }
 
 func TestBootstrap_CreatesSuperAdmin(t *testing.T) {
@@ -206,7 +194,7 @@ func TestBootstrap_MultiTenantSameRTNumberRegression(t *testing.T) {
 
 	// 3. Configure bootstrap for a distinct regression test admin
 	regEmail := "admin-multi-rt-regression@test.local"
-	os.Setenv("DB_NAME", "social_finance_test")
+	setBootstrapDatabaseEnv(t)
 	os.Setenv("BOOTSTRAP_EMAIL", regEmail)
 	os.Setenv("BOOTSTRAP_PASSWORD", "TestUser123!")
 	os.Setenv("BOOTSTRAP_NAME", "Super Admin Regression")

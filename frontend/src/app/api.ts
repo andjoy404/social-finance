@@ -2170,10 +2170,13 @@ export async function apiUploadNotificationImage(
     body: formData,
     ...(typeof AbortSignal !== 'undefined' ? { signal: AbortSignal.timeout(TIMEOUT_MS * 2) } : {}),
   })
-  const body = await json<{ status: string; image_url: string; key: string }>(res)
-  if (!res.ok || !body) {
+  if (!res.ok) {
     const err = await json<ApiError>(res).catch(() => null)
     throw new ApiError(err?.code ?? 'unexpected', err?.message ?? 'Gagal mengunggah gambar notifikasi')
+  }
+  const body = await json<{ status: string; image_url: string; key: string }>(res)
+  if (!body) {
+    throw new ApiError('unexpected', 'Gagal mengunggah gambar notifikasi')
   }
   return body
 }
@@ -3506,11 +3509,18 @@ export interface FocalPoint {
   y: number
 }
 
+export interface ImageTransform {
+  scale: number
+  position_x: number
+  position_y: number
+}
+
 export interface ImageConfig {
   url?: string | null
   crop?: CropRect | null
   focal_point?: FocalPoint | null
   zoom?: number
+  transform?: ImageTransform | null
 }
 
 export interface GradientConfig {
@@ -3530,6 +3540,17 @@ export interface BannerStyleConfig {
   show_detail?: boolean
 }
 
+export interface CommunityAdditionalLink {
+  title: string
+  url: string
+}
+
+export interface CommunityOrganizerContact {
+  name: string
+  type: 'phone' | 'email'
+  value: string
+}
+
 export interface CommunityActivity {
   id: string
   rt_id: string
@@ -3538,8 +3559,15 @@ export interface CommunityActivity {
   poster_url?: string | null
   starts_at: string
   ends_at?: string | null
+  publish_starts_at?: string | null
+  publish_ends_at?: string | null
   location?: string | null
+  location_latitude?: number | null
+  location_longitude?: number | null
+  location_address?: string | null
+  additional_links?: CommunityAdditionalLink[]
   organizer?: string | null
+  organizer_contacts?: CommunityOrganizerContact[]
   status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled'
   publication_status: 'draft' | 'published'
   show_on_banner: boolean
@@ -3558,9 +3586,16 @@ export interface CommunityAnnouncement {
   body: string
   image_url?: string | null
   deep_link?: string | null
+  location_latitude?: number | null
+  location_longitude?: number | null
+  location_address?: string | null
+  additional_links?: CommunityAdditionalLink[]
+  organizer_contacts?: CommunityOrganizerContact[]
   template_id?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null
+  publish_starts_at?: string | null
+  publish_ends_at?: string | null
   priority: number
   display_order: number
   status: 'draft' | 'scheduled' | 'active' | 'expired' | 'archived'

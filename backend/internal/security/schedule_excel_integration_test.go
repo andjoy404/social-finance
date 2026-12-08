@@ -149,6 +149,11 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 
 	// 2. Setup Users in RT A
 	ts := time.Now().UnixNano()
+	baseDate := time.Now().In(JakartaLoc).AddDate(0, 0, 30)
+	baseDate = time.Date(baseDate.Year(), baseDate.Month(), baseDate.Day(), 0, 0, 0, 0, JakartaLoc)
+	dateAt := func(offset int) string {
+		return baseDate.AddDate(0, 0, offset).Format("2006-01-02")
+	}
 	ketuaAID, ketuaAToken := setupIntegrationUser(t, pool, ctx, rtAID, "Ketua RT A", fmt.Sprintf("ketua-a-%d@test.com", ts), "pengurus", "ketua")
 	offA1ID, _ := setupIntegrationUser(t, pool, ctx, rtAID, "Budi Santoso", fmt.Sprintf("budi-%d@test.com", ts), "warga", "keamanan")
 	offA2ID, _ := setupIntegrationUser(t, pool, ctx, rtAID, "Agus Setiawan", fmt.Sprintf("agus-%d@test.com", ts), "warga", "keamanan")
@@ -203,7 +208,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	// -------------------------------------------------------------------------
 	t.Run("Scenario 1: Satu baris jadwal baru berhasil dibuat", func(t *testing.T) {
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Budi Santoso", "Shift Pagi", "2026-11-20", "2026-11-22", "Pos Depan"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(0), dateAt(2), "Pos Depan"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -254,7 +259,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 
 		// Update schedule to Officer 2 (Agus Setiawan) and Shift Malam
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{existingAssignmentID, "Agus Setiawan", "Shift Malam", "2026-11-20", "2026-11-22", "Pos Belakang"},
+			{existingAssignmentID, "Agus Setiawan", "Shift Malam", dateAt(0), dateAt(2), "Pos Belakang"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -275,6 +280,9 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 		if commitResp.UpdatedCount != 1 {
 			t.Fatalf("expected updated_count 1, got %+v", commitResp)
 		}
+		if prevResp.Rows[0].OfficerUserID != offA2ID {
+			t.Fatalf("preview resolved Agus to %s, expected %s", prevResp.Rows[0].OfficerUserID, offA2ID)
+		}
 
 		// Verify schedule now assigned to Officer 2
 		var officerID string
@@ -282,7 +290,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 			SELECT user_id FROM security_schedules WHERE assignment_id = $1 AND status = 'scheduled' LIMIT 1
 		`, existingAssignmentID).Scan(&officerID)
 		if officerID != offA2ID {
-			t.Fatalf("expected schedule assigned to Agus (%s), got %s", offA2ID, officerID)
+			t.Fatalf("expected schedule assigned to Agus (%s), got %s (Budi=%s; preview=%+v)", offA2ID, officerID, offA1ID, prevResp.Rows[0])
 		}
 	})
 
@@ -291,8 +299,8 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	// -------------------------------------------------------------------------
 	t.Run("Scenario 3: File berisi kombinasi jadwal baru dan update lama", func(t *testing.T) {
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{existingAssignmentID, "Agus Setiawan", "Shift Malam", "2026-11-20", "2026-11-22", "Catatan Baru"},
-			{"", "Budi Santoso", "Shift Pagi", "2026-11-25", "2026-11-26", "Jadwal Tambahan"},
+			{existingAssignmentID, "Agus Setiawan", "Shift Malam", dateAt(0), dateAt(2), "Catatan Baru"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(5), dateAt(6), "Jadwal Tambahan"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -320,7 +328,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	t.Run("Scenario 4: Import file yang sama dua kali tidak menghasilkan duplikat", func(t *testing.T) {
 		// A. Existing schedules with ID are idempotent when re-imported
 		fUpdate := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{existingAssignmentID, "Agus Setiawan", "Shift Malam", "2026-11-20", "2026-11-22", "Catatan Re-import"},
+			{existingAssignmentID, "Agus Setiawan", "Shift Malam", dateAt(0), dateAt(2), "Catatan Re-import"},
 		})
 		dataUpdate := xlsxToBytes(fUpdate)
 		fUpdate.Close()
@@ -342,7 +350,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 
 		// B. New schedule without ID rejects duplicate insertion when imported a second time
 		fNew := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Budi Santoso", "Shift Pagi", "2026-11-28", "2026-11-29", "Jadwal 28-29"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(8), dateAt(9), "Jadwal 28-29"},
 		})
 		dataNew := xlsxToBytes(fNew)
 		fNew.Close()
@@ -367,7 +375,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	t.Run("Scenario 5: ID jadwal tidak ditemukan ditolak", func(t *testing.T) {
 		fakeID := "00000000-0000-0000-0000-000000000999"
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{fakeID, "Budi Santoso", "Shift Pagi", "2026-12-01", "2026-12-02", ""},
+			{fakeID, "Budi Santoso", "Shift Pagi", dateAt(11), dateAt(12), ""},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -389,15 +397,15 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 		schedBID := uuid.NewString()
 		_, err := pool.Raw().ExecContext(ctx, `
 			INSERT INTO security_schedules (id, rt_id, assignment_id, assignment_start_date, assignment_end_date, user_id, membership_id, shift_config_id, shift_version, shift_date, shift_name_snapshot, start_time_snapshot, end_time_snapshot, crosses_midnight_snapshot, lateness_tolerance_minutes, check_in_window_before_minutes, check_in_window_after_minutes, absent_cutoff_minutes, missing_checkout_cutoff_minutes, scheduled_start_at, scheduled_end_at, status, created_by, created_at, updated_at)
-			VALUES ($1, $2, $1, '2026-12-05'::date, '2026-12-05'::date, $3, (SELECT id FROM user_rt_memberships WHERE user_id=$3 LIMIT 1), (SELECT id FROM security_shift_configs WHERE rt_id=$2 LIMIT 1), 1, '2026-12-05'::date, 'Shift RT B', '08:00'::time, '16:00'::time, false, 15, 60, 120, 120, 180, now(), now(), 'scheduled', $4, now(), now())
-		`, schedBID, rtBID, offB1ID, ketuaAID)
+			VALUES ($1, $2, $1, $5::date, $5::date, $3, (SELECT id FROM user_rt_memberships WHERE user_id=$3 LIMIT 1), (SELECT id FROM security_shift_configs WHERE rt_id=$2 LIMIT 1), 1, $5::date, 'Shift RT B', '08:00'::time, '16:00'::time, false, 15, 60, 120, 120, 180, now(), now(), 'scheduled', $4, now(), now())
+		`, schedBID, rtBID, offB1ID, ketuaAID, dateAt(14))
 		if err != nil {
 			t.Fatalf("failed to insert schedule in RT B: %v", err)
 		}
 
 		// User in RT A tries to update RT B schedule
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{schedBID, "Budi Santoso", "Shift Pagi", "2026-12-05", "2026-12-05", ""},
+			{schedBID, "Budi Santoso", "Shift Pagi", dateAt(14), dateAt(14), ""},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -417,7 +425,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	t.Run("Scenario 7: Petugas milik RT lain ditolak", func(t *testing.T) {
 		// Try to schedule Siti Rahma (Officer of RT B) inside RT A
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Siti Rahma", "Shift Pagi", "2026-12-10", "2026-12-11", ""},
+			{"", "Siti Rahma", "Shift Pagi", dateAt(16), dateAt(17), ""},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -436,7 +444,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	// -------------------------------------------------------------------------
 	t.Run("Scenario 8: Pengguna tanpa permission ditolak", func(t *testing.T) {
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Budi Santoso", "Shift Pagi", "2026-12-15", "2026-12-16", ""},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(18), dateAt(19), ""},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -474,7 +482,7 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 			t.Fatalf("failed to query schedule id: %v", err)
 		}
 
-		_, err = pool.Raw().ExecContext(ctx, `
+		result, err := pool.Raw().ExecContext(ctx, `
 			UPDATE security_attendance_records
 			SET status = 'hadir', checked_in_at = now()
 			WHERE schedule_id = $1
@@ -482,10 +490,13 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to update attendance record: %v", err)
 		}
+		if affected, _ := result.RowsAffected(); affected != 1 {
+			t.Fatalf("expected to mark exactly one attendance record, updated %d", affected)
+		}
 
 		// Attempt to update this locked schedule
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{existingAssignmentID, "Budi Santoso", "Shift Pagi", "2026-11-20", "2026-11-22", "Ubah Jadwal Terkunci"},
+			{existingAssignmentID, "Budi Santoso", "Shift Pagi", dateAt(0), dateAt(2), "Ubah Jadwal Terkunci"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -503,9 +514,9 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	// Scenario 10: Konflik jadwal dengan data database ditolak
 	// -------------------------------------------------------------------------
 	t.Run("Scenario 10: Konflik jadwal dengan database ditolak", func(t *testing.T) {
-		// Officer 1 already has shift on 2026-11-25 s/d 2026-11-26
+		// Officer 1 already has a shift on the sixth day after the test base date.
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Budi Santoso", "Shift Pagi", "2026-11-25", "2026-11-25", "Bentrok"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(5), dateAt(5), "Bentrok"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()
@@ -524,8 +535,8 @@ func TestSecurityScheduleExcel_DatabaseIntegration(t *testing.T) {
 	// -------------------------------------------------------------------------
 	t.Run("Scenario 11: Dua baris saling bentrok dalam satu file", func(t *testing.T) {
 		f := createTestXLSX("Jadwal", ScheduleExcelHeaders, [][]string{
-			{"", "Budi Santoso", "Shift Pagi", "2026-12-20", "2026-12-22", "Jadwal 1"},
-			{"", "Budi Santoso", "Shift Pagi", "2026-12-21", "2026-12-23", "Jadwal Bentrok"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(20), dateAt(22), "Jadwal 1"},
+			{"", "Budi Santoso", "Shift Pagi", dateAt(21), dateAt(23), "Jadwal Bentrok"},
 		})
 		data := xlsxToBytes(f)
 		f.Close()

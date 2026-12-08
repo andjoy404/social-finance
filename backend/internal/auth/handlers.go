@@ -417,6 +417,25 @@ func (h *Handler) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if result.User != nil {
+		loginAC := &AuthContext{
+			UserID:       result.User.ID,
+			SystemRole:   SystemRole(result.User.SystemRole),
+			MembershipID: result.MembershipID,
+			TenantRole:   result.User.Role,
+			Jabatan:      Jabatan(result.User.Jabatan),
+		}
+		if result.User.RT != nil {
+			loginAC.RTID = result.User.RT.ID
+		}
+		perms, permErr := effectivePermissions(ctx, tx, h.p, loginAC)
+		if permErr != nil {
+			httpx.ErrorJSON(w, http.StatusInternalServerError, "internal_error", "failed to load login permissions")
+			return
+		}
+		result.User.EffectivePermissions = perms
+	}
+
 	if err := tx.Commit(); err != nil {
 		httpx.ErrorJSON(w, http.StatusInternalServerError, "internal_error", "login failed")
 		return
@@ -960,6 +979,10 @@ func effectivePermissions(ctx context.Context, tx *sql.Tx, pool *database.Pool, 
 		{code: "paket.create", roleAllows: false},
 		{code: "paket.read", roleAllows: false},
 		{code: "paket.status_change", roleAllows: false},
+		{code: "backup.overview.read", roleAllows: false},
+		{code: "backup.archive.read", roleAllows: false},
+		{code: "backup.archive.restore", roleAllows: false},
+		{code: "backup.activity.read", roleAllows: false},
 	}
 
 	resolver := NewPermissionResolver(pool)

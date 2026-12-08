@@ -1,16 +1,21 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
+import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 
+import '../../data/gps_location_service.dart';
+import '../../data/security_api_client.dart';
 import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
 import '../widgets/attendance_status_badge.dart';
+import '../widgets/gps_location_map_preview.dart';
 import 'security_qr_scanner_screen.dart';
 
 class SecurityAbsenScreen extends ConsumerStatefulWidget {
@@ -28,6 +33,12 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
   String? _error;
 
   OfficerAttendanceOverview? _overview;
+  AttendanceMethodConfig? _attendanceSettings;
+  List<SecurityGpsLocation> _activeGpsLocations = [];
+  GpsPositionSnapshot? _gpsSnapshot;
+  GpsLocationException? _gpsError;
+  bool _gpsAcquiring = false;
+  bool _gpsSubmitting = false;
   List<ShiftSwap> _swaps = [];
   List<AttendanceCorrection> _corrections = [];
 
@@ -51,24 +62,218 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     });
     try {
       final api = ref.read(securityApiClientProvider);
+      // Backend is the sole source of truth for active attendance method.
+      // Never guess a local default if settings cannot be fetched.
       final results = await Future.wait([
+        api.fetchAttendanceSettings(),
         api.fetchMyAttendanceOverview(),
         api.listSwaps(),
         api.listCorrections(),
       ]);
+      final settings = results[0] as AttendanceMethodConfig;
+      List<SecurityGpsLocation> gpsLocs = [];
+      if (settings.isGps) {
+        gpsLocs = await api.listGpsLocations(activeOnly: true);
+      }
       if (!mounted) return;
       setState(() {
-        _overview = results[0] as OfficerAttendanceOverview;
-        _swaps = results[1] as List<ShiftSwap>;
-        _corrections = results[2] as List<AttendanceCorrection>;
+        _attendanceSettings = settings;
+        _activeGpsLocations = gpsLocs;
+        _overview = results[1] as OfficerAttendanceOverview;
+        _swaps = results[2] as List<ShiftSwap>;
+        _corrections = results[3] as List<AttendanceCorrection>;
         _loading = false;
       });
+      if (settings.isGps) {
+        await _acquireGpsPreview();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _error = e.toString();
         _loading = false;
       });
+    }
+  }
+
+  Future<GpsPositionSnapshot?> _acquireGpsPreview() async {
+    setState(() {
+      _gpsAcquiring = true;
+      _gpsError = null;
+    });
+    try {
+      final gpsSvc = ref.read(gpsLocationServiceProvider);
+      final snap = await gpsSvc.getCurrentPosition();
+      if (!mounted) return null;
+      setState(() {
+        _gpsSnapshot = snap;
+        _gpsError = null;
+        _gpsAcquiring = false;
+      });
+      return snap;
+    } on GpsLocationException catch (e) {
+      if (!mounted) return null;
+      setState(() {
+        _gpsSnapshot = null;
+        _gpsError = e;
+        _gpsAcquiring = false;
+      });
+      return null;
+    } catch (e) {
+      if (!mounted) return null;
+      setState(() {
+        _gpsSnapshot = null;
+        _gpsError = GpsLocationException(
+          GpsFailureKind.unavailable,
+          'Gagal mengambil lokasi GPS: $e',
+        );
+        _gpsAcquiring = false;
+      });
+      return null;
+    }
+  }
+
+  Future<void> _submitGpsAttendance({
+    required String actionMode,
+    String? shiftConfigId,
+  }) async {
+    if (_gpsSubmitting) return;
+    final settings = _attendanceSettings;
+    if (settings == null || !settings.isGps) return;
+
+    setState(() => _gpsSubmitting = true);
+    try {
+      final snap = await _acquireGpsPreview();
+      if (snap == null || !mounted) {
+        return;
+      }
+
+      // Client-side pre-checks mirror backend per-location rule:
+      // EXISTS active location WHERE dist <= loc.radiusMeters AND accuracy <= MAX(rtMaxAcc, loc.radiusMeters).
+      // Backend remains the authoritative validator.
+      final activeLocs = _activeGpsLocations.where((l) => l.isActive).toList();
+      if (activeLocs.isEmpty) {
+        if (snap.accuracyMeters > settings.maxGpsAccuracyMeters) {
+          setState(() {
+            _gpsError = GpsLocationException(
+              GpsFailureKind.unavailable,
+              'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas maksimal ${settings.maxGpsAccuracyMeters} m).',
+            );
+          });
+          return;
+        }
+      } else {
+        bool hasValidLocation = false;
+        SecurityGpsLocation? accFailedLoc;
+        double? accFailedDist;
+        int accFailedLimit = settings.maxGpsAccuracyMeters;
+        for (final loc in activeLocs) {
+          final d = haversineDistanceMeters(
+            snap.latitude,
+            snap.longitude,
+            loc.latitude,
+            loc.longitude,
+          );
+          if (d <= loc.radiusMeters) {
+            final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
+                ? loc.radiusMeters
+                : settings.maxGpsAccuracyMeters;
+            if (snap.accuracyMeters <= effectiveMaxAcc) {
+              hasValidLocation = true;
+              break;
+            } else if (accFailedDist == null || d < accFailedDist) {
+              accFailedDist = d;
+              accFailedLoc = loc;
+              accFailedLimit = effectiveMaxAcc;
+            }
+          }
+        }
+        if (!hasValidLocation && accFailedLoc != null) {
+          setState(() {
+            _gpsError = GpsLocationException(
+              GpsFailureKind.unavailable,
+              'Akurasi GPS terlalu rendah (${snap.accuracyMeters.toStringAsFixed(1)} m, batas maksimal untuk ${accFailedLoc!.name} adalah $accFailedLimit m).',
+            );
+          });
+          return;
+        }
+      }
+      final fixAge = DateTime.now().toUtc().difference(snap.capturedAt.toUtc());
+      if (fixAge > const Duration(seconds: 30)) {
+        setState(() {
+          _gpsError = const GpsLocationException(
+            GpsFailureKind.unavailable,
+            'Data lokasi GPS sudah kedaluwarsa (stale). Silakan muat ulang lokasi.',
+          );
+        });
+        return;
+      }
+
+      final api = ref.read(securityApiClientProvider);
+      final res = await api.submitGpsAttendance(
+        action: actionMode,
+        latitude: snap.latitude,
+        longitude: snap.longitude,
+        accuracyMeters: snap.accuracyMeters,
+        capturedAt: snap.capturedAt,
+        shiftConfigId: shiftConfigId,
+        isMockLocation: snap.isMocked,
+        idempotencyKey: const Uuid().v4(),
+      );
+      if (!mounted) return;
+      setState(() => _gpsSubmitting = false);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          icon: const Icon(
+            Icons.verified_outlined,
+            color: AppColors.success,
+            size: 48,
+          ),
+          title: Text(
+            res.action == 'check_out'
+                ? 'Check-Out GPS Berhasil'
+                : 'Check-In GPS Berhasil',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(res.message),
+              const SizedBox(height: 8),
+              Text('Lokasi: ${res.locationName}'),
+              Text('Jarak: ${res.distanceMeters.toStringAsFixed(1)} m'),
+              Text('Shift: ${res.record.shiftName} (${res.record.shiftDate})'),
+              Text('Status: ${res.record.statusLabel}'),
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Tutup'),
+            ),
+          ],
+        ),
+      );
+      await _loadData();
+    } on SecurityApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message), backgroundColor: AppColors.danger),
+      );
+      // If admin switched method while screen was open, reload settings immediately.
+      if (e.code == 'wrong_attendance_method') {
+        await _loadData();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _gpsSubmitting = false);
+      }
     }
   }
 
@@ -548,14 +753,22 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     final currentUserId =
         ref.watch(authRepositoryProvider)?.valueOrNull?['id']?.toString() ?? '';
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Absensi Keamanan'),
+        automaticallyImplyLeading: false,
+        centerTitle: false,
+        title: const MenuAppBarTitle(title: 'Absensi'),
         bottom: TabBar(
           controller: _tabController,
+          labelColor: theme.colorScheme.onSurface,
+          unselectedLabelColor: const Color(0xff8a9ab0),
+          indicatorColor: AppColors.accent,
+          indicatorSize: TabBarIndicatorSize.tab,
+          indicatorWeight: 2,
           tabs: const [
             Tab(text: 'Absen & Jadwal'),
             Tab(text: 'Riwayat & Koreksi'),
@@ -692,10 +905,17 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                       ),
                     ],
                     const SizedBox(height: 14),
-                    if (!isDoneToday)
+                    if (_attendanceSettings?.isGps == true)
+                      _buildGpsStatusAndActionPanel(
+                        isDoneToday: isDoneToday,
+                        canCheckOut: canCheckOut,
+                        shiftConfigId: currentSchedule.shiftConfigId,
+                      )
+                    else if (!isDoneToday)
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
+                          key: const Key('qr_attendance_action_button'),
                           onPressed: () => _openScanner(
                             actionMode: canCheckOut ? 'check_out' : 'auto',
                             shiftConfigId: currentSchedule.shiftConfigId,
@@ -788,26 +1008,58 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                         const SizedBox(height: 8),
                         SizedBox(
                           width: double.infinity,
-                          child: ElevatedButton.icon(
-                            onPressed: () => _openScanner(
-                              actionMode:
-                                  occ.canCheckOut ? 'check_out' : 'check_in',
-                              shiftConfigId: occ.shiftConfigId,
-                            ),
-                            icon: const Icon(Icons.qr_code_scanner, size: 18),
-                            label: Text(
-                              occ.canCheckOut
-                                  ? 'Scan QR untuk Check-Out'
-                                  : 'Scan QR untuk Check-In',
-                            ),
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: occ.canCheckOut
-                                  ? AppColors.warning
-                                  : AppColors.accent,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                            ),
-                          ),
+                          child: _attendanceSettings?.isGps == true
+                              ? ElevatedButton.icon(
+                                  onPressed: _gpsSubmitting
+                                      ? null
+                                      : () => _submitGpsAttendance(
+                                          actionMode: occ.canCheckOut
+                                              ? 'check_out'
+                                              : 'check_in',
+                                          shiftConfigId: occ.shiftConfigId,
+                                        ),
+                                  icon: const Icon(Icons.my_location, size: 18),
+                                  label: Text(
+                                    occ.canCheckOut
+                                        ? 'Absen Pulang (GPS)'
+                                        : 'Absen Masuk (GPS)',
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: occ.canCheckOut
+                                        ? AppColors.warning
+                                        : AppColors.accent,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                )
+                              : ElevatedButton.icon(
+                                  onPressed: () => _openScanner(
+                                    actionMode: occ.canCheckOut
+                                        ? 'check_out'
+                                        : 'check_in',
+                                    shiftConfigId: occ.shiftConfigId,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.qr_code_scanner,
+                                    size: 18,
+                                  ),
+                                  label: Text(
+                                    occ.canCheckOut
+                                        ? 'Scan QR untuk Check-Out'
+                                        : 'Scan QR untuk Check-In',
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: occ.canCheckOut
+                                        ? AppColors.warning
+                                        : AppColors.accent,
+                                    foregroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8,
+                                    ),
+                                  ),
+                                ),
                         ),
                       ],
                     ],
@@ -1067,5 +1319,287 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
             ),
         ],
       );
+  }
+
+  Widget _buildGpsStatusAndActionPanel({
+    required bool isDoneToday,
+    required bool canCheckOut,
+    required String shiftConfigId,
+  }) {
+    final settings = _attendanceSettings!;
+    final snap = _gpsSnapshot;
+    final gpsErr = _gpsError;
+
+    SecurityGpsLocation? matchedLoc;
+    double? matchedDist;
+    int? matchedEffectiveMaxAcc;
+    SecurityGpsLocation? inRadiusAccFailedLoc;
+    double? inRadiusAccFailedDist;
+    int? inRadiusAccFailedLimit;
+    SecurityGpsLocation? nearestLoc;
+    double? nearestDist;
+    bool inRadiusPreview = false;
+    if (snap != null && _activeGpsLocations.isNotEmpty) {
+      for (final loc in _activeGpsLocations) {
+        if (!loc.isActive) continue;
+        final d = haversineDistanceMeters(
+          snap.latitude,
+          snap.longitude,
+          loc.latitude,
+          loc.longitude,
+        );
+        if (nearestDist == null || d < nearestDist) {
+          nearestDist = d;
+          nearestLoc = loc;
+        }
+        if (d <= loc.radiusMeters) {
+          final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
+              ? loc.radiusMeters
+              : settings.maxGpsAccuracyMeters;
+          if (snap.accuracyMeters <= effectiveMaxAcc) {
+            inRadiusPreview = true;
+            if (matchedDist == null || d < matchedDist) {
+              matchedDist = d;
+              matchedLoc = loc;
+              matchedEffectiveMaxAcc = effectiveMaxAcc;
+            }
+          } else if (inRadiusAccFailedDist == null || d < inRadiusAccFailedDist) {
+            inRadiusAccFailedDist = d;
+            inRadiusAccFailedLoc = loc;
+            inRadiusAccFailedLimit = effectiveMaxAcc;
+          }
+        }
+      }
+    }
+    final displayLoc = inRadiusPreview
+        ? matchedLoc
+        : (inRadiusAccFailedLoc ?? nearestLoc);
+    final displayDist = inRadiusPreview
+        ? matchedDist
+        : (inRadiusAccFailedDist ?? nearestDist);
+    final effectiveAccuracyLimit =
+        matchedEffectiveMaxAcc ??
+        inRadiusAccFailedLimit ??
+        (displayLoc != null && displayLoc.radiusMeters > settings.maxGpsAccuracyMeters
+            ? displayLoc.radiusMeters
+            : settings.maxGpsAccuracyMeters);
+
+    final accuracyOk =
+        snap != null && snap.accuracyMeters <= effectiveAccuracyLimit;
+
+    final mapReferenceLocations = _activeGpsLocations
+        .where((loc) => loc.isActive)
+        .map((loc) {
+          final matched =
+              snap != null &&
+              haversineDistanceMeters(
+                    snap.latitude,
+                    snap.longitude,
+                    loc.latitude,
+                    loc.longitude,
+                  ) <=
+                  loc.radiusMeters;
+          return GpsMapReferenceLocation(
+            id: loc.id,
+            name: loc.name,
+            latitude: loc.latitude,
+            longitude: loc.longitude,
+            radiusMeters: loc.radiusMeters,
+            isActive: loc.isActive,
+            isMatched: matched,
+          );
+        })
+        .toList(growable: false);
+
+    final mapDevicePoint = snap != null
+        ? GpsMapDevicePoint(
+            latitude: snap.latitude,
+            longitude: snap.longitude,
+            accuracyMeters: snap.accuracyMeters,
+            isInsideRadius:
+                mapReferenceLocations.isEmpty ? null : inRadiusPreview,
+          )
+        : null;
+
+    return Column(
+      key: const Key('gps_attendance_panel'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: AppColors.accent.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(AppRadius.sm),
+            border: Border.all(
+              color: gpsErr != null
+                  ? AppColors.danger.withValues(alpha: 0.5)
+                  : AppColors.accent.withValues(alpha: 0.3),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.gps_fixed, size: 18, color: AppColors.accent),
+                      SizedBox(width: 6),
+                      Text(
+                        'Absensi Lokasi GPS',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  TextButton.icon(
+                    onPressed: _gpsAcquiring ? null : _acquireGpsPreview,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Perbarui GPS'),
+                  ),
+                ],
+              ),
+              if (_gpsAcquiring)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      SizedBox(width: 8),
+                      Text('Mengambil koordinat GPS...'),
+                    ],
+                  ),
+                )
+              else if (gpsErr != null) ...[
+                Text(
+                  gpsErr.message,
+                  style: const TextStyle(color: AppColors.danger, fontSize: 12),
+                ),
+                if (snap != null && displayLoc != null && displayDist != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      inRadiusPreview
+                          ? 'Status posisi: Dalam radius ${displayLoc.name} (${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'
+                          : 'Status posisi: Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: inRadiusPreview
+                            ? AppColors.success
+                            : AppColors.warning,
+                      ),
+                    ),
+                  ),
+                if (gpsErr.kind == GpsFailureKind.serviceDisabled)
+                  TextButton(
+                    onPressed: () =>
+                        ref.read(gpsLocationServiceProvider).openLocationSettings(),
+                    child: const Text('Buka Pengaturan Lokasi'),
+                  ),
+                if (gpsErr.kind == GpsFailureKind.permissionDeniedForever)
+                  TextButton(
+                    onPressed: () =>
+                        ref.read(gpsLocationServiceProvider).openAppSettings(),
+                    child: const Text('Buka Pengaturan Aplikasi'),
+                  ),
+              ] else if (snap != null) ...[
+                Text(
+                  'Akurasi sinyal GPS: ${snap.accuracyMeters.toStringAsFixed(1)} m (batas efektif ≤ $effectiveAccuracyLimit m, dasar RT ≤ ${settings.maxGpsAccuracyMeters} m)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: accuracyOk ? AppColors.success : AppColors.danger,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (displayLoc != null && displayDist != null)
+                  Text(
+                    inRadiusPreview
+                        ? 'Dalam radius ${displayLoc.name} (${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'
+                        : (inRadiusAccFailedLoc != null
+                              ? 'Di dalam radius ${inRadiusAccFailedLoc.name} (${inRadiusAccFailedDist!.toStringAsFixed(1)} m / ${inRadiusAccFailedLoc.radiusMeters} m), namun akurasi GPS melampaui batas ${inRadiusAccFailedLimit} m'
+                              : 'Di luar semua radius lokasi aktif (terdekat ${displayLoc.name}: ${displayDist.toStringAsFixed(1)} m / ${displayLoc.radiusMeters} m)'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: inRadiusPreview
+                          ? AppColors.success
+                          : (inRadiusAccFailedLoc != null
+                                ? AppColors.danger
+                                : AppColors.warning),
+                    ),
+                  )
+                else
+                  const Text(
+                    'Belum ada lokasi GPS aktif pada RT ini.',
+                    style: TextStyle(fontSize: 12, color: AppColors.danger),
+                  ),
+              ] else
+                const Text(
+                  'Tekan tombol absensi untuk mengambil dan memvalidasi lokasi GPS di server.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                ),
+              if (mapDevicePoint != null || mapReferenceLocations.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                GpsLocationMapPreview(
+                  devicePosition: mapDevicePoint,
+                  referenceLocations: mapReferenceLocations,
+                  isLoading:
+                      _gpsAcquiring &&
+                      mapDevicePoint == null &&
+                      mapReferenceLocations.isEmpty,
+                  height: 210,
+                ),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (!isDoneToday)
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              key: const Key('gps_attendance_action_button'),
+              onPressed: _gpsSubmitting
+                  ? null
+                  : () => _submitGpsAttendance(
+                      actionMode: canCheckOut ? 'check_out' : 'check_in',
+                      shiftConfigId: shiftConfigId,
+                    ),
+              icon: _gpsSubmitting
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Icon(Icons.my_location),
+              label: Text(
+                canCheckOut ? 'Absen Pulang (GPS)' : 'Absen Masuk (GPS)',
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: canCheckOut
+                    ? AppColors.warning
+                    : AppColors.accent,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          )
+        else
+          const Row(
+            children: [
+              Icon(Icons.check_circle, color: AppColors.success),
+              SizedBox(width: 8),
+              Text('Absensi shift ini telah selesai.'),
+            ],
+          ),
+      ],
+    );
   }
 }

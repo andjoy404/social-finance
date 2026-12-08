@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_saver/file_saver.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,6 +26,7 @@ import '../../data/security_api_client.dart';
 import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
+import '../widgets/attendance_method_settings_section.dart';
 import '../widgets/attendance_status_badge.dart';
 import '../widgets/guest_visit_status_badge.dart';
 import '../widgets/security_photo_viewer.dart';
@@ -116,6 +118,7 @@ class _SecurityManagementScreenState
   final List<_PaketItemDraft> _paketDraftItems = [_PaketItemDraft()];
   bool _submittingPaket = false;
   String _paketFilterStatus = '';
+  bool _exportingPaket = false;
 
   Map<String, dynamic>? get _user =>
       ref.read(authRepositoryProvider)?.valueOrNull;
@@ -4187,6 +4190,42 @@ class _SecurityManagementScreenState
     );
   }
 
+  Future<void> _exportPaketReports({required bool isPdf}) async {
+    if (_exportingPaket) return;
+    setState(() => _exportingPaket = true);
+    try {
+      final api = ref.read(securityApiClientProvider);
+      final bytes = isPdf
+          ? await api.exportPaketReportsPdf(status: _paketFilterStatus)
+          : await api.exportPaketReportsXlsx(status: _paketFilterStatus);
+      final ext = isPdf ? 'pdf' : 'xlsx';
+      final fileBase = 'Laporan-Paket-semua-periode';
+      final saved = await FileSaver.instance.saveAs(
+        name: fileBase,
+        bytes: bytes,
+        mimeType: isPdf ? MimeType.pdf : MimeType.microsoftExcel,
+        fileExtension: ext,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved != null
+                ? '${ext.toUpperCase()} berhasil disimpan: $fileBase.$ext'
+                : 'Penyimpanan ${ext.toUpperCase()} dibatalkan.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Gagal mengekspor Paket: $e')));
+    } finally {
+      if (mounted) setState(() => _exportingPaket = false);
+    }
+  }
+
   Widget _paketListTab() {
     final theme = Theme.of(context);
     final filtered = _paketReports.where((r) {
@@ -4224,6 +4263,64 @@ class _SecurityManagementScreenState
                 selected: _paketFilterStatus == 'sudah_diambil',
                 onSelected: (_) =>
                     setState(() => _paketFilterStatus = 'sudah_diambil'),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: ElevatedButton.icon(
+                  key: const Key('paket-report-export-pdf'),
+                  onPressed: _exportingPaket
+                      ? null
+                      : () => _exportPaketReports(isPdf: true),
+                  icon: _exportingPaket
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.picture_as_pdf, size: 16),
+                  label: Text(_exportingPaket ? 'Membuat PDF…' : 'PDF'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ElevatedButton.icon(
+                  key: const Key('paket-report-export-xlsx'),
+                  onPressed: _exportingPaket
+                      ? null
+                      : () => _exportPaketReports(isPdf: false),
+                  icon: _exportingPaket
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.table_chart, size: 16),
+                  label: Text(_exportingPaket ? 'Membuat XLSX…' : 'XLSX'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.success,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                  ),
+                ),
               ),
             ],
           ),
@@ -4662,30 +4759,30 @@ class _SecurityManagementScreenState
 
   Widget _deviceTab() => RefreshIndicator(
     onRefresh: () => _guardedRefresh(_reloadDevices),
-    child: _devices.isEmpty
-        ? ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: const [
-              SizedBox(height: 220),
-              Center(child: Text('Belum ada perangkat pos.')),
-            ],
+    child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(12),
+      children: [
+        if (_canManageDevices) const AttendanceMethodSettingsSection(),
+        if (_devices.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 120),
+            child: Center(child: Text('Belum ada perangkat pos.')),
           )
-        : ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            children: _devices
-                .map(
-                  (d) => Card(
-                    child: ListTile(
-                      title: Text(d.deviceName),
-                      subtitle: Text(
-                        '${d.locationLabel} · ${d.isActive ? 'Aktif' : 'Nonaktif'} · ${d.isPaired ? 'Terpasang' : 'Belum dipasangkan'}',
-                      ),
-                      trailing: _canManageDevices && d.isActive
-                          ? Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(Icons.vpn_key_outlined),
+        else
+          ..._devices.map(
+            (d) => Card(
+              child: ListTile(
+                title: Text(d.deviceName),
+                subtitle: Text(
+                  '${d.locationLabel} · ${d.isActive ? 'Aktif' : 'Nonaktif'} · ${d.isPaired ? 'Terpasang' : 'Belum dipasangkan'}',
+                ),
+                trailing: _canManageDevices && d.isActive
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.vpn_key_outlined),
                                   color: AppColors.accent,
                                   tooltip: 'Token Baru',
                                   onPressed: () => _rotatePairingToken(d),
@@ -4700,9 +4797,9 @@ class _SecurityManagementScreenState
                           : null,
                     ),
                   ),
-                )
-                .toList(),
-          ),
+                ),
+      ],
+    ),
   );
 
   void _ensureGuestTicker() {
@@ -4962,8 +5059,8 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
                 ),
                 validator: (v) {
                   final val = int.tryParse(v?.trim() ?? '');
-                  if (val == null || val < 0 || val > 180) {
-                    return 'Toleransi keterlambatan harus antara 0 dan 180 menit';
+                  if (val == null || val < 0 || val > 240) {
+                    return 'Toleransi keterlambatan harus antara 0 dan 240 menit';
                   }
                   return null;
                 },

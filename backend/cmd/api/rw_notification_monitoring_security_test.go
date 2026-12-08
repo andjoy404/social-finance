@@ -35,7 +35,7 @@ func setupRWNotifRouter(t *testing.T, rwIDs []string) (*database.Pool, http.Hand
 		RTIDs: []string{"a95c1cb5-2f67-4ea5-9197-bfec537b6d7b"},
 		RWIDs: rwIDs,
 	}
-	return pool, buildRouter(pool, authHandler, &cfg, storage.NewMockStorage())
+	return pool, buildRouter(pool, authHandler, &cfg, nil, storage.NewMockStorage())
 }
 
 func createRWForNotifTest(t *testing.T, pool *database.Pool) string {
@@ -297,8 +297,9 @@ func insertKebersihanMonitoringPerms(t *testing.T, pool *database.Pool, codes ..
 
 func insertJabatanMonitoringPerms(t *testing.T, pool *database.Pool, position string, codes ...string) {
 	t.Helper()
+	var inserted []string
 	for _, code := range codes {
-		_, err := pool.Raw().ExecContext(context.Background(), `
+		res, err := pool.Raw().ExecContext(context.Background(), `
 			INSERT INTO position_permissions (position, permission_id)
 			SELECT $1, id FROM permission_types WHERE code = $2
 			ON CONFLICT (position, permission_id) DO NOTHING
@@ -306,9 +307,12 @@ func insertJabatanMonitoringPerms(t *testing.T, pool *database.Pool, position st
 		if err != nil {
 			t.Fatalf("insert position_permission %s -> %s: %v", position, code, err)
 		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted = append(inserted, code)
+		}
 	}
 	t.Cleanup(func() {
-		for _, code := range codes {
+		for _, code := range inserted {
 			_, _ = pool.Raw().ExecContext(context.Background(), `
 				DELETE FROM position_permissions
 				WHERE position = $1
@@ -643,6 +647,25 @@ func TestRWMonitoring_KebersihanReadOwnRT(t *testing.T) {
 	_, router := setupRWNotifRouter(t, []string{rwID})
 
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.notes.write (granted by migration 067) so this
+	// test deterministically exercises the missing-write-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.notes.write')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.notes.write: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.notes.write'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 
 	_, token := createRTKebersihanUser(t, pool, rwMonRTUrena)
 	setupMonitoringData(t, pool, rwMonRTUrena, "")
@@ -660,6 +683,25 @@ func TestRWMonitoring_KebersihanWithoutWritePermDenied(t *testing.T) {
 	_, router := setupRWNotifRouter(t, []string{rwID})
 
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.notes.write (granted by migration 067) so this
+	// test deterministically exercises the missing-write-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.notes.write')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.notes.write: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.notes.write'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 
 	_, token := createRTKebersihanUser(t, pool, rwMonRTUrena)
 	occupancyID := setupMonitoringData(t, pool, rwMonRTUrena, "")
@@ -690,6 +732,25 @@ func TestRWMonitoring_WargaRoleDenied(t *testing.T) {
 	_, router := setupRWNotifRouter(t, []string{rwID})
 
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.notes.write (granted by migration 067) so this
+	// test deterministically exercises the missing-write-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.notes.write')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.notes.write: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.notes.write'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 
 	_, token := createWargaUser(t, pool, rwMonRTUrena)
 
@@ -706,6 +767,25 @@ func TestRWMonitoring_CrossRTReadDenied(t *testing.T) {
 	_, router := setupRWNotifRouter(t, []string{rwID})
 
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.notes.write (granted by migration 067) so this
+	// test deterministically exercises the missing-write-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.notes.write')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.notes.write: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.notes.write'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 
 	// Kebersihan user in RT Urena (002)
 	_, tokenRTUrena := createRTKebersihanUser(t, pool, rwMonRTUrena)
@@ -805,6 +885,25 @@ func TestRWMonitoring_NotesWritePermissionDenied(t *testing.T) {
 
 	// Hanya read, tanpa notes.write
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.notes.write (granted by migration 067) so this
+	// test deterministically exercises the missing-write-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.notes.write')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.notes.write: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.notes.write'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 	_, tokenNoWrite := createRTKebersihanUser(t, pool, rwMonRTUrena)
 	occupancyID := setupMonitoringData(t, pool, rwMonRTUrena, "")
 
@@ -847,6 +946,25 @@ func TestRWMonitoring_ExportPermissionDenied(t *testing.T) {
 	// Tanpa export perm (insert read saja untuk lolos RequireAccess+jabatan check,
 	// tapi RequirePermission export akan menolak)
 	insertKebersihanMonitoringPerms(t, pool, "rw.monitoring.read")
+	// Temporarily revoke rw.monitoring.export (granted by migration 067) so this
+	// test deterministically exercises the missing-export-permission 403 branch, then restore.
+	revokeRes, err := pool.Raw().ExecContext(context.Background(), `
+		DELETE FROM position_permissions
+		WHERE position = 'kebersihan'
+		  AND permission_id = (SELECT id FROM permission_types WHERE code = 'rw.monitoring.export')
+	`)
+	if err != nil {
+		t.Fatalf("revoke kebersihan rw.monitoring.export: %v", err)
+	}
+	if n, _ := revokeRes.RowsAffected(); n > 0 {
+		t.Cleanup(func() {
+			_, _ = pool.Raw().ExecContext(context.Background(), `
+				INSERT INTO position_permissions (position, permission_id)
+				SELECT 'kebersihan', id FROM permission_types WHERE code = 'rw.monitoring.export'
+				ON CONFLICT (position, permission_id) DO NOTHING
+			`)
+		})
+	}
 	_, tokenNoExport := createRTKebersihanUser(t, pool, rwMonRTUrena)
 
 	w := doJSON(router, http.MethodGet, "/api/v1/rw/"+rwID+"/monitoring/export/excel", tokenNoExport, nil)

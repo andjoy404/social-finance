@@ -299,6 +299,9 @@ they do not produce elevated or success-shaped permission data. This additive
 field does not change existing profile fields or make client-supplied
 permissions authoritative for backend operations.
 
+The RT `operasional` position does not receive `finance.read`; financial access
+must be explicitly granted by the RT position-permission matrix.
+
 ---
 
 ## 5.6 RW & RT Management (SUPER_ADMIN)
@@ -1569,3 +1572,15 @@ Time authority: all check-in/out timestamps, shift boundaries, lateness calculat
   - `GET /api/v1/security/guest-books` — read-only Ketua RT Buku Tamu list; supports `search`, `status`, `page`, and `page_size`. RT scope comes from authenticated membership.
   - `GET /api/v1/security-device/guest-books` — paired-device Buku Tamu list; supports server-side `search`, `status`, `page`, and `page_size`, scoped to the bound device RT.
   - `GET /api/v1/rw/{rwId}/monitoring/read-only` — Ketua RT read-only monitoring list. Tenant RT is resolved from auth context; the path parameter is not an authorization scope. Notes mutation endpoints remain gated by `rw.monitoring.notes.write`.
+
+
+---
+
+## Backup, File Archive, Retention & Import for Browsing API (`/api/v1/backup/*`)
+
+See `docs/backup-system.md` for complete contracts, RBAC matrix, and recovery runbook.
+
+- **Overview & Settings:** `GET /api/v1/backup/overview`, `GET|PUT /api/v1/backup/retention/config`, `GET /api/v1/backup/retention/eligible-preview`, `POST|GET /api/v1/backup/retention/jobs`, `GET /api/v1/backup/retention/jobs/{jobId}`, `GET /api/v1/backup/storage/archive-settings`.
+- **File Archive Explorer & Read-Only Restore:** `GET /api/v1/backup/archives/tree`, `GET /api/v1/backup/archives`, `GET /api/v1/backup/archives/{archiveId}`, `POST|GET /api/v1/backup/archives/restores`, `GET|DELETE /api/v1/backup/archives/restores/{sessionId}`, `GET /api/v1/backup/archives/restores/{sessionId}/items/{itemId}/{preview|download}`. Active media endpoints return `410 Gone (file_archived)` for archived keys.
+- **System Backup & Import for Browsing (SuperAdmin only):** `GET|PUT /api/v1/backup/system/config`, `GET|POST /api/v1/backup/system/backups`, `GET|DELETE /api/v1/backup/system/backups/{backupId}`, `POST /api/v1/backup/system/backups/{backupId}/verify`, `GET /api/v1/backup/system/backups/{backupId}/download?target=full|postgres|rustfs_active|rustfs_archive|manifest|checksum`, `GET /api/v1/backup/system/backups/{backupId}/browse/{summary|objects}`, `GET|POST /api/v1/backup/system/imports/sessions`, `GET|DELETE /api/v1/backup/system/imports/sessions/{uploadId}`, `PUT /api/v1/backup/system/imports/sessions/{uploadId}/chunks/{partNumber}`, `POST /api/v1/backup/system/imports/sessions/{uploadId}/{complete|resolve-conflict}`.
+- **Recovery Preflight & Activity Log:** `POST /api/v1/backup/system/recovery/preflight` (SuperAdmin only), `GET /api/v1/backup/activity-logs`. Preflight only issues a recovery token when component integrity and `hmac_status` are both verified; `unsigned` and `key_rotated` imports remain browse-only. The explicit recovery CLI rejects the configured live database and RustFS buckets and requires distinct destination buckets.

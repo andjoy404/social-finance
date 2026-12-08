@@ -389,7 +389,7 @@ export function FundLocationList() {
     try {
       const res = await apiGetFundLocationHistory(token, loc.id, { page: 1, page_size: 50 })
       setHistoryData(res.data || [])
-    } catch (err: any) {
+    } catch {
       setHistoryData([])
     } finally {
       setLoadingHistory(false)

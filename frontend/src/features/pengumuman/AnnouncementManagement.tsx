@@ -3,6 +3,11 @@ import { useAuth, canManageAnnouncements } from '@/app/AuthContext'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
+import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
 import { Pagination } from '@/components/Pagination'
 import { SearchBox } from '@/components/SearchBox'
 import { FilterDropdown } from '@/components/FilterDropdown'
@@ -19,6 +24,7 @@ import {
   ReloadOutlined,
   EyeOutlined,
   PictureOutlined,
+  ClockCircleOutlined,
 } from '@ant-design/icons'
 import {
   CommunityAnnouncement,
@@ -442,7 +448,18 @@ export function AnnouncementManagement() {
                             )}
                           </div>
                           {ann.body && (
-                            <div style={{ color: 'var(--sf-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', fontSize: 12 }}>
+                            <div
+                              dir="auto"
+                              style={{
+                                color: 'var(--sf-text-muted)',
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                fontSize: 12,
+                                unicodeBidi: 'plaintext',
+                                textAlign: 'start',
+                              }}
+                            >
                               {ann.body}
                             </div>
                           )}
@@ -782,22 +799,33 @@ export function AnnouncementManagement() {
               <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)', marginBottom: 4 }}>
                 ISI PENGUMUMAN
               </div>
-              <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.6, whiteSpace: 'pre-line' }}>
-                {viewingAnnouncement.body}
-              </p>
+              <CommunityDescriptionDisplay text={viewingAnnouncement.body} lineHeight={1.6} />
             </div>
 
             {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end) && (
-              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12 }}>
-                <strong>Jadwal Tayang:</strong> {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end)}
+              <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', marginBottom: 12, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.schedule, fontSize: 14 }} />
+                <span>
+                  <strong>Jadwal Pengumuman:</strong> {formatScheduleWindow(viewingAnnouncement.scheduled_start, viewingAnnouncement.scheduled_end)}
+                </span>
               </div>
             )}
 
             {viewingAnnouncement.deep_link && (
               <div style={{ fontSize: 12, color: 'var(--sf-accent)', marginBottom: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <LinkOutlined /> Menuju menu: <strong>{viewingAnnouncement.deep_link}</strong>
+                <LinkOutlined style={{ color: COMMUNITY_ICON_COLORS.link }} /> Menuju menu: <strong>{viewingAnnouncement.deep_link}</strong>
               </div>
             )}
+
+            <div style={{ marginBottom: 16 }}>
+              <CommunityLocationAndLinksDisplay
+                latitude={viewingAnnouncement.location_latitude}
+                longitude={viewingAnnouncement.location_longitude}
+                address={viewingAnnouncement.location_address}
+                links={viewingAnnouncement.additional_links}
+                contacts={viewingAnnouncement.organizer_contacts}
+              />
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--sf-border)' }}>
               <button

@@ -265,7 +265,9 @@ func TestShiftAttendance_ReusableDailyShifts_12Scenarios(t *testing.T) {
 	}
 
 	// ── SCENARIO 11: A failed attendance transaction leaves no partial attendance record ──
-	dateInvalid := time.Date(2026, 11, 25, 3, 0, 0, 0, JakartaLoc) // Middle of night, no shift active
+	// Shift Malam closes at 02:00 + 60m = 03:00 and Shift Pagi opens at 06:00 - 30m = 05:30,
+	// so 04:00 WIB is genuinely outside both check-in windows.
+	dateInvalid := time.Date(2026, 11, 25, 4, 0, 0, 0, JakartaLoc)
 	_, err = repo.ConsumeQRAndRecordAttendance(ctx, rtID, officerA, makeQR(dateInvalid), "check_in", "", "", dateInvalid)
 	if err == nil {
 		t.Fatalf("scenario 11 expected failure outside window")

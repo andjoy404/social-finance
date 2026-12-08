@@ -58,8 +58,25 @@ func TestLoadReadsEnvValues(t *testing.T) {
 }
 
 func TestLoadSetsAppEnv(t *testing.T) {
-	setenv(t, "DB_HOST", "postgres")
-	setenv(t, "APP_ENV", "production")
+	t.Setenv("DB_HOST", "postgres")
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_USER", "live-db-user")
+	t.Setenv("DB_PASSWORD", "live-db-password")
+	t.Setenv("JWT_SECRET", "prod-jwt-secret-0123456789abcdef0123456789")
+	t.Setenv("BACKUP_SIGNING_KEY", "prod-backup-signing-key-fedcba987654321000")
+	t.Setenv("RUSTFS_ACCESS_KEY", "live-rustfs-key")
+	t.Setenv("RUSTFS_SECRET_KEY", "live-rustfs-secret")
+	t.Setenv("RECOVERY_DB_HOST", "recovery-postgres")
+	t.Setenv("RECOVERY_DB_PORT", "5432")
+	t.Setenv("RECOVERY_DB_USER", "recovery-db-user")
+	t.Setenv("RECOVERY_DB_PASSWORD", "recovery-db-password")
+	t.Setenv("RECOVERY_DB_SSLMODE", "prefer")
+	t.Setenv("RECOVERY_RUSTFS_ENDPOINT", "recovery-rustfs:9000")
+	t.Setenv("RECOVERY_RUSTFS_ACCESS_KEY", "recovery-rustfs-key")
+	t.Setenv("RECOVERY_RUSTFS_SECRET_KEY", "recovery-rustfs-secret")
+	t.Setenv("RECOVERY_TARGET_DB_NAME", "recovery_database")
+	t.Setenv("RECOVERY_TARGET_ACTIVE_BUCKET", "recovery-active")
+	t.Setenv("RECOVERY_TARGET_ARCHIVE_BUCKET", "recovery-archive")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -68,6 +85,76 @@ func TestLoadSetsAppEnv(t *testing.T) {
 
 	if cfg.AppEnv != "production" {
 		t.Errorf("AppEnv = %q; want production", cfg.AppEnv)
+	}
+}
+
+func TestLoadProductionRejectsMissingOrSharedRecoveryCredentials(t *testing.T) {
+	t.Setenv("APP_ENV", "production")
+	t.Setenv("DB_HOST", "postgres")
+	t.Setenv("DB_USER", "live-db-user")
+	t.Setenv("DB_PASSWORD", "live-db-password")
+	t.Setenv("RUSTFS_ACCESS_KEY", "live-rustfs-key")
+	t.Setenv("RUSTFS_SECRET_KEY", "live-rustfs-secret")
+	t.Setenv("RECOVERY_DB_HOST", "")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("production config must reject missing dedicated recovery credentials")
+	}
+
+	t.Setenv("RECOVERY_DB_HOST", "recovery-postgres")
+	t.Setenv("RECOVERY_DB_PORT", "5432")
+	t.Setenv("RECOVERY_DB_USER", "recovery-db-user")
+	t.Setenv("RECOVERY_DB_PASSWORD", "live-db-password")
+	t.Setenv("RECOVERY_DB_SSLMODE", "prefer")
+	t.Setenv("RECOVERY_RUSTFS_ENDPOINT", "recovery-rustfs:9000")
+	t.Setenv("RECOVERY_RUSTFS_ACCESS_KEY", "recovery-rustfs-key")
+	t.Setenv("RECOVERY_RUSTFS_SECRET_KEY", "recovery-rustfs-secret")
+	t.Setenv("RECOVERY_TARGET_DB_NAME", "recovery_database")
+	t.Setenv("RECOVERY_TARGET_ACTIVE_BUCKET", "recovery-active")
+	t.Setenv("RECOVERY_TARGET_ARCHIVE_BUCKET", "recovery-archive")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("production config must reject a recovery database password reused from live")
+	}
+}
+
+func TestLoadProductionRejectsWeakOrSharedSigningKey(t *testing.T) {
+	setValidProd := func() {
+		t.Setenv("APP_ENV", "production")
+		t.Setenv("DB_HOST", "postgres")
+		t.Setenv("DB_USER", "live-db-user")
+		t.Setenv("DB_PASSWORD", "live-db-password")
+		t.Setenv("JWT_SECRET", "prod-jwt-secret-0123456789abcdef0123456789")
+		t.Setenv("BACKUP_SIGNING_KEY", "prod-backup-signing-key-fedcba987654321000")
+		t.Setenv("RUSTFS_ACCESS_KEY", "live-rustfs-key")
+		t.Setenv("RUSTFS_SECRET_KEY", "live-rustfs-secret")
+		t.Setenv("RECOVERY_DB_HOST", "recovery-postgres")
+		t.Setenv("RECOVERY_DB_PORT", "5432")
+		t.Setenv("RECOVERY_DB_USER", "recovery-db-user")
+		t.Setenv("RECOVERY_DB_PASSWORD", "recovery-db-password")
+		t.Setenv("RECOVERY_DB_SSLMODE", "prefer")
+		t.Setenv("RECOVERY_RUSTFS_ENDPOINT", "recovery-rustfs:9000")
+		t.Setenv("RECOVERY_RUSTFS_ACCESS_KEY", "recovery-rustfs-key")
+		t.Setenv("RECOVERY_RUSTFS_SECRET_KEY", "recovery-rustfs-secret")
+		t.Setenv("RECOVERY_TARGET_DB_NAME", "recovery_database")
+		t.Setenv("RECOVERY_TARGET_ACTIVE_BUCKET", "recovery-active")
+		t.Setenv("RECOVERY_TARGET_ARCHIVE_BUCKET", "recovery-archive")
+	}
+
+	setValidProd()
+	t.Setenv("BACKUP_SIGNING_KEY", "")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("production config must reject empty BACKUP_SIGNING_KEY")
+	}
+
+	setValidProd()
+	t.Setenv("BACKUP_SIGNING_KEY", "too-short")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("production config must reject BACKUP_SIGNING_KEY shorter than 32 chars")
+	}
+
+	setValidProd()
+	t.Setenv("BACKUP_SIGNING_KEY", "prod-jwt-secret-0123456789abcdef0123456789")
+	if _, err := config.Load(); err == nil {
+		t.Fatal("production config must reject BACKUP_SIGNING_KEY equal to JWT_SECRET")
 	}
 }
 
@@ -121,5 +208,36 @@ func setenv(t *testing.T, key, val string) {
 	t.Helper()
 	if err := os.Setenv(key, val); err != nil {
 		t.Fatalf("failed to set %s: %v", key, err)
+	}
+}
+
+func TestBackupSigningKeyDoesNotDefaultToJWTSecret(t *testing.T) {
+	t.Setenv("DB_HOST", "postgres")
+	t.Setenv("JWT_SECRET", "test-jwt-secret-that-is-long-enough")
+	t.Setenv("BACKUP_SIGNING_KEY", "")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.BackupSigningKey != "" {
+		t.Fatalf("BackupSigningKey unexpectedly inherited JWT_SECRET: %q", cfg.BackupSigningKey)
+	}
+}
+
+func TestLoadReadsDedicatedRecoveryTargetNames(t *testing.T) {
+	t.Setenv("DB_HOST", "postgres")
+	t.Setenv("RECOVERY_TARGET_DB_NAME", "social_finance_recovery")
+	t.Setenv("RECOVERY_TARGET_ACTIVE_BUCKET", "social-finance-recovery-active")
+	t.Setenv("RECOVERY_TARGET_ARCHIVE_BUCKET", "social-finance-recovery-archive")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	if cfg.RecoveryTargetDBName != "social_finance_recovery" ||
+		cfg.RecoveryTargetActiveBucket != "social-finance-recovery-active" ||
+		cfg.RecoveryTargetArchiveBucket != "social-finance-recovery-archive" {
+		t.Fatalf("dedicated recovery target configuration was not loaded: %+v", cfg)
 	}
 }

@@ -93,3 +93,54 @@ func hasPermissionForPosition(ctx context.Context, tx *sql.Tx, position string, 
 	}
 	return count > 0, nil
 }
+
+// SyncBaselinePositionPermissions ensures the canonical additive permissions
+// exist and revokes the obsolete finance.read grant from operasional.
+func SyncBaselinePositionPermissions(ctx context.Context, pool *database.Pool) error {
+	if pool == nil {
+		return nil
+	}
+	tx, err := pool.BeginTx(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx for baseline position_permissions sync: %w", err)
+	}
+	defer tx.Rollback()
+
+	if err := SyncBaselinePositionPermissionsTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SyncBaselinePositionPermissionsTx runs the permission sync inside an
+// existing transaction.
+func SyncBaselinePositionPermissionsTx(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM position_permissions pp
+		USING permission_types pt
+		WHERE pp.permission_id = pt.id
+		  AND pp.position = $1
+		  AND pt.code = 'finance.read'
+	`, string(JabatanOperasional)); err != nil {
+		return fmt.Errorf("revoke obsolete position_permission %s -> finance.read: %w", JabatanOperasional, err)
+	}
+
+	baselineGrants := []struct {
+		position string
+		code     string
+	}{
+		{position: string(JabatanSosial), code: "finance.read"},
+	}
+
+	for _, grant := range baselineGrants {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO position_permissions (position, permission_id)
+			SELECT $1, id FROM permission_types WHERE code = $2
+			ON CONFLICT (position, permission_id) DO NOTHING
+		`, grant.position, grant.code)
+		if err != nil {
+			return fmt.Errorf("sync baseline position_permission %s -> %s: %w", grant.position, grant.code, err)
+		}
+	}
+	return nil
+}

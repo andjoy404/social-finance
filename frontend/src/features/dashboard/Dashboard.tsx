@@ -206,8 +206,6 @@ export function Dashboard() {
             const customColor = styleCfg?.background_color || '#A970FF'
             const showDetail = styleCfg?.show_detail !== false
 
-            // Mathematical 16:9 crop calculations
-            const crop = styleCfg?.image?.crop
             const imgUrl = styleCfg?.image?.url || banner.image_url
             const overlayOpacity = styleCfg?.overlay_opacity ?? 0.35
 
@@ -297,32 +295,31 @@ export function Dashboard() {
                     }}
                   >
                     <div style={{ position: 'absolute', inset: 0, overflow: 'hidden' }}>
-                      {crop ? (
-                        <CommunityImage
-                          src={imgUrl}
-                          alt={bannerAlt}
-                          style={{
-                            position: 'absolute',
-                            width: `${(1 / (crop.width || 1)) * 100}%`,
-                            height: `${(1 / (crop.height || 1)) * 100}%`,
-                            left: `${-((crop.x || 0) / (crop.width || 1)) * 100}%`,
-                            top: `${-((crop.y || 0) / (crop.height || 1)) * 100}%`,
-                            maxWidth: 'none',
-                            maxHeight: 'none',
-                            objectFit: 'cover',
-                          }}
-                        />
-                      ) : (
-                        <CommunityImage
-                          src={imgUrl}
-                          alt={bannerAlt}
-                          style={{
-                            width: '100%',
-                            height: '100%',
-                            objectFit: 'cover',
-                          }}
-                        />
-                      )}
+                      {(() => {
+                        const tr = styleCfg?.image?.transform
+                        const scale = Math.min(12, Math.max(1, tr?.scale ?? styleCfg?.image?.zoom ?? 1))
+                        const posX = Math.min(100, Math.max(0, tr?.position_x ?? ((styleCfg?.image?.focal_point?.x ?? 0.5) * 100)))
+                        const posY = Math.min(100, Math.max(0, tr?.position_y ?? ((styleCfg?.image?.focal_point?.y ?? 0.5) * 100)))
+                        const normX = (posX - 50) / 50
+                        const normY = (posY - 50) / 50
+                        const halfExcess = (scale - 1) / 2
+                        const txPercent = normX * halfExcess * 100
+                        const tyPercent = normY * halfExcess * 100
+                        return (
+                          <CommunityImage
+                            src={imgUrl}
+                            alt={bannerAlt}
+                            style={{
+                              width: '100%',
+                              height: '100%',
+                              objectFit: 'contain',
+                              objectPosition: 'center center',
+                              transform: `translate(${txPercent}%, ${tyPercent}%) scale(${scale})`,
+                              transformOrigin: 'center center',
+                            }}
+                          />
+                        )
+                      })()}
                     </div>
                     {/* Soft dark gradient overlay for text readability */}
                     <div
@@ -425,10 +422,9 @@ export function Dashboard() {
                           color: 'rgba(255, 255, 255, 0.9)',
                           lineHeight: 1.45,
                           textShadow: '0 1px 3px rgba(0,0,0,0.85)',
-                          display: '-webkit-box',
-                          WebkitLineClamp: 2,
-                          WebkitBoxOrient: 'vertical',
+                          whiteSpace: 'nowrap',
                           overflow: 'hidden',
+                          textOverflow: 'ellipsis',
                         }}
                       >
                         {banner.body}

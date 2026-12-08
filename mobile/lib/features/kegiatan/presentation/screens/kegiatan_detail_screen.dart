@@ -12,6 +12,7 @@ import 'package:social_finance/core/widgets/community_image.dart';
 import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 
 class KegiatanDetailScreen extends ConsumerStatefulWidget {
   final String activityId;
@@ -287,8 +288,8 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                 ),
                 const SizedBox(height: AppSpacing.base),
                 if (a.description.isNotEmpty) ...[
-                  Text(
-                    a.description,
+                  CommunityDescriptionText(
+                    text: a.description,
                     style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                   ),
                   const SizedBox(height: AppSpacing.base),
@@ -298,6 +299,7 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                   Icons.schedule,
                   'Waktu',
                   _formatDateTime(a.startDate),
+                  iconColor: CommunityIconColors.schedule,
                 ),
                 if (a.endDate != null)
                   _infoRow(
@@ -305,6 +307,7 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     Icons.flag_outlined,
                     'Berakhir',
                     _formatDateTime(a.endDate!),
+                    iconColor: CommunityIconColors.endTime,
                   ),
                 if (a.location.isNotEmpty)
                   _infoRow(
@@ -312,6 +315,7 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     Icons.location_on_outlined,
                     'Lokasi',
                     a.location,
+                    iconColor: CommunityIconColors.location,
                   ),
                 if (a.organizer != null && a.organizer!.isNotEmpty)
                   _infoRow(
@@ -319,14 +323,31 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     Icons.people_outline,
                     'Penyelenggara',
                     a.organizer!,
+                    iconColor: CommunityIconColors.contact,
                   ),
                 if (a.archivedAt != null)
                   _infoRow(
                     context,
                     Icons.archive_outlined,
-                    'Diaripkan pada',
+                    'Diarsipkan pada',
                     _formatDateTime(a.archivedAt!),
+                    iconColor: AppColors.textMutedColor(context),
                   ),
+                if (isValidCommunityCoordinate(
+                      a.locationLatitude,
+                      a.locationLongitude,
+                    ) ||
+                    a.additionalLinks.isNotEmpty ||
+                    a.organizerContacts.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.base),
+                  CommunityLocationAndLinksDisplay(
+                    latitude: a.locationLatitude,
+                    longitude: a.locationLongitude,
+                    address: a.locationAddress,
+                    links: a.additionalLinks,
+                    contacts: a.organizerContacts,
+                  ),
+                ],
               ],
             ),
       ),
@@ -337,15 +358,16 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
     BuildContext context,
     IconData icon,
     String label,
-    String value,
-  ) {
+    String value, {
+    Color? iconColor,
+  }) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 18, color: AppColors.accent),
+          Icon(icon, size: 18, color: iconColor ?? AppColors.accent),
           const SizedBox(width: 8),
           Expanded(
             child: Column(

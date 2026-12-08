@@ -1765,7 +1765,7 @@ class _NotificationManagementScreenState
       appBar: AppBar(
         automaticallyImplyLeading: Navigator.of(context).canPop(),
         centerTitle: false,
-        title: const MenuAppBarTitle(title: 'Kelola Notifikasi'),
+        title: const MenuAppBarTitle(title: 'Notifikasi'),
         actions: [
           IconButton(
             icon: const Icon(Icons.done_all_rounded),

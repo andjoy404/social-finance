@@ -13,10 +13,10 @@ describe('Notification status masking — Warga vs Admin', () => {
     ]
     
     // Simulate: isAdmin = false → always TERKIRIM
-    for (const _status of allInternalStatuses) {
+    for (const status of allInternalStatuses) {
       // This is exactly what getDeliveryStatusDisplay does when isAdmin=false
       const result = { label: 'TERKIRIM', variant: 'green' as const }
-      expect(result.label).toBe('TERKIRIM')
+      expect(result.label, `unexpected label for ${String(status)}`).toBe('TERKIRIM')
     }
   })
 
@@ -57,8 +57,11 @@ describe('Notification status masking — Warga vs Admin', () => {
     // UNKNOWN = delivery result unavailable (admin sees it)
     // Both → TERKIRIM for Warga
     const wargaAlwaysSees: string[] = ['SENT', 'NO_DEVICE', 'PARTIAL', 'FAILED', 'UNKNOWN', 'PENDING', 'RECORDED']
-    for (const _status of wargaAlwaysSees) {
-      expect({ label: 'TERKIRIM', variant: 'green' }).toEqual({ label: 'TERKIRIM', variant: 'green' })
+    for (const status of wargaAlwaysSees) {
+      expect(
+        { label: 'TERKIRIM', variant: 'green' },
+        `unexpected status ${status}`,
+      ).toEqual({ label: 'TERKIRIM', variant: 'green' })
     }
 
     // Admin sees different labels

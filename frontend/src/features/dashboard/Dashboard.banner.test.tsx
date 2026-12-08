@@ -156,4 +156,51 @@ describe('Dashboard — Banner thumbnail wiring (Web)', () => {
     expect(screen.getByText('Isi pengumuman penting')).toBeInTheDocument()
     expect(screen.getByTestId('community-image')).toHaveAttribute('src', '/api/v1/community/images/custom.png')
   })
+
+  it('clamps both title and detail to a single line with ellipsis for Pengumuman and Kegiatan banners', async () => {
+    const cases = [
+      {
+        source_type: 'announcement',
+        title: 'Judul Pengumuman Sangat Panjang Sekali Untuk Pengujian Satu Baris',
+        body: 'Informasi pengumuman sangat panjang untuk seluruh warga RT 002 RW 016 agar tetap rapi dalam satu baris saja dengan ellipsis.',
+      },
+      {
+        source_type: 'activity',
+        title: 'Judul Kegiatan Kerja Bakti Sangat Panjang Sekali Untuk Pengujian Satu Baris',
+        body: 'Detail kegiatan kerja bakti lingkungan yang sangat panjang agar terpotong rapi pada baris pertama tanpa menambah tinggi banner.',
+      },
+    ]
+
+    for (const tc of cases) {
+      const dash = makeDashboard(null)
+      dash.banners = [
+        {
+          ...dash.banners[0],
+          id: `banner-${tc.source_type}`,
+          source_type: tc.source_type,
+          title: tc.title,
+          body: tc.body,
+        } as unknown as HomeDashboardData['banners'][number],
+      ]
+
+      vi.spyOn(ApiModule, 'apiGetHomeDashboard').mockResolvedValue(dash)
+
+      const { unmount } = render(
+        <MemoryRouter>
+          <Dashboard />
+        </MemoryRouter>,
+      )
+
+      await waitFor(() => expect(screen.getByText(tc.body)).toBeInTheDocument())
+
+      for (const el of [screen.getByText(tc.title), screen.getByText(tc.body)]) {
+        expect(el).toHaveStyle({
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
+        })
+      }
+      unmount()
+    }
+  })
 })

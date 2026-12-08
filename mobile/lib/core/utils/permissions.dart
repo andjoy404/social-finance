@@ -45,6 +45,14 @@ const _rwNotificationReadPermissions = <String>{
   'notification.read',
 };
 
+bool isBackupSuperAdmin(Map<String, dynamic>? user) =>
+    _isSuperAdminPermissionUser(user);
+
+bool canAccessBackup(Map<String, dynamic>? user) =>
+    isBackupSuperAdmin(user) ||
+    userHasPermission(user, 'backup.overview.read') ||
+    userHasPermission(user, 'backup.archive.read');
+
 bool _isSuperAdminPermissionUser(Map<String, dynamic>? user) {
   if (user == null) return false;
   final role = user['role'];
@@ -54,7 +62,10 @@ bool _isSuperAdminPermissionUser(Map<String, dynamic>? user) {
   return roleStr == 'super_admin' || sysRole == 'super_admin';
 }
 
-Map<String, dynamic>? _explicitRwMembership(Map<String, dynamic>? user, String rwId) {
+Map<String, dynamic>? _explicitRwMembership(
+  Map<String, dynamic>? user,
+  String rwId,
+) {
   if (user == null) return null;
   final memberships =
       (user['rw_memberships'] as List?)?.whereType<Map<String, dynamic>>() ??
@@ -104,8 +115,10 @@ bool canManageRwNotifications(Map<String, dynamic>? user, String rwId) {
   // 1. Primary: server-resolved RW-scoped permissions on the matching membership.
   final memberPermsRaw = membership['permissions'];
   if (memberPermsRaw is List && memberPermsRaw.isNotEmpty) {
-    final memberPerms =
-        memberPermsRaw.whereType<String>().map((e) => e.trim()).toSet();
+    final memberPerms = memberPermsRaw
+        .whereType<String>()
+        .map((e) => e.trim())
+        .toSet();
     return memberPerms.any(_rwNotificationWritePermissions.contains);
   }
 
@@ -139,8 +152,10 @@ bool canReadRwNotifications(Map<String, dynamic>? user, String rwId) {
 
   final memberPermsRaw = membership['permissions'];
   if (memberPermsRaw is List && memberPermsRaw.isNotEmpty) {
-    final memberPerms =
-        memberPermsRaw.whereType<String>().map((e) => e.trim()).toSet();
+    final memberPerms = memberPermsRaw
+        .whereType<String>()
+        .map((e) => e.trim())
+        .toSet();
     return memberPerms.any(_rwNotificationReadPermissions.contains);
   }
 

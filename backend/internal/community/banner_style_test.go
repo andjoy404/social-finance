@@ -127,8 +127,8 @@ func TestBannerStyleConfig_ValidationAndNormalization(t *testing.T) {
 		}
 	})
 
-	// 6. Validation bounds zoom between 1.0 and 3.0
-	t.Run("bounds zoom to 1.0 - 3.0", func(t *testing.T) {
+	// 6. Validation bounds zoom between 1.0 and 12.0 (normalizing legacy < 1.0 to 1.0)
+	t.Run("bounds zoom to 1.0 - 12.0 and normalizes legacy sub-1.0", func(t *testing.T) {
 		cfg := &BannerStyleConfig{
 			BackgroundType: "image",
 			Image: &ImageConfig{
@@ -140,17 +140,27 @@ func TestBannerStyleConfig_ValidationAndNormalization(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if norm.Image.Zoom != 1.0 {
-			t.Errorf("expected zoom clamped to 1.0, got %f", norm.Image.Zoom)
+		if norm.Image.Zoom != 1.0 || norm.Image.Transform == nil || norm.Image.Transform.Scale != 1.0 {
+			t.Errorf("expected legacy sub-1.0 zoom normalized to 1.0, got zoom=%f transform=%+v", norm.Image.Zoom, norm.Image.Transform)
 		}
 
-		cfg.Image.Zoom = 5.0
+		// High dynamic max scale (e.g. 5.0 and 7.0 for ultra-tall portrait) must be accepted
+		cfg.Image.Zoom = 7.0
 		norm, err = ValidateAndNormalizeStyleConfig(cfg)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if norm.Image.Zoom != 3.0 {
-			t.Errorf("expected zoom clamped to 3.0, got %f", norm.Image.Zoom)
+		if norm.Image.Zoom != 7.0 || norm.Image.Transform == nil || norm.Image.Transform.Scale != 7.0 {
+			t.Errorf("expected zoom 7.0 preserved, got zoom=%f transform=%+v", norm.Image.Zoom, norm.Image.Transform)
+		}
+
+		cfg.Image.Zoom = 20.0
+		norm, err = ValidateAndNormalizeStyleConfig(cfg)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if norm.Image.Zoom != 12.0 {
+			t.Errorf("expected zoom clamped to 12.0, got %f", norm.Image.Zoom)
 		}
 	})
 
@@ -610,4 +620,181 @@ func TestBannerStyleConfig_LegacyAndSystemBannerSafety(t *testing.T) {
 	if !hasReminder {
 		t.Errorf("expected synthetic iuran reminder banner to be generated without interference")
 	}
+}
+
+func TestBannerStyleConfig_ImageTransformValidationAndPersistence(t *testing.T) {
+	t.Run("rejects invalid scale and position bounds", func(t *testing.T) {
+		invalidCases := []struct {
+			name      string
+			transform *ImageTransform
+		}{
+			{"scale below 1.0", &ImageTransform{Scale: 0.99, PositionX: 50, PositionY: 50}},
+			{"scale above 12.0", &ImageTransform{Scale: 12.1, PositionX: 50, PositionY: 50}},
+			{"position_x below 0", &ImageTransform{Scale: 1.5, PositionX: -1, PositionY: 50}},
+			{"position_x above 100", &ImageTransform{Scale: 1.5, PositionX: 101, PositionY: 50}},
+			{"position_y below 0", &ImageTransform{Scale: 1.5, PositionX: 50, PositionY: -0.5}},
+			{"position_y above 100", &ImageTransform{Scale: 1.5, PositionX: 50, PositionY: 100.1}},
+		}
+		for _, tc := range invalidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := ValidateAndNormalizeStyleConfig(&BannerStyleConfig{
+					BackgroundType: "image",
+					Image: &ImageConfig{
+						URL:       strPtr("/api/v1/community/images/test.jpg"),
+						Transform: tc.transform,
+					},
+				})
+				if err == nil {
+					t.Fatalf("expected validation error for %s, got nil", tc.name)
+				}
+			})
+		}
+
+		// Valid zoom scales including 1.0 min, 5.0 preset, and 7.0 dynamic max for tall portrait
+		for _, validScale := range []float64{1.0, 2.5, 5.0, 7.0, 12.0} {
+			norm, err := ValidateAndNormalizeStyleConfig(&BannerStyleConfig{
+				BackgroundType: "image",
+				Image: &ImageConfig{
+					URL:       strPtr("/api/v1/community/images/test.jpg"),
+					Transform: &ImageTransform{Scale: validScale, PositionX: 50, PositionY: 50},
+				},
+			})
+			if err != nil {
+				t.Fatalf("expected scale %.2f to be valid, got err: %v", validScale, err)
+			}
+			if norm.Image.Transform.Scale != validScale || norm.Image.Zoom != validScale {
+				t.Fatalf("expected scale %.2f preserved, got transform=%.2f zoom=%.2f", validScale, norm.Image.Transform.Scale, norm.Image.Zoom)
+			}
+		}
+	})
+
+	t.Run("derives default transform for legacy config without transform", func(t *testing.T) {
+		out, err := ValidateAndNormalizeStyleConfig(&BannerStyleConfig{
+			BackgroundType: "image",
+			Image: &ImageConfig{
+				URL: strPtr("/api/v1/community/images/legacy.jpg"),
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if out.Image == nil || out.Image.Transform == nil {
+			t.Fatalf("expected derived Image.Transform, got nil")
+		}
+		if out.Image.Transform.Scale != 1.0 || out.Image.Transform.PositionX != 50 || out.Image.Transform.PositionY != 50 {
+			t.Fatalf("expected default (1.0, 50, 50), got %+v", out.Image.Transform)
+		}
+	})
+
+	t.Run("persists transform on announcement and activity, preserves on same image, resets on new image", func(t *testing.T) {
+		pool := testutil.GetTestPool(t)
+		ctx := context.Background()
+		repo := &Repository{pool: pool}
+		svc := NewService(repo, nil)
+
+		suffix := fmt.Sprintf("%d", time.Now().UnixNano()%100000000)
+		var rtID string
+		err := pool.Raw().QueryRowContext(ctx, `INSERT INTO rts (name, rt, rw, is_active) VALUES ($1, $2, $3, true) RETURNING id`, "RT Transform "+suffix, suffix[len(suffix)-3:], 7000+time.Now().UnixNano()%999).Scan(&rtID)
+		if err != nil {
+			t.Fatalf("insert rt: %v", err)
+		}
+		var userID string
+		err = pool.Raw().QueryRowContext(ctx, `INSERT INTO users (email, password_hash, full_name, is_active) VALUES ($1, 'hash', 'Ketua RT', true) RETURNING id`, "transform-"+suffix+"@test.local").Scan(&userID)
+		if err != nil {
+			t.Fatalf("insert user: %v", err)
+		}
+
+		// 1. Create Announcement with explicit transform
+		an, err := svc.CreateAnnouncement(ctx, rtID, userID, CreateAnnouncementRequest{
+			Title:    "Pengumuman Transform",
+			Body:     "Body",
+			Priority: 1,
+			StyleConfig: &BannerStyleConfig{
+				BackgroundType: "image",
+				Image: &ImageConfig{
+					URL:       strPtr("/api/v1/community/images/banner-a.jpg"),
+					Transform: &ImageTransform{Scale: 1.35, PositionX: 50, PositionY: 42},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("CreateAnnouncement: %v", err)
+		}
+		var savedAn BannerStyleConfig
+		if err := json.Unmarshal(an.StyleConfig, &savedAn); err != nil {
+			t.Fatalf("unmarshal an style: %v", err)
+		}
+		if savedAn.Image == nil || savedAn.Image.Transform == nil ||
+			savedAn.Image.Transform.Scale != 1.35 || savedAn.Image.Transform.PositionX != 50 || savedAn.Image.Transform.PositionY != 42 {
+			t.Fatalf("announcement transform not persisted: %+v", savedAn.Image)
+		}
+
+		// 2. Update Announcement without changing image and without sending transform -> preserves (1.35, 50, 42)
+		updatedSameImg, err := svc.UpdateAnnouncement(ctx, rtID, an.ID, userID, UpdateAnnouncementRequest{
+			Title:    "Pengumuman Transform v2",
+			Body:     "Body v2",
+			Priority: 1,
+			StyleConfig: &BannerStyleConfig{
+				BackgroundType: "image",
+				Image: &ImageConfig{
+					URL: strPtr("/api/v1/community/images/banner-a.jpg"),
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("UpdateAnnouncement same image: %v", err)
+		}
+		var sameAn BannerStyleConfig
+		_ = json.Unmarshal(updatedSameImg.StyleConfig, &sameAn)
+		if sameAn.Image == nil || sameAn.Image.Transform == nil ||
+			sameAn.Image.Transform.Scale != 1.35 || sameAn.Image.Transform.PositionX != 50 || sameAn.Image.Transform.PositionY != 42 {
+			t.Fatalf("expected transform preserved on same image update, got %+v", sameAn.Image)
+		}
+
+		// 3. Update Announcement with a NEW image URL without explicit transform -> resets transform to default (1.0, 50, 50)
+		updatedNewImg, err := svc.UpdateAnnouncement(ctx, rtID, an.ID, userID, UpdateAnnouncementRequest{
+			Title:    "Pengumuman Transform v3",
+			Body:     "Body v3",
+			Priority: 1,
+			StyleConfig: &BannerStyleConfig{
+				BackgroundType: "image",
+				Image: &ImageConfig{
+					URL: strPtr("/api/v1/community/images/banner-b.jpg"),
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("UpdateAnnouncement new image: %v", err)
+		}
+		var newAn BannerStyleConfig
+		_ = json.Unmarshal(updatedNewImg.StyleConfig, &newAn)
+		if newAn.Image == nil || newAn.Image.Transform == nil ||
+			newAn.Image.Transform.Scale != 1.0 || newAn.Image.Transform.PositionX != 50 || newAn.Image.Transform.PositionY != 50 {
+			t.Fatalf("expected transform reset to (1.0, 50, 50) on new image, got %+v", newAn.Image)
+		}
+
+		// 4. Create & Update Activity with 5.0x full-width zoom transform
+		act, err := svc.CreateActivity(ctx, rtID, userID, CreateActivityRequest{
+			Title:        "Kegiatan Transform",
+			Description:  strPtr("Deskripsi"),
+			StartsAt:     time.Now().Add(48 * time.Hour).Format(time.RFC3339),
+			ShowOnBanner: true,
+			StyleConfig: &BannerStyleConfig{
+				BackgroundType: "image",
+				Image: &ImageConfig{
+					URL:       strPtr("/api/v1/community/images/kegiatan-a.jpg"),
+					Transform: &ImageTransform{Scale: 5.0, PositionX: 30, PositionY: 70},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("CreateActivity: %v", err)
+		}
+		var savedAct BannerStyleConfig
+		_ = json.Unmarshal(act.StyleConfig, &savedAct)
+		if savedAct.Image == nil || savedAct.Image.Transform == nil ||
+			savedAct.Image.Transform.Scale != 5.0 || savedAct.Image.Transform.PositionX != 30 || savedAct.Image.Transform.PositionY != 70 {
+			t.Fatalf("activity 5.0x transform not persisted: %+v", savedAct.Image)
+		}
+	})
 }

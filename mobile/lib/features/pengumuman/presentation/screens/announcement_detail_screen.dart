@@ -14,6 +14,7 @@ import 'package:social_finance/core/utils/permissions.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 
 import 'announcement_ui.dart';
 
@@ -334,11 +335,26 @@ class _AnnouncementDetailScreenState
                   const SizedBox(height: 8),
                   if (scheduleWindowLabel(a.scheduledStart, a.scheduledEnd) !=
                       null)
-                    Text(
-                      scheduleWindowLabel(a.scheduledStart, a.scheduledEnd)!,
-                      style: theme.textTheme.labelMedium?.copyWith(
-                        color: AppColors.textMutedColor(context),
-                      ),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.schedule,
+                          size: 16,
+                          color: CommunityIconColors.schedule,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            scheduleWindowLabel(
+                              a.scheduledStart,
+                              a.scheduledEnd,
+                            )!,
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              color: AppColors.textMutedColor(context),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   if (a.publishedAt != null) ...[
                     const SizedBox(height: 4),
@@ -350,8 +366,8 @@ class _AnnouncementDetailScreenState
                     ),
                   ],
                   const SizedBox(height: AppSpacing.base),
-                  Text(
-                    a.body,
+                  CommunityDescriptionText(
+                    text: a.body,
                     style: theme.textTheme.bodyLarge?.copyWith(height: 1.6),
                   ),
                   if (_actionError != null) ...[
@@ -454,7 +470,7 @@ class _AnnouncementDetailScreenState
                             const Icon(
                               Icons.link,
                               size: 20,
-                              color: AppColors.accent,
+                              color: CommunityIconColors.link,
                             ),
                             const SizedBox(width: 8),
                             Expanded(
@@ -495,6 +511,21 @@ class _AnnouncementDetailScreenState
                           ],
                         ),
                       ),
+                    ),
+                  ],
+                  if (isValidCommunityCoordinate(
+                        a.locationLatitude,
+                        a.locationLongitude,
+                      ) ||
+                      a.additionalLinks.isNotEmpty ||
+                      a.organizerContacts.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.base),
+                    CommunityLocationAndLinksDisplay(
+                      latitude: a.locationLatitude,
+                      longitude: a.locationLongitude,
+                      address: a.locationAddress,
+                      links: a.additionalLinks,
+                      contacts: a.organizerContacts,
                     ),
                   ],
                 ],

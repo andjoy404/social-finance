@@ -986,13 +986,8 @@ func (h *Handler) ListGuestBooksAdmin(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	allowed, err := h.hasAnyPermission(r.Context(), ac, "security.guest_book")
-	if err != nil {
-		httpx.WriteInternalServerError(w, "permission check failed")
-		return
-	}
-	if !allowed {
-		httpx.WriteForbidden(w, "forbidden: missing security.guest_book permission")
+	if _, err := h.authorizeGuestBookRead(r.Context(), ac, rtID); err != nil {
+		writeServiceError(w, err)
 		return
 	}
 	pg := httpx.ParsePagination(r)
@@ -1132,16 +1127,21 @@ func (h *Handler) UploadGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	allowed, err := h.hasAnyPermission(r.Context(), ac, "security.guest_book", "security.attendance", "security.schedule.read")
+	// Managers with security.guest_book (non-keamanan) keep upload capability;
+	// Keamanan officers must be in GPS mode AND currently on duty.
+	status, err := h.authorizeGuestBookRead(r.Context(), ac, rtID)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	if !allowed {
-		httpx.WriteForbidden(w, "insufficient permission")
-		return
+	if status.AccessMode == "gps_officer" {
+		if _, err := h.svc.AuthorizeGPSOfficerDuty(r.Context(), rtID, ac.UserID); err != nil {
+			writeServiceError(w, err)
+			return
+		}
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1165,28 +1165,46 @@ func (h *Handler) UploadGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) GetGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
-	ac, _, ok := h.authAndRT(w, r)
+	// Authorization-gated per request; never allow intermediaries or browsers to cache
+	// guest book photos past Check-Out / session revocation.
+	w.Header().Set("Cache-Control", "no-store")
+	ac, rtID, ok := h.authAndRT(w, r)
 	if !ok {
 		return
 	}
-	allowed, err := h.hasAnyPermission(r.Context(), ac, "security.guest_book", "security.attendance", "security.schedule.read", "notification.manage")
+	if _, err := h.authorizeGuestBookRead(r.Context(), ac, rtID); err != nil {
+		// Allow non-keamanan notification managers to read guest book photos if needed.
+		isNotifMgr, permErr := h.hasAnyPermission(r.Context(), ac, "notification.manage")
+		if permErr != nil || !isNotifMgr || strings.EqualFold(strings.TrimSpace(string(ac.Jabatan)), "keamanan") {
+			writeServiceError(w, err)
+			return
+		}
+	}
+
+	key := chi.URLParam(r, "key")
+	if key == "" || strings.Contains(key, "..") {
+		httpx.WriteValidationError(w, "missing image key", nil)
+		return
+	}
+
+	// Strict RT isolation & scope binding: only serve keys actually referenced by
+	// a guest book entry belonging to the authenticated caller's RT.
+	belongs, err := h.svc.GuestBookPhotoBelongsToRT(r.Context(), rtID, key)
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
-	if !allowed {
-		httpx.WriteForbidden(w, "insufficient permission")
-		return
-	}
-
-	key := chi.URLParam(r, "key")
-	if key == "" {
-		httpx.WriteValidationError(w, "missing image key", nil)
+	if !belongs {
+		httpx.WriteNotFound(w, "image not found")
 		return
 	}
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}
@@ -1197,7 +1215,6 @@ func (h *Handler) GetGuestBookPhoto(w http.ResponseWriter, r *http.Request) {
 	} else {
 		w.Header().Set("Content-Type", "image/jpeg")
 	}
-	w.Header().Set("Cache-Control", "private, max-age=3600")
 	_, _ = io.Copy(w, reader.Body)
 }
 
@@ -1461,6 +1478,7 @@ func (h *Handler) UploadPatrolPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1507,6 +1525,10 @@ func (h *Handler) GetPatrolPhoto(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}
@@ -1670,6 +1692,7 @@ func (h *Handler) UploadPaketPhoto(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	r.Body = http.MaxBytesReader(w, r.Body, storage.DefaultMaxFileSize+1024)
 	if err := r.ParseMultipartForm(5 << 20); err != nil {
 		httpx.WriteValidationError(w, "file exceeds maximum allowed size (5MB)", nil)
 		return
@@ -1725,6 +1748,10 @@ func (h *Handler) GetPaketPhoto(w http.ResponseWriter, r *http.Request) {
 
 	reader, err := h.store.GetCommunityImage(r.Context(), key)
 	if err != nil {
+		if errors.Is(err, storage.ErrFileArchived) {
+			httpx.ErrorJSON(w, http.StatusGone, "file_archived", "File telah dipindahkan ke arsip permanen")
+			return
+		}
 		httpx.WriteNotFound(w, "image not found")
 		return
 	}

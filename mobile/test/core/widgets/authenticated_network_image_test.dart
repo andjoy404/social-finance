@@ -18,7 +18,7 @@ final Uint8List _validPngBytes = base64Decode(
 
 class _RecordingAdapter implements HttpClientAdapter {
   final Future<ResponseBody> Function(RequestOptions options, int callIndex)
-      handler;
+  handler;
   final List<RequestOptions> requests = [];
 
   _RecordingAdapter(this.handler);
@@ -81,8 +81,10 @@ void main() {
         });
         final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8081'))
           ..httpClientAdapter = adapter;
-        final apiClient = ApiClient(customDio: dio, baseUrl: 'http://localhost:8081')
-          ..setToken('jwt-rt-token-123');
+        final apiClient = ApiClient(
+          customDio: dio,
+          baseUrl: 'http://localhost:8081',
+        )..setToken('jwt-rt-token-123');
 
         const rtImageUrl =
             '/api/v1/notifications/images/notifications/waste-truck/rt-002/truck.png';
@@ -138,25 +140,26 @@ void main() {
         });
         final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8081'))
           ..httpClientAdapter = adapter;
-        final apiClient = ApiClient(
-          customDio: dio,
-          baseUrl: 'http://localhost:8081',
-          onRefreshToken: (_) async => LoginResponse.fromJson(const {
-            'access_token': 'fresh-jwt-token-456',
-            'refresh_token': 'fresh-refresh-token',
-            'token_type': 'Bearer',
-            'expires_in': 900,
-            'user': {
-              'id': 'u-1',
-              'full_name': 'Warga RT 002',
-              'email': 'warga@test.local',
-              'role': 'warga',
-              'rt_id': 'rt-002',
-            },
-          }),
-        )
-          ..setToken('expired-jwt-token')
-          ..setRefreshToken('valid-refresh-token');
+        final apiClient =
+            ApiClient(
+                customDio: dio,
+                baseUrl: 'http://localhost:8081',
+                onRefreshToken: (_) async => LoginResponse.fromJson(const {
+                  'access_token': 'fresh-jwt-token-456',
+                  'refresh_token': 'fresh-refresh-token',
+                  'token_type': 'Bearer',
+                  'expires_in': 900,
+                  'user': {
+                    'id': 'u-1',
+                    'full_name': 'Warga RT 002',
+                    'email': 'warga@test.local',
+                    'role': 'warga',
+                    'rt_id': 'rt-002',
+                  },
+                }),
+              )
+              ..setToken('expired-jwt-token')
+              ..setRefreshToken('valid-refresh-token');
 
         await tester.pumpWidget(
           ProviderScope(
@@ -200,8 +203,10 @@ void main() {
         });
         final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8081'))
           ..httpClientAdapter = adapter;
-        final apiClient = ApiClient(customDio: dio, baseUrl: 'http://localhost:8081')
-          ..setToken('valid-jwt');
+        final apiClient = ApiClient(
+          customDio: dio,
+          baseUrl: 'http://localhost:8081',
+        )..setToken('valid-jwt');
 
         await tester.pumpWidget(
           ProviderScope(
@@ -220,9 +225,118 @@ void main() {
 
         await tester.pumpAndSettle();
 
-        expect(find.text('Gambar lampiran tidak dapat dimuat.'), findsOneWidget);
+        expect(
+          find.text('Gambar lampiran tidak dapat dimuat.'),
+          findsOneWidget,
+        );
         expect(find.byType(Image), findsNothing);
       },
     );
+
+    testWidgets('clears archived state when the source URL changes', (
+      tester,
+    ) async {
+      final adapter = _RecordingAdapter((options, callIndex) async {
+        final status = callIndex == 1 ? 410 : 403;
+        return ResponseBody.fromString(
+          '{"error":{"code":"denied","message":"not available"}}',
+          status,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8081'))
+        ..httpClientAdapter = adapter;
+      final apiClient = ApiClient(
+        customDio: dio,
+        baseUrl: 'http://localhost:8081',
+      )..setToken('valid-jwt');
+      var useNewUrl = false;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [apiClientProvider.overrideWithValue(apiClient)],
+          child: MaterialApp(
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) => Column(
+                  children: [
+                    TextButton(
+                      onPressed: () => setState(() => useNewUrl = true),
+                      child: const Text('Change URL'),
+                    ),
+                    AuthenticatedNetworkImage(
+                      imageUrl: useNewUrl ? '/new.png' : '/old.png',
+                      errorWidget: const Text('load failed'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('File telah dipindahkan ke Arsip Permanen'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Change URL'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('File telah dipindahkan ke Arsip Permanen'),
+        findsNothing,
+      );
+      expect(find.text('load failed'), findsOneWidget);
+    });
+
+    testWidgets('archived fallback remains compact in narrow thumbnails', (
+      tester,
+    ) async {
+      final adapter = _RecordingAdapter((options, _) async {
+        return ResponseBody.fromString(
+          '{"error":{"code":"file_archived"}}',
+          410,
+          headers: {
+            Headers.contentTypeHeader: ['application/json'],
+          },
+        );
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'http://localhost:8081'))
+        ..httpClientAdapter = adapter;
+      final apiClient = ApiClient(
+        customDio: dio,
+        baseUrl: 'http://localhost:8081',
+      )..setToken('valid-jwt');
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [apiClientProvider.overrideWithValue(apiClient)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 60,
+                height: 48,
+                child: AuthenticatedNetworkImage(
+                  imageUrl: '/archived.png',
+                  width: 60,
+                  height: 48,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byTooltip('File telah dipindahkan ke Arsip Permanen'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
   });
 }

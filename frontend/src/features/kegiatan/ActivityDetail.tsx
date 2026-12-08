@@ -4,6 +4,11 @@ import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
 import {
+  COMMUNITY_ICON_COLORS,
+  CommunityDescriptionDisplay,
+  CommunityLocationAndLinksDisplay,
+} from '@/components/CommunityFormExtras'
+import {
   CalendarOutlined,
   ClockCircleOutlined,
   EnvironmentOutlined,
@@ -207,27 +212,37 @@ export function ActivityDetail() {
         </div>
 
         {activity.description && (
-          <p style={{ margin: 0, fontSize: 14, color: 'var(--sf-text)', lineHeight: 1.7, whiteSpace: 'pre-line' }}>
-            {activity.description}
-          </p>
+          <CommunityDescriptionDisplay text={activity.description} lineHeight={1.7} />
         )}
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, color: 'var(--sf-text)' }}>
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-            <ClockCircleOutlined style={{ color: 'var(--sf-accent)', marginTop: 2 }} />
+            <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.schedule, marginTop: 2, fontSize: 15 }} />
             <div>
               <div style={{ fontWeight: 600 }}>Waktu Pelaksanaan</div>
               <div style={{ color: 'var(--sf-text-muted)' }}>
                 {start.toLocaleDateString('id-ID', { dateStyle: 'full' })} •{' '}
                 {start.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
-                {end && <> — {end.toLocaleDateString('id-ID', { dateStyle: 'medium' })} {end.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB</>}
               </div>
             </div>
           </div>
 
+          {end && (
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+              <ClockCircleOutlined style={{ color: COMMUNITY_ICON_COLORS.endTime, marginTop: 2, fontSize: 15 }} />
+              <div>
+                <div style={{ fontWeight: 600 }}>Berakhir</div>
+                <div style={{ color: 'var(--sf-text-muted)' }}>
+                  {end.toLocaleDateString('id-ID', { dateStyle: 'medium' })} •{' '}
+                  {end.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WIB
+                </div>
+              </div>
+            </div>
+          )}
+
           {activity.location && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-              <EnvironmentOutlined style={{ color: 'var(--sf-accent)', marginTop: 2 }} />
+              <EnvironmentOutlined style={{ color: COMMUNITY_ICON_COLORS.location, marginTop: 2, fontSize: 15 }} />
               <div>
                 <div style={{ fontWeight: 600 }}>Lokasi</div>
                 <div style={{ color: 'var(--sf-text-muted)' }}>{activity.location}</div>
@@ -237,13 +252,21 @@ export function ActivityDetail() {
 
           {activity.organizer && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
-              <UserOutlined style={{ color: 'var(--sf-accent)', marginTop: 2 }} />
+              <UserOutlined style={{ color: COMMUNITY_ICON_COLORS.contact, marginTop: 2, fontSize: 15 }} />
               <div>
                 <div style={{ fontWeight: 600 }}>Penyelenggara</div>
                 <div style={{ color: 'var(--sf-text-muted)' }}>{activity.organizer}</div>
               </div>
             </div>
           )}
+
+          <CommunityLocationAndLinksDisplay
+            latitude={activity.location_latitude}
+            longitude={activity.location_longitude}
+            address={activity.location_address}
+            links={activity.additional_links}
+            contacts={activity.organizer_contacts}
+          />
           {activity.archived_at && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <ClockCircleOutlined style={{ color: 'var(--sf-accent)', marginTop: 2 }} />

@@ -370,6 +370,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                             child: BannerCropImage(
                               imageUrl: imgUrl,
                               crop: crop,
+                              transform: styleCfg?.image?.resolvedTransform,
                               zoom: zoom,
                               alt: banner.sourceType == 'activity'
                                   ? 'Banner kegiatan'
@@ -565,7 +566,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                           ),
                                         ],
                                       ),
-                                      maxLines: 2,
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                   ],
