@@ -288,6 +288,15 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		styleJSON = b
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+
 	a := Activity{
 		RTID:              rtID,
 		Title:             strings.TrimSpace(req.Title),
@@ -296,6 +305,10 @@ func (s *Service) CreateActivity(ctx context.Context, rtID, userID string, req C
 		StartsAt:          startsAt,
 		EndsAt:            endsAt,
 		Location:          req.Location,
+		LocationLatitude:  locLat,
+		LocationLongitude: locLng,
+		LocationAddress:   locAddr,
+		AdditionalLinks:   additionalLinks,
 		Organizer:         req.Organizer,
 		Status:            "upcoming",
 		PublicationStatus: pubStatus,
@@ -369,12 +382,25 @@ func (s *Service) UpdateActivity(ctx context.Context, rtID, id, userID string, r
 		endsAt = &t
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+
 	existing.Title = strings.TrimSpace(req.Title)
 	existing.Description = req.Description
 	existing.PosterURL = req.PosterURL
 	existing.StartsAt = startsAt
 	existing.EndsAt = endsAt
 	existing.Location = req.Location
+	existing.LocationLatitude = locLat
+	existing.LocationLongitude = locLng
+	existing.LocationAddress = locAddr
+	existing.AdditionalLinks = additionalLinks
 	existing.Organizer = req.Organizer
 	existing.ShowOnBanner = req.ShowOnBanner
 	existing.UpdatedBy = &userID
@@ -586,15 +612,19 @@ func (s *Service) UnarchiveActivity(ctx context.Context, rtID, id, userID string
 
 func (s *Service) syncActivityBanner(ctx context.Context, tx *sql.Tx, a *Activity) error {
 	snapshot, _ := json.Marshal(map[string]any{
-		"activity_id":  a.ID,
-		"title":        a.Title,
-		"description":  a.Description,
-		"starts_at":    a.StartsAt,
-		"ends_at":      a.EndsAt,
-		"location":     a.Location,
-		"organizer":    a.Organizer,
-		"poster_url":   a.PosterURL,
-		"style_config": a.StyleConfig,
+		"activity_id":        a.ID,
+		"title":              a.Title,
+		"description":        a.Description,
+		"starts_at":          a.StartsAt,
+		"ends_at":            a.EndsAt,
+		"location":           a.Location,
+		"location_latitude":  a.LocationLatitude,
+		"location_longitude": a.LocationLongitude,
+		"location_address":   a.LocationAddress,
+		"additional_links":   a.AdditionalLinks,
+		"organizer":          a.Organizer,
+		"poster_url":         a.PosterURL,
+		"style_config":       a.StyleConfig,
 	})
 
 	link := fmt.Sprintf("/kegiatan/%s", a.ID)
@@ -746,6 +776,15 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 		styleJSON = b
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+
 	priority := req.Priority
 	if priority <= 0 {
 		priority = 1
@@ -765,30 +804,38 @@ func (s *Service) CreateAnnouncement(ctx context.Context, rtID, userID string, r
 			status = "scheduled"
 		}
 		snapshotBytes, _ = json.Marshal(map[string]any{
-			"title":        req.Title,
-			"body":         req.Body,
-			"image_url":    req.ImageURL,
-			"deep_link":    deepLink,
-			"style_config": styleJSON,
+			"title":              req.Title,
+			"body":               req.Body,
+			"image_url":          req.ImageURL,
+			"deep_link":          deepLink,
+			"location_latitude":  locLat,
+			"location_longitude": locLng,
+			"location_address":   locAddr,
+			"additional_links":   additionalLinks,
+			"style_config":       styleJSON,
 		})
 	}
 
 	an := Announcement{
-		RTID:            rtID,
-		Title:           strings.TrimSpace(req.Title),
-		Body:            strings.TrimSpace(req.Body),
-		ImageURL:        req.ImageURL,
-		DeepLink:        deepLink,
-		TemplateID:      req.TemplateID,
-		ScheduledStart:  schedStart,
-		ScheduledEnd:    schedEnd,
-		Priority:        priority,
-		DisplayOrder:    req.DisplayOrder,
-		Status:          status,
-		PublishedAt:     pubAt,
-		SnapshotContent: snapshotBytes,
-		StyleConfig:     styleJSON,
-		CreatedBy:       &userID,
+		RTID:              rtID,
+		Title:             strings.TrimSpace(req.Title),
+		Body:              strings.TrimSpace(req.Body),
+		ImageURL:          req.ImageURL,
+		DeepLink:          deepLink,
+		LocationLatitude:  locLat,
+		LocationLongitude: locLng,
+		LocationAddress:   locAddr,
+		AdditionalLinks:   additionalLinks,
+		TemplateID:        req.TemplateID,
+		ScheduledStart:    schedStart,
+		ScheduledEnd:      schedEnd,
+		Priority:          priority,
+		DisplayOrder:      req.DisplayOrder,
+		Status:            status,
+		PublishedAt:       pubAt,
+		SnapshotContent:   snapshotBytes,
+		StyleConfig:       styleJSON,
+		CreatedBy:         &userID,
 	}
 
 	tx, err := s.repo.BeginTx(ctx)
@@ -861,6 +908,15 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 		return nil, fmt.Errorf("%w: scheduled_end must be after scheduled_start", ErrValidation)
 	}
 
+	locLat, locLng, locAddr, err := ValidateAndNormalizeCoordinates(req.LocationLatitude, req.LocationLongitude, req.LocationAddress)
+	if err != nil {
+		return nil, err
+	}
+	additionalLinks, err := ValidateAndNormalizeAdditionalLinks(req.AdditionalLinks)
+	if err != nil {
+		return nil, err
+	}
+
 	priority := req.Priority
 	if priority <= 0 {
 		priority = 1
@@ -870,6 +926,10 @@ func (s *Service) UpdateAnnouncement(ctx context.Context, rtID, id, userID strin
 	existing.Body = strings.TrimSpace(req.Body)
 	existing.ImageURL = req.ImageURL
 	existing.DeepLink = deepLink
+	existing.LocationLatitude = locLat
+	existing.LocationLongitude = locLng
+	existing.LocationAddress = locAddr
+	existing.AdditionalLinks = additionalLinks
 	existing.TemplateID = req.TemplateID
 	existing.ScheduledStart = schedStart
 	existing.ScheduledEnd = schedEnd
@@ -931,13 +991,17 @@ func (s *Service) PublishAnnouncement(ctx context.Context, rtID, id, userID stri
 	}
 
 	snapshot, _ := json.Marshal(map[string]any{
-		"announcement_id": an.ID,
-		"title":           an.Title,
-		"body":            an.Body,
-		"image_url":       an.ImageURL,
-		"deep_link":       an.DeepLink,
-		"style_config":    an.StyleConfig,
-		"published_at":    time.Now().Format(time.RFC3339),
+		"announcement_id":    an.ID,
+		"title":              an.Title,
+		"body":               an.Body,
+		"image_url":          an.ImageURL,
+		"deep_link":          an.DeepLink,
+		"location_latitude":  an.LocationLatitude,
+		"location_longitude": an.LocationLongitude,
+		"location_address":   an.LocationAddress,
+		"additional_links":   an.AdditionalLinks,
+		"style_config":       an.StyleConfig,
+		"published_at":       time.Now().Format(time.RFC3339),
 	})
 
 	// Explicit publish action: future schedule start lands in 'scheduled',

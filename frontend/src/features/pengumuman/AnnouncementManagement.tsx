@@ -3,6 +3,7 @@ import { useAuth, canManageAnnouncements } from '@/app/AuthContext'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
+import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
 import { Pagination } from '@/components/Pagination'
 import { SearchBox } from '@/components/SearchBox'
 import { FilterDropdown } from '@/components/FilterDropdown'
@@ -798,6 +799,15 @@ export function AnnouncementManagement() {
                 <LinkOutlined /> Menuju menu: <strong>{viewingAnnouncement.deep_link}</strong>
               </div>
             )}
+
+            <div style={{ marginBottom: 16 }}>
+              <CommunityLocationAndLinksDisplay
+                latitude={viewingAnnouncement.location_latitude}
+                longitude={viewingAnnouncement.location_longitude}
+                address={viewingAnnouncement.location_address}
+                links={viewingAnnouncement.additional_links}
+              />
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--sf-border)' }}>
               <button

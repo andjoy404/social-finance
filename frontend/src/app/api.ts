@@ -3540,6 +3540,11 @@ export interface BannerStyleConfig {
   show_detail?: boolean
 }
 
+export interface CommunityAdditionalLink {
+  title: string
+  url: string
+}
+
 export interface CommunityActivity {
   id: string
   rt_id: string
@@ -3549,6 +3554,10 @@ export interface CommunityActivity {
   starts_at: string
   ends_at?: string | null
   location?: string | null
+  location_latitude?: number | null
+  location_longitude?: number | null
+  location_address?: string | null
+  additional_links?: CommunityAdditionalLink[]
   organizer?: string | null
   status: 'upcoming' | 'ongoing' | 'completed' | 'cancelled'
   publication_status: 'draft' | 'published'
@@ -3568,6 +3577,10 @@ export interface CommunityAnnouncement {
   body: string
   image_url?: string | null
   deep_link?: string | null
+  location_latitude?: number | null
+  location_longitude?: number | null
+  location_address?: string | null
+  additional_links?: CommunityAdditionalLink[]
   template_id?: string | null
   scheduled_start?: string | null
   scheduled_end?: string | null

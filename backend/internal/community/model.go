@@ -3,6 +3,8 @@ package community
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -297,106 +299,205 @@ type Community struct {
 	IsActive bool   `json:"is_active"`
 }
 
+// AdditionalLink represents a customizable external link attached to an activity or announcement.
+type AdditionalLink struct {
+	Title string `json:"title"`
+	URL   string `json:"url"`
+}
+
+const maxAdditionalLinks = 50
+
+// ValidateAndNormalizeCoordinates validates optional GPS coordinates and address metadata.
+// Both latitude and longitude must be provided together or both omitted.
+func ValidateAndNormalizeCoordinates(lat, lng *float64, addr *string) (*float64, *float64, *string, error) {
+	if lat == nil && lng == nil {
+		return nil, nil, nil, nil
+	}
+	if lat == nil || lng == nil {
+		return nil, nil, nil, fmt.Errorf("%w: location_latitude and location_longitude must both be provided", ErrValidation)
+	}
+	if math.IsNaN(*lat) || math.IsInf(*lat, 0) || *lat < -90 || *lat > 90 {
+		return nil, nil, nil, fmt.Errorf("%w: location_latitude must be between -90 and 90", ErrValidation)
+	}
+	if math.IsNaN(*lng) || math.IsInf(*lng, 0) || *lng < -180 || *lng > 180 {
+		return nil, nil, nil, fmt.Errorf("%w: location_longitude must be between -180 and 180", ErrValidation)
+	}
+	latVal := *lat
+	lngVal := *lng
+	var cleanAddr *string
+	if addr != nil {
+		trimmed := strings.TrimSpace(*addr)
+		if trimmed != "" {
+			if len(trimmed) > 500 {
+				trimmed = trimmed[:500]
+			}
+			cleanAddr = &trimmed
+		}
+	}
+	return &latVal, &lngVal, cleanAddr, nil
+}
+
+// ValidateAndNormalizeAdditionalLinks validates and normalizes optional external links.
+// Completely blank items are dropped; partial items or non-HTTP(S) URLs are rejected.
+func ValidateAndNormalizeAdditionalLinks(links []AdditionalLink) ([]AdditionalLink, error) {
+	out := make([]AdditionalLink, 0, len(links))
+	for i, item := range links {
+		title := strings.TrimSpace(item.Title)
+		rawURL := strings.TrimSpace(item.URL)
+		if title == "" && rawURL == "" {
+			continue
+		}
+		if title == "" {
+			return nil, fmt.Errorf("%w: additional_links[%d].title is required when url is provided", ErrValidation, i)
+		}
+		if rawURL == "" {
+			return nil, fmt.Errorf("%w: additional_links[%d].url is required when title is provided", ErrValidation, i)
+		}
+		if len(title) > 200 {
+			return nil, fmt.Errorf("%w: additional_links[%d].title exceeds 200 characters", ErrValidation, i)
+		}
+		if len(rawURL) > 2048 {
+			return nil, fmt.Errorf("%w: additional_links[%d].url exceeds 2048 characters", ErrValidation, i)
+		}
+		parsed, err := url.ParseRequestURI(rawURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || strings.TrimSpace(parsed.Host) == "" {
+			return nil, fmt.Errorf("%w: additional_links[%d].url must be a valid http or https URL", ErrValidation, i)
+		}
+		out = append(out, AdditionalLink{
+			Title: title,
+			URL:   rawURL,
+		})
+	}
+	if len(out) > maxAdditionalLinks {
+		return nil, fmt.Errorf("%w: additional_links cannot exceed %d items", ErrValidation, maxAdditionalLinks)
+	}
+	return out, nil
+}
+
 // Activity represents a community event/activity in the RT.
 type Activity struct {
-	ID                string          `json:"id"`
-	RTID              string          `json:"rt_id"`
-	Title             string          `json:"title"`
-	Description       *string         `json:"description,omitempty"`
-	PosterURL         *string         `json:"poster_url,omitempty"`
-	StartsAt          time.Time       `json:"starts_at"`
-	EndsAt            *time.Time      `json:"ends_at,omitempty"`
-	Location          *string         `json:"location,omitempty"`
-	Organizer         *string         `json:"organizer,omitempty"`
-	Status            string          `json:"status"`             // 'upcoming', 'ongoing', 'completed', 'cancelled'
-	PublicationStatus string          `json:"publication_status"` // 'draft', 'published'
-	ShowOnBanner      bool            `json:"show_on_banner"`
-	ArchivedAt        *time.Time      `json:"archived_at,omitempty"`
-	StyleConfig       json.RawMessage `json:"style_config,omitempty"`
-	CreatedBy         *string         `json:"created_by,omitempty"`
-	UpdatedBy         *string         `json:"updated_by,omitempty"`
-	CreatedAt         time.Time       `json:"created_at"`
-	UpdatedAt         time.Time       `json:"updated_at"`
+	ID                string           `json:"id"`
+	RTID              string           `json:"rt_id"`
+	Title             string           `json:"title"`
+	Description       *string          `json:"description,omitempty"`
+	PosterURL         *string          `json:"poster_url,omitempty"`
+	StartsAt          time.Time        `json:"starts_at"`
+	EndsAt            *time.Time       `json:"ends_at,omitempty"`
+	Location          *string          `json:"location,omitempty"`
+	LocationLatitude  *float64         `json:"location_latitude,omitempty"`
+	LocationLongitude *float64         `json:"location_longitude,omitempty"`
+	LocationAddress   *string          `json:"location_address,omitempty"`
+	AdditionalLinks   []AdditionalLink `json:"additional_links"`
+	Organizer         *string          `json:"organizer,omitempty"`
+	Status            string           `json:"status"`             // 'upcoming', 'ongoing', 'completed', 'cancelled'
+	PublicationStatus string           `json:"publication_status"` // 'draft', 'published'
+	ShowOnBanner      bool             `json:"show_on_banner"`
+	ArchivedAt        *time.Time       `json:"archived_at,omitempty"`
+	StyleConfig       json.RawMessage  `json:"style_config,omitempty"`
+	CreatedBy         *string          `json:"created_by,omitempty"`
+	UpdatedBy         *string          `json:"updated_by,omitempty"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
 }
 
 // CreateActivityRequest defines input for creating an activity.
 type CreateActivityRequest struct {
-	Title        string             `json:"title"`
-	Description  *string            `json:"description"`
-	PosterURL    *string            `json:"poster_url"`
-	StartsAt     string             `json:"starts_at"` // ISO8601
-	EndsAt       *string            `json:"ends_at"`   // ISO8601
-	Location     *string            `json:"location"`
-	Organizer    *string            `json:"organizer"`
-	ShowOnBanner bool               `json:"show_on_banner"`
-	PublishNow   bool               `json:"publish_now"`
-	StyleConfig  *BannerStyleConfig `json:"style_config,omitempty"`
+	Title             string             `json:"title"`
+	Description       *string            `json:"description"`
+	PosterURL         *string            `json:"poster_url"`
+	StartsAt          string             `json:"starts_at"` // ISO8601
+	EndsAt            *string            `json:"ends_at"`   // ISO8601
+	Location          *string            `json:"location"`
+	LocationLatitude  *float64           `json:"location_latitude"`
+	LocationLongitude *float64           `json:"location_longitude"`
+	LocationAddress   *string            `json:"location_address"`
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	Organizer         *string            `json:"organizer"`
+	ShowOnBanner      bool               `json:"show_on_banner"`
+	PublishNow        bool               `json:"publish_now"`
+	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
 }
 
 // UpdateActivityRequest defines input for updating an activity.
 type UpdateActivityRequest struct {
-	Title        string             `json:"title"`
-	Description  *string            `json:"description"`
-	PosterURL    *string            `json:"poster_url"`
-	StartsAt     string             `json:"starts_at"` // ISO8601
-	EndsAt       *string            `json:"ends_at"`   // ISO8601
-	Location     *string            `json:"location"`
-	Organizer    *string            `json:"organizer"`
-	ShowOnBanner bool               `json:"show_on_banner"`
-	StyleConfig  *BannerStyleConfig `json:"style_config,omitempty"`
+	Title             string             `json:"title"`
+	Description       *string            `json:"description"`
+	PosterURL         *string            `json:"poster_url"`
+	StartsAt          string             `json:"starts_at"` // ISO8601
+	EndsAt            *string            `json:"ends_at"`   // ISO8601
+	Location          *string            `json:"location"`
+	LocationLatitude  *float64           `json:"location_latitude"`
+	LocationLongitude *float64           `json:"location_longitude"`
+	LocationAddress   *string            `json:"location_address"`
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	Organizer         *string            `json:"organizer"`
+	ShowOnBanner      bool               `json:"show_on_banner"`
+	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
 }
 
 // Announcement represents a bulletin announcement in the RT.
 type Announcement struct {
-	ID              string          `json:"id"`
-	RTID            string          `json:"rt_id"`
-	Title           string          `json:"title"`
-	Body            string          `json:"body"`
-	ImageURL        *string         `json:"image_url,omitempty"`
-	DeepLink        *string         `json:"deep_link,omitempty"`
-	TemplateID      *string         `json:"template_id,omitempty"`
-	ScheduledStart  *time.Time      `json:"scheduled_start,omitempty"`
-	ScheduledEnd    *time.Time      `json:"scheduled_end,omitempty"`
-	Priority        int             `json:"priority"`
-	DisplayOrder    int             `json:"display_order"`
-	Status          string          `json:"status"` // 'draft', 'scheduled', 'active', 'expired', 'archived'
-	PublishedAt     *time.Time      `json:"published_at,omitempty"`
-	SnapshotContent json.RawMessage `json:"snapshot_content,omitempty"`
-	IsPermanent     bool            `json:"is_permanent"`
-	StyleConfig     json.RawMessage `json:"style_config,omitempty"`
-	CreatedBy       *string         `json:"created_by,omitempty"`
-	UpdatedBy       *string         `json:"updated_by,omitempty"`
-	CreatedAt       time.Time       `json:"created_at"`
-	UpdatedAt       time.Time       `json:"updated_at"`
+	ID                string           `json:"id"`
+	RTID              string           `json:"rt_id"`
+	Title             string           `json:"title"`
+	Body              string           `json:"body"`
+	ImageURL          *string          `json:"image_url,omitempty"`
+	DeepLink          *string          `json:"deep_link,omitempty"`
+	LocationLatitude  *float64         `json:"location_latitude,omitempty"`
+	LocationLongitude *float64         `json:"location_longitude,omitempty"`
+	LocationAddress   *string          `json:"location_address,omitempty"`
+	AdditionalLinks   []AdditionalLink `json:"additional_links"`
+	TemplateID        *string          `json:"template_id,omitempty"`
+	ScheduledStart    *time.Time       `json:"scheduled_start,omitempty"`
+	ScheduledEnd      *time.Time       `json:"scheduled_end,omitempty"`
+	Priority          int              `json:"priority"`
+	DisplayOrder      int              `json:"display_order"`
+	Status            string           `json:"status"` // 'draft', 'scheduled', 'active', 'expired', 'archived'
+	PublishedAt       *time.Time       `json:"published_at,omitempty"`
+	SnapshotContent   json.RawMessage  `json:"snapshot_content,omitempty"`
+	IsPermanent       bool             `json:"is_permanent"`
+	StyleConfig       json.RawMessage  `json:"style_config,omitempty"`
+	CreatedBy         *string          `json:"created_by,omitempty"`
+	UpdatedBy         *string          `json:"updated_by,omitempty"`
+	CreatedAt         time.Time        `json:"created_at"`
+	UpdatedAt         time.Time        `json:"updated_at"`
 }
 
 // CreateAnnouncementRequest defines input for creating an announcement.
 type CreateAnnouncementRequest struct {
-	Title          string             `json:"title"`
-	Body           string             `json:"body"`
-	ImageURL       *string            `json:"image_url"`
-	DeepLink       *string            `json:"deep_link"`
-	TemplateID     *string            `json:"template_id"`
-	ScheduledStart *string            `json:"scheduled_start"` // ISO8601
-	ScheduledEnd   *string            `json:"scheduled_end"`   // ISO8601
-	Priority       int                `json:"priority"`
-	DisplayOrder   int                `json:"display_order"`
-	PublishNow     bool               `json:"publish_now"`
-	StyleConfig    *BannerStyleConfig `json:"style_config,omitempty"`
+	Title             string             `json:"title"`
+	Body              string             `json:"body"`
+	ImageURL          *string            `json:"image_url"`
+	DeepLink          *string            `json:"deep_link"`
+	LocationLatitude  *float64           `json:"location_latitude"`
+	LocationLongitude *float64           `json:"location_longitude"`
+	LocationAddress   *string            `json:"location_address"`
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	TemplateID        *string            `json:"template_id"`
+	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
+	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601
+	Priority          int                `json:"priority"`
+	DisplayOrder      int                `json:"display_order"`
+	PublishNow        bool               `json:"publish_now"`
+	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
 }
 
 // UpdateAnnouncementRequest defines input for updating an announcement.
 type UpdateAnnouncementRequest struct {
-	Title          string             `json:"title"`
-	Body           string             `json:"body"`
-	ImageURL       *string            `json:"image_url"`
-	DeepLink       *string            `json:"deep_link"`
-	TemplateID     *string            `json:"template_id"`
-	ScheduledStart *string            `json:"scheduled_start"` // ISO8601
-	ScheduledEnd   *string            `json:"scheduled_end"`   // ISO8601
-	Priority       int                `json:"priority"`
-	DisplayOrder   int                `json:"display_order"`
-	StyleConfig    *BannerStyleConfig `json:"style_config,omitempty"`
+	Title             string             `json:"title"`
+	Body              string             `json:"body"`
+	ImageURL          *string            `json:"image_url"`
+	DeepLink          *string            `json:"deep_link"`
+	LocationLatitude  *float64           `json:"location_latitude"`
+	LocationLongitude *float64           `json:"location_longitude"`
+	LocationAddress   *string            `json:"location_address"`
+	AdditionalLinks   []AdditionalLink   `json:"additional_links"`
+	TemplateID        *string            `json:"template_id"`
+	ScheduledStart    *string            `json:"scheduled_start"` // ISO8601
+	ScheduledEnd      *string            `json:"scheduled_end"`   // ISO8601
+	Priority          int                `json:"priority"`
+	DisplayOrder      int                `json:"display_order"`
+	StyleConfig       *BannerStyleConfig `json:"style_config,omitempty"`
 }
 
 // BannerTemplate represents reusable banner templates.

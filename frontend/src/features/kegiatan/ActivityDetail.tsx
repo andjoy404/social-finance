@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { PageHeader } from '@/components/PageHeader'
 import { Badge } from '@/components/Badge'
 import { CommunityImage } from '@/components/CommunityImage'
+import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
 import {
   CalendarOutlined,
   ClockCircleOutlined,
@@ -244,6 +245,13 @@ export function ActivityDetail() {
               </div>
             </div>
           )}
+
+          <CommunityLocationAndLinksDisplay
+            latitude={activity.location_latitude}
+            longitude={activity.location_longitude}
+            address={activity.location_address}
+            links={activity.additional_links}
+          />
           {activity.archived_at && (
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
               <ClockCircleOutlined style={{ color: 'var(--sf-accent)', marginTop: 2 }} />

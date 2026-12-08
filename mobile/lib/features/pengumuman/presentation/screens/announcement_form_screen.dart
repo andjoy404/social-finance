@@ -13,6 +13,8 @@ import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
 import 'package:social_finance/features/dashboard/presentation/widgets/banner_style_editor.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
+import 'package:social_finance/features/security/data/gps_location_service.dart';
 
 const _allowedDeepLinkPrefixes = [
   '/keuangan',
@@ -27,8 +29,15 @@ const _allowedDeepLinkPrefixes = [
 
 class AnnouncementFormScreen extends ConsumerStatefulWidget {
   final String? announcementId;
+  final CommunityAnnouncement? initialAnnouncement;
+  final GpsLocationService? gpsService;
 
-  const AnnouncementFormScreen({super.key, this.announcementId});
+  const AnnouncementFormScreen({
+    super.key,
+    this.announcementId,
+    this.initialAnnouncement,
+    this.gpsService,
+  });
 
   @override
   ConsumerState<AnnouncementFormScreen> createState() =>
@@ -49,6 +58,10 @@ class _AnnouncementFormScreenState
   BannerStyleConfig? _styleConfig;
   DateTime? _scheduledStart;
   DateTime? _scheduledEnd;
+  double? _locationLatitude;
+  double? _locationLongitude;
+  String? _locationAddress;
+  List<CommunityAdditionalLink> _additionalLinks = const [];
   bool _publishNow = true;
 
   bool _isLoading = false;
@@ -71,6 +84,10 @@ class _AnnouncementFormScreenState
     'title': _titleCtrl.text,
     'body': _bodyCtrl.text,
     'deepLink': _deepLinkCtrl.text,
+    'locationLatitude': _locationLatitude,
+    'locationLongitude': _locationLongitude,
+    'locationAddress': _locationAddress,
+    'additionalLinks': _additionalLinks.map((l) => l.toJson()).toList(),
     'priority': _priorityCtrl.text,
     'displayOrder': _displayOrderCtrl.text,
     'scheduledStart': _scheduledStart,
@@ -96,6 +113,28 @@ class _AnnouncementFormScreenState
       isDirty: () => _isDirty,
       isSaving: () => _isSaving || _isUploadingImage,
     );
+    if (widget.initialAnnouncement != null) {
+      final existing = widget.initialAnnouncement!;
+      _titleCtrl.text = existing.title;
+      _bodyCtrl.text = existing.body;
+      _deepLinkCtrl.text = existing.deepLink ?? '';
+      _locationLatitude = existing.locationLatitude;
+      _locationLongitude = existing.locationLongitude;
+      _locationAddress = existing.locationAddress;
+      _additionalLinks = List<CommunityAdditionalLink>.from(
+        existing.additionalLinks,
+      );
+      _priorityCtrl.text = existing.priority.toString();
+      _displayOrderCtrl.text = existing.displayOrder.toString();
+      _scheduledStart = existing.scheduledStart?.toLocal();
+      _scheduledEnd = existing.scheduledEnd?.toLocal();
+      _imageUrl = existing.imageUrl;
+      _selectedTemplateId = existing.templateId;
+      _styleConfig = existing.styleConfig;
+      _publishNow = false;
+      _initSnapshot();
+      return;
+    }
     if (Platform.environment.containsKey('FLUTTER_TEST')) {
       _initSnapshot();
       return;
@@ -122,6 +161,12 @@ class _AnnouncementFormScreenState
           _titleCtrl.text = existing.title;
           _bodyCtrl.text = existing.body;
           _deepLinkCtrl.text = existing.deepLink ?? '';
+          _locationLatitude = existing.locationLatitude;
+          _locationLongitude = existing.locationLongitude;
+          _locationAddress = existing.locationAddress;
+          _additionalLinks = List<CommunityAdditionalLink>.from(
+            existing.additionalLinks,
+          );
           _priorityCtrl.text = existing.priority.toString();
           _displayOrderCtrl.text = existing.displayOrder.toString();
           _scheduledStart = existing.scheduledStart?.toLocal();
@@ -297,6 +342,12 @@ class _AnnouncementFormScreenState
       }
     }
 
+    final linkCheck = validateCommunityAdditionalLinks(_additionalLinks);
+    if (linkCheck.error != null) {
+      setState(() => _error = linkCheck.error);
+      return;
+    }
+
     setState(() {
       _isSaving = true;
       _error = null;
@@ -306,11 +357,23 @@ class _AnnouncementFormScreenState
         ? _styleConfig?.image?.url ?? _imageUrl
         : null;
 
+    final hasGps = isValidCommunityCoordinate(
+      _locationLatitude,
+      _locationLongitude,
+    );
     final payload = <String, dynamic>{
       'title': title,
       'body': body,
       'image_url': effectiveImageUrl,
       'deep_link': deepLink.isEmpty ? null : deepLink,
+      'location_latitude': hasGps ? _locationLatitude : null,
+      'location_longitude': hasGps ? _locationLongitude : null,
+      'location_address': hasGps &&
+              _locationAddress != null &&
+              _locationAddress!.trim().isNotEmpty
+          ? _locationAddress!.trim()
+          : null,
+      'additional_links': linkCheck.links.map((l) => l.toJson()).toList(),
       'template_id': _selectedTemplateId,
       'scheduled_start': _scheduledStart?.toUtc().toIso8601String(),
       'scheduled_end': _scheduledEnd?.toUtc().toIso8601String(),
@@ -470,11 +533,31 @@ class _AnnouncementFormScreenState
                   textInputAction: TextInputAction.next,
                 ),
                 const SizedBox(height: AppSpacing.base),
-                TextField(
+                ExpandableDescriptionField(
                   controller: _bodyCtrl,
-                  decoration: decoration('Isi Pengumuman *'),
-                  minLines: 4,
-                  maxLines: 8,
+                  label: 'Isi Pengumuman *',
+                  hintText: 'Tuliskan pesan lengkap pengumuman untuk warga...',
+                ),
+                const SizedBox(height: AppSpacing.base),
+                CommunityGpsLocationPicker(
+                  latitude: _locationLatitude,
+                  longitude: _locationLongitude,
+                  address: _locationAddress,
+                  gpsService: widget.gpsService,
+                  onChanged: (lat, lng, addr) {
+                    setState(() {
+                      _locationLatitude = lat;
+                      _locationLongitude = lng;
+                      _locationAddress = addr;
+                    });
+                  },
+                ),
+                const SizedBox(height: AppSpacing.base),
+                CommunityAdditionalLinksEditor(
+                  links: _additionalLinks,
+                  onChanged: (next) {
+                    setState(() => _additionalLinks = next);
+                  },
                 ),
                 const SizedBox(height: AppSpacing.base),
                 TextField(

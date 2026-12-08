@@ -1,12 +1,20 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   CommunityActivity,
+  CommunityAdditionalLink,
   BannerStyleConfig,
   apiCreateActivity,
   apiUpdateActivity,
   getSessionPair,
 } from '@/app/api'
 import { BannerStyleEditor, computeNeonGradient } from '@/components/BannerStyleEditor'
+import {
+  AdditionalLinksEditor,
+  ExpandableDescriptionField,
+  GpsLocationPickerField,
+  type GpsLocationValue,
+  validateAdditionalLinks,
+} from '@/components/CommunityFormExtras'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 
 interface ActivityModalProps {
@@ -39,6 +47,15 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
     activity?.ends_at ? new Date(activity.ends_at).toISOString().slice(0, 16) : ''
   )
   const [location, setLocation] = useState(activity?.location || '')
+  const [gpsLocation, setGpsLocation] = useState<GpsLocationValue>({
+    latitude: activity?.location_latitude ?? null,
+    longitude: activity?.location_longitude ?? null,
+    address: activity?.location_address ?? null,
+  })
+  const [additionalLinks, setAdditionalLinks] = useState<CommunityAdditionalLink[]>(
+    activity?.additional_links ? activity.additional_links.map((l) => ({ ...l })) : [],
+  )
+  const [descExpanded, setDescExpanded] = useState(false)
   const [organizer, setOrganizer] = useState(activity?.organizer || '')
   const [styleConfig, setStyleConfig] = useState<BannerStyleConfig | null>(initialStyleConfig)
   const [showOnBanner, setShowOnBanner] = useState(activity?.show_on_banner ?? true)
@@ -52,6 +69,12 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
     startsAt: activity?.starts_at ? new Date(activity.starts_at).toISOString().slice(0, 16) : '',
     endsAt: activity?.ends_at ? new Date(activity.ends_at).toISOString().slice(0, 16) : '',
     location: activity?.location || '',
+    gpsLocation: {
+      latitude: activity?.location_latitude ?? null,
+      longitude: activity?.location_longitude ?? null,
+      address: activity?.location_address ?? null,
+    },
+    additionalLinks: activity?.additional_links ? activity.additional_links.map((l) => ({ ...l })) : [],
     organizer: activity?.organizer || '',
     showOnBanner: activity?.show_on_banner ?? true,
     publishNow: activity?.publication_status === 'published',
@@ -65,6 +88,8 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       startsAt,
       endsAt,
       location,
+      gpsLocation,
+      additionalLinks,
       organizer,
       showOnBanner,
       publishNow,
@@ -101,6 +126,12 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
       return
     }
 
+    const { normalized: validLinks, error: linksError } = validateAdditionalLinks(additionalLinks)
+    if (linksError) {
+      setError(linksError)
+      return
+    }
+
     const session = getSessionPair()
     if (!session?.accessToken) return
 
@@ -113,6 +144,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
           ? styleConfig.image.url
           : null
 
+      const hasGps = gpsLocation.latitude != null && gpsLocation.longitude != null
       const payload: any = {
         title: title.trim(),
         description: description.trim() || null,
@@ -120,6 +152,10 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
         starts_at: new Date(startsAt).toISOString(),
         ends_at: endsAt ? new Date(endsAt).toISOString() : null,
         location: location.trim() || null,
+        location_latitude: hasGps ? gpsLocation.latitude : null,
+        location_longitude: hasGps ? gpsLocation.longitude : null,
+        location_address: hasGps && gpsLocation.address?.trim() ? gpsLocation.address.trim() : null,
+        additional_links: validLinks,
         organizer: organizer.trim() || null,
         show_on_banner: showOnBanner,
         style_config: styleConfig,
@@ -160,7 +196,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
         className="sf-card"
         style={{
           width: '100%',
-          maxWidth: 540,
+          maxWidth: descExpanded ? 740 : 540,
           maxHeight: '90vh',
           overflowY: 'auto',
           padding: 24,
@@ -170,6 +206,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
           color: 'var(--sf-text)',
           border: '1px solid var(--sf-border)',
           boxShadow: 'var(--sf-shadow-md)',
+          transition: 'max-width 0.18s ease',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
@@ -226,27 +263,15 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
             />
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              Deskripsi
-            </label>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              rows={3}
-              placeholder="Jelaskan detail kegiatan..."
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 8,
-                border: '1px solid var(--sf-border)',
-                background: 'var(--sf-bg)',
-                color: 'var(--sf-text)',
-                boxSizing: 'border-box',
-                resize: 'vertical',
-              }}
-            />
-          </div>
+          <ExpandableDescriptionField
+            id="activity-description"
+            label="Deskripsi"
+            value={description}
+            onChange={setDescription}
+            placeholder="Jelaskan detail kegiatan..."
+            expanded={descExpanded}
+            onToggleExpand={() => setDescExpanded((v) => !v)}
+          />
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
@@ -336,6 +361,10 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
               />
             </div>
           </div>
+
+          <GpsLocationPickerField value={gpsLocation} onChange={setGpsLocation} />
+
+          <AdditionalLinksEditor links={additionalLinks} onChange={setAdditionalLinks} />
 
           {/* Banner & Poster Style Editor */}
           <BannerStyleEditor

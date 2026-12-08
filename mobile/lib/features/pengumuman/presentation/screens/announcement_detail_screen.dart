@@ -14,6 +14,7 @@ import 'package:social_finance/core/utils/permissions.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 
 import 'announcement_ui.dart';
 
@@ -440,6 +441,19 @@ class _AnnouncementDetailScreenState
                             ),
                           ),
                       ],
+                    ),
+                  ],
+                  if (isValidCommunityCoordinate(
+                        a.locationLatitude,
+                        a.locationLongitude,
+                      ) ||
+                      a.additionalLinks.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.base),
+                    CommunityLocationAndLinksDisplay(
+                      latitude: a.locationLatitude,
+                      longitude: a.locationLongitude,
+                      address: a.locationAddress,
+                      links: a.additionalLinks,
                     ),
                   ],
                   if (a.deepLink != null &&

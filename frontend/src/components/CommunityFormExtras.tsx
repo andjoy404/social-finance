@@ -1,0 +1,624 @@
+import { useState } from 'react'
+import {
+  AimOutlined,
+  CheckCircleOutlined,
+  CompressOutlined,
+  DeleteOutlined,
+  EnvironmentOutlined,
+  ExclamationCircleOutlined,
+  ExpandAltOutlined,
+  LinkOutlined,
+  LoadingOutlined,
+  PlusOutlined,
+} from '@ant-design/icons'
+import type { CommunityAdditionalLink } from '@/app/api'
+
+function isValidCoordinate(lat: number, lon: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  )
+}
+
+export interface GpsLocationValue {
+  latitude: number | null
+  longitude: number | null
+  address: string | null
+}
+
+export function buildGoogleMapsCoordinateUrl(latitude: number, longitude: number): string {
+  return `https://www.google.com/maps/search/?api=1&query=${latitude.toFixed(6)},${longitude.toFixed(6)}`
+}
+
+export function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.host)
+  } catch {
+    return false
+  }
+}
+
+export function validateAdditionalLinks(links: CommunityAdditionalLink[]): {
+  normalized: CommunityAdditionalLink[]
+  error: string | null
+} {
+  const normalized: CommunityAdditionalLink[] = []
+  for (let i = 0; i < links.length; i++) {
+    const title = (links[i].title || '').trim()
+    const url = (links[i].url || '').trim()
+    if (!title && !url) continue
+    if (!title) {
+      return {
+        normalized: [],
+        error: `Judul Link #${i + 1} wajib diisi apabila URL diisi.`,
+      }
+    }
+    if (!url) {
+      return {
+        normalized: [],
+        error: `URL Link #${i + 1} wajib diisi apabila judul diisi.`,
+      }
+    }
+    if (!isSafeHttpUrl(url)) {
+      return {
+        normalized: [],
+        error: `URL Link #${i + 1} harus berupa tautan http:// atau https:// yang valid.`,
+      }
+    }
+    normalized.push({ title, url })
+  }
+  return { normalized, error: null }
+}
+
+interface ExpandableDescriptionFieldProps {
+  id?: string
+  label: string
+  required?: boolean
+  value: string
+  onChange: (value: string) => void
+  placeholder?: string
+  expanded: boolean
+  onToggleExpand: () => void
+}
+
+export function ExpandableDescriptionField({
+  id,
+  label,
+  required,
+  value,
+  onChange,
+  placeholder,
+  expanded,
+  onToggleExpand,
+}: ExpandableDescriptionFieldProps) {
+  return (
+    <div>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 8,
+          marginBottom: 6,
+          flexWrap: 'wrap',
+        }}
+      >
+        <label htmlFor={id} style={{ fontSize: 13, fontWeight: 600 }}>
+          {label} {required && <span style={{ color: 'var(--sf-danger)' }}>*</span>}
+        </label>
+        <button
+          type="button"
+          onClick={onToggleExpand}
+          aria-expanded={expanded}
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            padding: '4px 10px',
+            borderRadius: 6,
+            border: '1px solid var(--sf-border)',
+            background: 'var(--sf-bg)',
+            color: 'var(--sf-accent)',
+            fontSize: 12,
+            fontWeight: 600,
+            cursor: 'pointer',
+          }}
+        >
+          {expanded ? <CompressOutlined /> : <ExpandAltOutlined />}
+          <span>{expanded ? 'Ukuran Normal' : 'Perbesar Editor'}</span>
+        </button>
+      </div>
+      <textarea
+        id={id}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        rows={expanded ? 14 : 6}
+        placeholder={placeholder}
+        required={required}
+        style={{
+          width: '100%',
+          minHeight: expanded ? 300 : 136,
+          maxHeight: expanded ? '55vh' : '32vh',
+          padding: '10px 12px',
+          borderRadius: 8,
+          border: '1px solid var(--sf-border)',
+          background: 'var(--sf-bg)',
+          color: 'var(--sf-text)',
+          boxSizing: 'border-box',
+          resize: 'vertical',
+          lineHeight: 1.6,
+          fontFamily: 'inherit',
+          overflowY: 'auto',
+        }}
+      />
+    </div>
+  )
+}
+
+interface GpsLocationPickerFieldProps {
+  value: GpsLocationValue
+  onChange: (next: GpsLocationValue) => void
+}
+
+export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFieldProps) {
+  const [loading, setLoading] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+
+  const hasCoordinates =
+    value.latitude != null &&
+    value.longitude != null &&
+    isValidCoordinate(value.latitude, value.longitude)
+
+  const handleCaptureGps = () => {
+    setErrorMsg(null)
+    setStatusMsg(null)
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setErrorMsg('Browser atau perangkat ini tidak mendukung pengambilan lokasi GPS.')
+      return
+    }
+
+    setLoading(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6))
+        const lng = Number(pos.coords.longitude.toFixed(6))
+        if (!isValidCoordinate(lat, lng)) {
+          setLoading(false)
+          setErrorMsg('Koordinat GPS yang diperoleh tidak valid. Silakan coba lagi.')
+          return
+        }
+        onChange({
+          latitude: lat,
+          longitude: lng,
+          address: value.address,
+        })
+        setStatusMsg('Lokasi GPS berhasil diperoleh.')
+        setLoading(false)
+      },
+      (err) => {
+        setLoading(false)
+        if (err.code === 1) {
+          setErrorMsg(
+            'Izin lokasi ditolak. Aktifkan izin lokasi untuk situs ini di pengaturan browser lalu coba lagi.',
+          )
+        } else if (err.code === 2) {
+          setErrorMsg(
+            'Lokasi tidak tersedia. Pastikan layanan GPS perangkat aktif dan coba lagi.',
+          )
+        } else if (err.code === 3) {
+          setErrorMsg(
+            'Waktu pengambilan lokasi habis. Pastikan sinyal GPS baik lalu coba lagi.',
+          )
+        } else {
+          setErrorMsg('Gagal mengambil lokasi GPS. Silakan coba lagi.')
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 15000,
+        maximumAge: 0,
+      },
+    )
+  }
+
+  const handleClear = () => {
+    setErrorMsg(null)
+    setStatusMsg(null)
+    onChange({ latitude: null, longitude: null, address: null })
+  }
+
+  return (
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 10,
+        border: '1px solid var(--sf-border)',
+        background: 'var(--sf-bg)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+          <EnvironmentOutlined style={{ color: 'var(--sf-accent)' }} />
+          <span>Titik Lokasi GPS (Opsional)</span>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="sf-btn sf-btn-outline"
+            onClick={handleCaptureGps}
+            disabled={loading}
+            style={{ fontSize: 12, padding: '6px 10px' }}
+          >
+            {loading ? <LoadingOutlined /> : <AimOutlined />}
+            <span>{loading ? 'Mengambil Lokasi...' : hasCoordinates ? 'Ambil Ulang Lokasi' : 'Ambil Lokasi Saat Ini'}</span>
+          </button>
+          {hasCoordinates && (
+            <button
+              type="button"
+              className="sf-btn sf-btn-outline"
+              onClick={handleClear}
+              disabled={loading}
+              style={{ fontSize: 12, padding: '6px 10px', color: 'var(--sf-danger)' }}
+            >
+              <DeleteOutlined />
+              <span>Hapus Lokasi</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {statusMsg && hasCoordinates && (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 12,
+            color: 'var(--sf-success, #16a34a)',
+            fontWeight: 500,
+          }}
+        >
+          <CheckCircleOutlined />
+          <span>{statusMsg}</span>
+        </div>
+      )}
+
+      {errorMsg && (
+        <div
+          role="alert"
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            gap: 6,
+            padding: '8px 10px',
+            borderRadius: 8,
+            background: 'rgba(235, 94, 40, 0.1)',
+            border: '1px solid rgba(235, 94, 40, 0.3)',
+            color: 'var(--sf-danger)',
+            fontSize: 12,
+          }}
+        >
+          <ExclamationCircleOutlined style={{ marginTop: 2 }} />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {hasCoordinates && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div
+            style={{
+              display: 'grid',
+              gridTemplateColumns: '1fr 1fr',
+              gap: 8,
+              fontSize: 12,
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: 'var(--sf-surface)',
+              border: '1px solid var(--sf-border)',
+            }}
+          >
+            <div>
+              <div style={{ color: 'var(--sf-text-muted)' }}>Latitude</div>
+              <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{value.latitude!.toFixed(6)}</div>
+            </div>
+            <div>
+              <div style={{ color: 'var(--sf-text-muted)' }}>Longitude</div>
+              <div style={{ fontWeight: 600, fontFamily: 'monospace' }}>{value.longitude!.toFixed(6)}</div>
+            </div>
+          </div>
+
+          <input
+            type="text"
+            value={value.address || ''}
+            onChange={(e) =>
+              onChange({
+                latitude: value.latitude,
+                longitude: value.longitude,
+                address: e.target.value,
+              })
+            }
+            placeholder="Label / alamat singkat lokasi (opsional)"
+            style={{
+              width: '100%',
+              padding: '8px 10px',
+              borderRadius: 8,
+              border: '1px solid var(--sf-border)',
+              background: 'var(--sf-surface)',
+              color: 'var(--sf-text)',
+              fontSize: 12,
+              boxSizing: 'border-box',
+            }}
+          />
+
+          <div>
+            <a
+              href={buildGoogleMapsCoordinateUrl(value.latitude!, value.longitude!)}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ fontSize: 12, color: 'var(--sf-accent)', fontWeight: 600, textDecoration: 'none' }}
+            >
+              <EnvironmentOutlined /> Lihat koordinat di Google Maps
+            </a>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface AdditionalLinksEditorProps {
+  links: CommunityAdditionalLink[]
+  onChange: (next: CommunityAdditionalLink[]) => void
+}
+
+export function AdditionalLinksEditor({ links, onChange }: AdditionalLinksEditorProps) {
+  const handleAdd = () => {
+    onChange([...links, { title: '', url: '' }])
+  }
+
+  const handleUpdate = (index: number, field: 'title' | 'url', val: string) => {
+    const next = links.map((item, idx) => (idx === index ? { ...item, [field]: val } : item))
+    onChange(next)
+  }
+
+  const handleRemove = (index: number) => {
+    onChange(links.filter((_, idx) => idx !== index))
+  }
+
+  return (
+    <div
+      style={{
+        padding: 14,
+        borderRadius: 10,
+        border: '1px solid var(--sf-border)',
+        background: 'var(--sf-bg)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 10,
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+          <LinkOutlined style={{ color: 'var(--sf-accent)' }} />
+          <span>Link Tambahan (Opsional)</span>
+        </div>
+        <button
+          type="button"
+          className="sf-btn sf-btn-outline"
+          onClick={handleAdd}
+          style={{ fontSize: 12, padding: '6px 10px' }}
+        >
+          <PlusOutlined />
+          <span>Tambah Link</span>
+        </button>
+      </div>
+
+      {links.length === 0 ? (
+        <div style={{ fontSize: 12, color: 'var(--sf-text-muted)' }}>
+          Belum ada link tambahan. Anda dapat menambahkan tautan pendaftaran, panduan, atau informasi lain.
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {links.map((item, idx) => (
+            <div
+              key={idx}
+              style={{
+                padding: 10,
+                borderRadius: 8,
+                background: 'var(--sf-surface)',
+                border: '1px solid var(--sf-border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--sf-text-muted)' }}>
+                  Link #{idx + 1}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRemove(idx)}
+                  aria-label={`Hapus Link ${idx + 1}`}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--sf-danger)',
+                    cursor: 'pointer',
+                    fontSize: 12,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                  }}
+                >
+                  <DeleteOutlined />
+                  <span>Hapus</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={item.title}
+                onChange={(e) => handleUpdate(idx, 'title', e.target.value)}
+                placeholder="Judul Link (contoh: Pendaftaran Peserta)"
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--sf-border)',
+                  background: 'var(--sf-bg)',
+                  color: 'var(--sf-text)',
+                  fontSize: 13,
+                  boxSizing: 'border-box',
+                }}
+              />
+              <input
+                type="url"
+                value={item.url}
+                onChange={(e) => handleUpdate(idx, 'url', e.target.value)}
+                placeholder="https://example.com/..."
+                style={{
+                  width: '100%',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--sf-border)',
+                  background: 'var(--sf-bg)',
+                  color: 'var(--sf-text)',
+                  fontSize: 13,
+                  boxSizing: 'border-box',
+                }}
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface CommunityLocationAndLinksDisplayProps {
+  latitude?: number | null
+  longitude?: number | null
+  address?: string | null
+  links?: CommunityAdditionalLink[] | null
+}
+
+export function CommunityLocationAndLinksDisplay({
+  latitude,
+  longitude,
+  address,
+  links,
+}: CommunityLocationAndLinksDisplayProps) {
+  const hasGps =
+    latitude != null && longitude != null && isValidCoordinate(latitude, longitude)
+  const validLinks = (links ?? []).filter(
+    (l) => l && l.title?.trim() && isSafeHttpUrl(l.url || ''),
+  )
+
+  if (!hasGps && validLinks.length === 0) return null
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {hasGps && (
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            border: '1px solid var(--sf-border)',
+            background: 'var(--sf-bg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+            <EnvironmentOutlined style={{ color: 'var(--sf-accent)' }} />
+            <span>Lokasi GPS</span>
+          </div>
+          {address && (
+            <div style={{ fontSize: 13, color: 'var(--sf-text)' }}>{address}</div>
+          )}
+          <div style={{ fontSize: 12, color: 'var(--sf-text-muted)', fontFamily: 'monospace' }}>
+            {latitude!.toFixed(6)}, {longitude!.toFixed(6)}
+          </div>
+          <div>
+            <a
+              href={buildGoogleMapsCoordinateUrl(latitude!, longitude!)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="sf-btn sf-btn-outline"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                fontSize: 12,
+                padding: '6px 10px',
+                textDecoration: 'none',
+              }}
+            >
+              <EnvironmentOutlined />
+              <span>Buka di Google Maps</span>
+            </a>
+          </div>
+        </div>
+      )}
+
+      {validLinks.length > 0 && (
+        <div
+          style={{
+            padding: 12,
+            borderRadius: 10,
+            border: '1px solid var(--sf-border)',
+            background: 'var(--sf-bg)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600 }}>
+            <LinkOutlined style={{ color: 'var(--sf-accent)' }} />
+            <span>Link Tambahan</span>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {validLinks.map((link, idx) => (
+              <a
+                key={`${link.url}-${idx}`}
+                href={link.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  border: '1px solid var(--sf-border)',
+                  background: 'var(--sf-surface)',
+                  color: 'var(--sf-accent)',
+                  fontSize: 13,
+                  fontWeight: 600,
+                  textDecoration: 'none',
+                  wordBreak: 'break-word',
+                }}
+              >
+                <LinkOutlined />
+                <span>{link.title}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

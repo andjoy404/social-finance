@@ -12,6 +12,7 @@ import 'package:social_finance/core/widgets/community_image.dart';
 import 'package:social_finance/core/widgets/menu_app_bar_title.dart';
 import 'package:social_finance/features/dashboard/data/community_repository.dart';
 import 'package:social_finance/features/dashboard/data/models/community_models.dart';
+import 'package:social_finance/features/dashboard/presentation/widgets/community_form_extras.dart';
 
 class KegiatanDetailScreen extends ConsumerStatefulWidget {
   final String activityId;
@@ -327,6 +328,19 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                     'Diaripkan pada',
                     _formatDateTime(a.archivedAt!),
                   ),
+                if (isValidCommunityCoordinate(
+                      a.locationLatitude,
+                      a.locationLongitude,
+                    ) ||
+                    a.additionalLinks.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.base),
+                  CommunityLocationAndLinksDisplay(
+                    latitude: a.locationLatitude,
+                    longitude: a.locationLongitude,
+                    address: a.locationAddress,
+                    links: a.additionalLinks,
+                  ),
+                ],
               ],
             ),
       ),

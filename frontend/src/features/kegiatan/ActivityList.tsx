@@ -33,6 +33,7 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { CommunityImage } from '@/components/CommunityImage'
+import { CommunityLocationAndLinksDisplay } from '@/components/CommunityFormExtras'
 import { ActivityModal } from './ActivityModal'
 
 function formatDateId(date: Date): string {
@@ -573,6 +574,15 @@ export function ActivityList() {
                 </p>
               </div>
             )}
+
+            <div style={{ marginBottom: 16 }}>
+              <CommunityLocationAndLinksDisplay
+                latitude={viewingActivity.location_latitude}
+                longitude={viewingActivity.location_longitude}
+                address={viewingActivity.location_address}
+                links={viewingActivity.additional_links}
+              />
+            </div>
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--sf-border)' }}>
               <button

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import {
   CommunityAnnouncement,
+  CommunityAdditionalLink,
   BannerTemplate,
   BannerStyleConfig,
   apiCreateAnnouncement,
@@ -8,6 +9,13 @@ import {
   getSessionPair,
 } from '@/app/api'
 import { BannerStyleEditor, computeNeonGradient } from '@/components/BannerStyleEditor'
+import {
+  AdditionalLinksEditor,
+  ExpandableDescriptionField,
+  GpsLocationPickerField,
+  type GpsLocationValue,
+  validateAdditionalLinks,
+} from '@/components/CommunityFormExtras'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 
 interface AnnouncementModalProps {
@@ -50,6 +58,15 @@ export function AnnouncementModal({
   )
   const [styleConfig, setStyleConfig] = useState<BannerStyleConfig | null>(initialStyleConfig)
   const [deepLink, setDeepLink] = useState(announcement?.deep_link || '')
+  const [gpsLocation, setGpsLocation] = useState<GpsLocationValue>({
+    latitude: announcement?.location_latitude ?? null,
+    longitude: announcement?.location_longitude ?? null,
+    address: announcement?.location_address ?? null,
+  })
+  const [additionalLinks, setAdditionalLinks] = useState<CommunityAdditionalLink[]>(
+    announcement?.additional_links ? announcement.additional_links.map((l) => ({ ...l })) : [],
+  )
+  const [bodyExpanded, setBodyExpanded] = useState(false)
   const [priority, setPriority] = useState(announcement?.priority ?? initialTemplate?.default_priority ?? 10)
   const [displayOrder, setDisplayOrder] = useState(announcement?.display_order ?? 0)
   const [scheduledStart, setScheduledStart] = useState(
@@ -67,6 +84,12 @@ export function AnnouncementModal({
     title: announcement?.title || initialTemplate?.title_template || '',
     body: announcement?.body || initialTemplate?.body_template || '',
     deepLink: announcement?.deep_link || '',
+    gpsLocation: {
+      latitude: announcement?.location_latitude ?? null,
+      longitude: announcement?.location_longitude ?? null,
+      address: announcement?.location_address ?? null,
+    },
+    additionalLinks: announcement?.additional_links ? announcement.additional_links.map((l) => ({ ...l })) : [],
     priority: announcement?.priority ?? initialTemplate?.default_priority ?? 10,
     displayOrder: announcement?.display_order ?? 0,
     scheduledStart: announcement?.scheduled_start ? new Date(announcement.scheduled_start).toISOString().slice(0, 16) : '',
@@ -81,6 +104,8 @@ export function AnnouncementModal({
       title,
       body,
       deepLink,
+      gpsLocation,
+      additionalLinks,
       priority,
       displayOrder,
       scheduledStart,
@@ -156,6 +181,12 @@ export function AnnouncementModal({
       }
     }
 
+    const { normalized: validLinks, error: linksError } = validateAdditionalLinks(additionalLinks)
+    if (linksError) {
+      setError(linksError)
+      return
+    }
+
     const session = getSessionPair()
     if (!session?.accessToken) return
 
@@ -168,11 +199,16 @@ export function AnnouncementModal({
           ? styleConfig.image.url
           : null
 
+      const hasGps = gpsLocation.latitude != null && gpsLocation.longitude != null
       const payload: any = {
         title: title.trim(),
         body: body.trim(),
         image_url: finalImage,
         deep_link: deepLink.trim() || null,
+        location_latitude: hasGps ? gpsLocation.latitude : null,
+        location_longitude: hasGps ? gpsLocation.longitude : null,
+        location_address: hasGps && gpsLocation.address?.trim() ? gpsLocation.address.trim() : null,
+        additional_links: validLinks,
         template_id: selectedTemplateId || null,
         scheduled_start: scheduledStart ? new Date(scheduledStart).toISOString() : null,
         scheduled_end: scheduledEnd ? new Date(scheduledEnd).toISOString() : null,
@@ -216,7 +252,7 @@ export function AnnouncementModal({
         className="sf-card"
         style={{
           width: '100%',
-          maxWidth: 580,
+          maxWidth: bodyExpanded ? 760 : 580,
           maxHeight: '90vh',
           overflowY: 'auto',
           padding: 24,
@@ -226,6 +262,7 @@ export function AnnouncementModal({
           color: 'var(--sf-text)',
           border: '1px solid var(--sf-border)',
           boxShadow: 'var(--sf-shadow-md)',
+          transition: 'max-width 0.18s ease',
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
@@ -309,28 +346,20 @@ export function AnnouncementModal({
             />
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-              Isi Pengumuman <span style={{ color: 'var(--sf-danger)' }}>*</span>
-            </label>
-            <textarea
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              rows={4}
-              placeholder="Tuliskan pesan lengkap pengumuman untuk warga..."
-              required
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: 8,
-                border: '1px solid var(--sf-border)',
-                background: 'var(--sf-bg)',
-                color: 'var(--sf-text)',
-                boxSizing: 'border-box',
-                resize: 'vertical',
-              }}
-            />
-          </div>
+          <ExpandableDescriptionField
+            id="announcement-body"
+            label="Isi Pengumuman"
+            required
+            value={body}
+            onChange={setBody}
+            placeholder="Tuliskan pesan lengkap pengumuman untuk warga..."
+            expanded={bodyExpanded}
+            onToggleExpand={() => setBodyExpanded((v) => !v)}
+          />
+
+          <GpsLocationPickerField value={gpsLocation} onChange={setGpsLocation} />
+
+          <AdditionalLinksEditor links={additionalLinks} onChange={setAdditionalLinks} />
 
           {/* Deep link input with suggestions */}
           <div>
