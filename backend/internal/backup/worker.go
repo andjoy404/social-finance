@@ -74,9 +74,24 @@ func (w *Worker) clearHeartbeat() {
 	}
 }
 
-// Run starts startup crash recovery and enters the main polling/scheduling loop
-// until ctx is cancelled (SIGINT/SIGTERM graceful shutdown).
+// Run verifies PostgreSQL schema readiness (fail-closed), then starts startup crash
+// recovery and enters the main polling/scheduling loop until ctx is cancelled.
 func (w *Worker) Run(ctx context.Context) error {
+	report, err := VerifySchemaReadiness(ctx, w.repo.DB())
+	if err != nil {
+		slog.Error("backup-worker schema readiness check failed; refusing to start reconciliation or polling",
+			"error", err,
+		)
+		return err
+	}
+	slog.Info("backup-worker schema readiness verified",
+		"database", report.Database,
+		"schema", report.CurrentSchema,
+		"search_path", report.SearchPath,
+		"migration_version", report.MigrationVersion,
+		"required_tables", len(RequiredBackupWorkerTables),
+	)
+
 	slog.Info("backup-worker starting startup reconciliation")
 	if err := w.archiveWorker.ReconcileOnStartup(ctx); err != nil {
 		slog.Warn("archive worker startup reconciliation error", "error", err)

@@ -68,50 +68,62 @@ CREATE INDEX IF NOT EXISTS idx_historical_explorer_objects_snapshot_mod
     ON historical_explorer_objects (snapshot_id, module, original_key);
 
 -- 3. Additive archive metadata on tenant_backups & system_backups (historical domain only).
-ALTER TABLE tenant_backups
-    ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NULL,
-    ADD COLUMN IF NOT EXISTS archive_bucket TEXT NULL,
-    ADD COLUMN IF NOT EXISTS archive_prefix TEXT NULL,
-    ADD COLUMN IF NOT EXISTS archive_requested_at TIMESTAMPTZ NULL,
-    ADD COLUMN IF NOT EXISTS archive_requested_by UUID NULL;
+-- Guarded with to_regclass() so databases upgrading from v106 (where 097-103 were added
+-- retroactively) proceed cleanly to migration 108_reconcile_backup_and_explorer_schema.
+DO $$
+BEGIN
+    IF to_regclass('public.tenant_backups') IS NOT NULL THEN
+        ALTER TABLE tenant_backups
+            ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NULL,
+            ADD COLUMN IF NOT EXISTS archive_bucket TEXT NULL,
+            ADD COLUMN IF NOT EXISTS archive_prefix TEXT NULL,
+            ADD COLUMN IF NOT EXISTS archive_requested_at TIMESTAMPTZ NULL,
+            ADD COLUMN IF NOT EXISTS archive_requested_by UUID NULL;
+    END IF;
 
-ALTER TABLE system_backups
-    ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NULL,
-    ADD COLUMN IF NOT EXISTS archive_bucket TEXT NULL,
-    ADD COLUMN IF NOT EXISTS archive_prefix TEXT NULL;
+    IF to_regclass('public.system_backups') IS NOT NULL THEN
+        ALTER TABLE system_backups
+            ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ NULL,
+            ADD COLUMN IF NOT EXISTS archive_bucket TEXT NULL,
+            ADD COLUMN IF NOT EXISTS archive_prefix TEXT NULL;
+    END IF;
 
--- 4. Expand tenant_restore_journals phase/status constraints additively for non-destructive indexing.
-ALTER TABLE tenant_restore_journals
-    DROP CONSTRAINT IF EXISTS tenant_restore_journals_phase_check;
+    IF to_regclass('public.tenant_restore_journals') IS NOT NULL THEN
+        ALTER TABLE tenant_restore_journals
+            DROP CONSTRAINT IF EXISTS tenant_restore_journals_phase_check;
 
-ALTER TABLE tenant_restore_journals
-    ADD CONSTRAINT tenant_restore_journals_phase_check
-    CHECK (phase IN (
-        'pending', 'queued', 'validating', 'staging', 'indexing',
-        'db_committing', 'objects_restoring', 'verifying',
-        'ready', 'completed', 'failed', 'cancelled', 'rolled_back', 'needs_recovery'
-    ));
+        ALTER TABLE tenant_restore_journals
+            ADD CONSTRAINT tenant_restore_journals_phase_check
+            CHECK (phase IN (
+                'pending', 'queued', 'validating', 'staging', 'indexing',
+                'db_committing', 'objects_restoring', 'verifying',
+                'ready', 'completed', 'failed', 'cancelled', 'rolled_back', 'needs_recovery'
+            ));
 
-ALTER TABLE tenant_restore_journals
-    DROP CONSTRAINT IF EXISTS tenant_restore_journals_status_check;
+        ALTER TABLE tenant_restore_journals
+            DROP CONSTRAINT IF EXISTS tenant_restore_journals_status_check;
 
-ALTER TABLE tenant_restore_journals
-    ADD CONSTRAINT tenant_restore_journals_status_check
-    CHECK (status IN (
-        'pending', 'queued', 'running', 'validating', 'indexing',
-        'ready', 'completed', 'failed', 'cancelled', 'rolled_back', 'needs_recovery'
-    ));
+        ALTER TABLE tenant_restore_journals
+            ADD CONSTRAINT tenant_restore_journals_status_check
+            CHECK (status IN (
+                'pending', 'queued', 'running', 'validating', 'indexing',
+                'ready', 'completed', 'failed', 'cancelled', 'rolled_back', 'needs_recovery'
+            ));
+    END IF;
 
--- 5. Expand backup_activity_logs category constraint additively for explorer & historical restore events.
-ALTER TABLE backup_activity_logs
-    DROP CONSTRAINT IF EXISTS backup_activity_logs_category_check;
+    IF to_regclass('public.backup_activity_logs') IS NOT NULL THEN
+        ALTER TABLE backup_activity_logs
+            DROP CONSTRAINT IF EXISTS backup_activity_logs_category_check;
 
-ALTER TABLE backup_activity_logs
-    ADD CONSTRAINT backup_activity_logs_category_check
-    CHECK (category IN (
-        'retention', 'archive', 'restore',
-        'system_backup', 'system_import', 'system_recovery',
-        'tenant_backup', 'tenant_restore',
-        'historical_restore', 'explorer',
-        'image_optimization', 'settings'
-    ));
+        ALTER TABLE backup_activity_logs
+            ADD CONSTRAINT backup_activity_logs_category_check
+            CHECK (category IN (
+                'retention', 'archive', 'restore',
+                'system_backup', 'system_import', 'system_recovery',
+                'tenant_backup', 'tenant_restore',
+                'historical_restore', 'explorer',
+                'image_optimization', 'settings'
+            ));
+    END IF;
+END
+$$;

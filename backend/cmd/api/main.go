@@ -1787,6 +1787,13 @@ func runBackupWorker() error {
 	}
 	defer pool.Close()
 
+	// Fail closed BEFORE initializing object storage or starting reconciliation/polling
+	// if PostgreSQL migrations are pending, dirty, or required backup tables are missing.
+	if _, err := backup.VerifySchemaReadiness(ctx, pool.Raw()); err != nil {
+		slog.Error("backup-worker startup aborted: PostgreSQL schema is not ready", "error", err)
+		return err
+	}
+
 	s3Storage, err := storage.NewS3Storage(storage.S3Config{
 		Endpoint:          cfg.RustFSEndpoint,
 		AccessKeyID:       cfg.RustFSAccessKey,

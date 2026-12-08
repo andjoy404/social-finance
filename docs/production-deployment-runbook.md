@@ -15,6 +15,7 @@ Before starting any deployment window:
    - `backend/Dockerfile`, `backend/Dockerfile.worker`, `backend/Dockerfile.migrate`
    - `frontend/Dockerfile`
    - `backend/migrations/107_historical_backup_explorer.up.sql`
+   - `backend/migrations/108_reconcile_backup_and_explorer_schema.up.sql`
 3. Confirm sufficient disk headroom on PostgreSQL host volume (`postgres_data`), RustFS volume (`rustfs_data`), and off-host backup destination (>= 2x current DB + storage footprint).
 4. Record currently running container image tags for immediate rollback if needed:
    ```bash
@@ -99,24 +100,45 @@ Verify both identities enforce strict boundaries (must fail with `403 AccessDeni
 
 ---
 
-## 8. Migration 107 & Migration Order
+## 8. Migration 107–108 & Migration Order
 
-Migrations execute sequentially (`001` through `107`). Key backup/storage migrations:
-- `097`–`103`: Storage registry, archive jobs, system backup, permissions, tenant backup & restore journals.
-- `107_historical_backup_explorer.up.sql`: 100% additive (`CREATE TABLE IF NOT EXISTS historical_explorer_snapshots`, `historical_explorer_objects`, nullable `archive_*` columns on `tenant_backups`/`system_backups`, additive `CHECK` constraint expansion).
+Migrations execute sequentially (`001` through `108`). Key backup/storage migrations:
+- `097`–`103`: Storage registry (`storage_objects`), archive jobs (`archive_jobs`), system backup (`system_backups`), permissions, tenant backup (`tenant_backups`) & restore journals (`tenant_restore_journals`).
+- `107_historical_backup_explorer.up.sql`: 100% additive (`CREATE TABLE IF NOT EXISTS historical_explorer_snapshots`, `historical_explorer_objects`, guarded additive `ALTER TABLE` blocks).
+- `108_reconcile_backup_and_explorer_schema.up.sql`: 100% additive & idempotent reconciliation of `097`–`103` and `107`. Guarantees that production databases previously upgraded to `version = 106` (before `097`–`103` were added) receive every backup/archive/explorer table, column, index, constraint, and RBAC permission without touching any operational data.
 
 ---
 
-## 9. Controlled Migration Execution
+## 9. Controlled Migration Execution (Mandatory Gate Before App Startup)
 
-Migrations NEVER run automatically on container restart. Execute explicitly via the `migrate` profile:
+Migrations NEVER run automatically on container restart. Execute the fail-fast sequential rollout so `backend` and `backup-worker` ONLY start after `migrate up` exits `0`:
 ```bash
+set -euo pipefail
+docker compose -f docker-compose.yml --profile migrate build migrate backend backup-worker frontend
+docker compose -f docker-compose.yml up -d postgres rustfs
+# Wait until postgres and rustfs are healthy, then apply migrations (fail-closed):
 docker compose -f docker-compose.yml --profile migrate run --rm migrate up
 ```
-Verify applied version:
+> **Note if production previously hit `dirty = true` at version `107`**:
+> First run the read-only verification SQL below. If `schema_migrations` shows `version = 107, dirty = true` (caused by `107` running before `108` existed on a `v106` DB), clear only the failed `107` mark and re-run `up`:
+> ```bash
+> docker compose -f docker-compose.yml --profile migrate run --rm migrate force 106
+> docker compose -f docker-compose.yml --profile migrate run --rm migrate up
+> ```
+
+Verify applied version (`version = 108, dirty = false`) and required tables (strictly read-only):
 ```bash
 docker compose -f docker-compose.yml exec -T postgres \
-  psql -U "$DB_USER" -d "$DB_NAME" -c "SELECT version, dirty FROM schema_migrations;"
+  psql -U "$DB_USER" -d "$DB_NAME" -c "
+SELECT current_database() AS db, current_schema() AS schema, current_setting('search_path') AS search_path;
+SELECT version, dirty FROM schema_migrations;
+SELECT tbl, to_regclass(tbl) IS NOT NULL AS exists
+FROM unnest(ARRAY[
+  'storage_objects', 'archive_jobs', 'system_backups',
+  'tenant_backups', 'tenant_restore_journals', 'historical_explorer_snapshots',
+  'historical_explorer_objects'
+]) AS tbl;
+"
 ```
 
 ---
