@@ -13,8 +13,10 @@ import {
   buildCategoryRecap,
   buildKasReport,
   buildStatementRows,
+  buildTransactionDetailRows,
   formatNum,
   formatRp,
+  KAS_WEB_PAPER_FORMAT,
   periodLabel,
   bucketOf,
   type KasReportIdentity,
@@ -215,6 +217,7 @@ export function KasReport(props: { onClose?: () => void; onNavigateBack?: () => 
 
   const statementRows = useMemo(() => (report ? buildStatementRows(report) : []), [report])
   const recap = useMemo(() => (report ? buildCategoryRecap(report) : null), [report])
+  const detailRows = useMemo(() => buildTransactionDetailRows(allTransactions), [allTransactions])
 
   const handleExport = useCallback(async (kind: 'pdf' | 'xlsx') => {
     if (kind === 'pdf' && !canExportPdf) return
@@ -302,7 +305,7 @@ export function KasReport(props: { onClose?: () => void; onNavigateBack?: () => 
 
       {/* Laporan KAS — Statement */}
       {!loading && report && (
-        <div className="sf-kas-doc" data-testid="kas-report-document">
+        <div className="sf-kas-doc" data-testid="kas-report-document" data-paper-size={KAS_WEB_PAPER_FORMAT}>
           <div className="sf-kas-doc-head">
             <img src={logoUrl} alt="" className="sf-kas-doc-logo" />
             <div className="sf-kas-doc-title">
@@ -358,6 +361,41 @@ export function KasReport(props: { onClose?: () => void; onNavigateBack?: () => 
 <tr key={r.category}><td>{r.category}</td><td className="num">{formatNum(r.cash)}</td><td className="num">{formatNum(r.transfer)}</td>{recap.hasOther && <td className="num">{formatNum(r.other)}</td>}</tr>
                     ))}
                     <tr className="kind-grand"><td>Total Keseluruhan</td><td className="num">{formatNum(recap.grand.cash)}</td><td className="num">{formatNum(recap.grand.transfer)}</td>{recap.hasOther && <td className="num">{formatNum(recap.grand.other)}</td>}</tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+          {detailRows.length > 0 && (
+            <div className="sf-kas-doc-appendix" data-testid="kas-report-detail-section">
+              <div className="sf-kas-doc-title-main" style={{ marginBottom: 8 }}>
+                Lampiran: Rincian Transaksi
+              </div>
+              <div className="sf-kas-doc-scroll">
+                <table className="sf-kas-doc-table detail" data-testid="kas-report-detail-table">
+                  <thead>
+                    <tr>
+                      <th>Tanggal</th>
+                      <th>Jenis</th>
+                      <th>Kategori</th>
+                      <th>Metode Pembayaran</th>
+                      <th>Uraian</th>
+                      <th className="num">Debet</th>
+                      <th className="num">Kredit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {detailRows.map((r, idx) => (
+                      <tr key={idx}>
+                        <td>{r.tanggal}</td>
+                        <td>{r.jenis}</td>
+                        <td>{r.kategori}</td>
+                        <td>{r.metode}</td>
+                        <td className="wrap">{r.uraian}</td>
+                        <td className="num">{r.debetCents !== null ? formatRp(r.debetCents) : ''}</td>
+                        <td className="num">{r.kreditCents !== null ? formatRp(r.kreditCents) : ''}</td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

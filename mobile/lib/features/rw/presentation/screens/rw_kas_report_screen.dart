@@ -624,6 +624,7 @@ class _RwKasReportScreenState extends ConsumerState<RwKasReportScreen> {
                         decoration: const BoxDecoration(color: Color(0xFFFFFFFF)),
                         child: KasReportDocument(
                           model: model,
+                          transactions: _transactions,
                           zoom: _zoom,
                           viewportWidth: viewportWidth,
                         ),

@@ -83,8 +83,12 @@
     color: #444;
   }
 
-  @page {
-    size: A4 portrait;
+  .sf-kas-print-report {
+    page: kas-letter;
+  }
+
+  @page kas-letter {
+    size: letter portrait;
     margin: 12mm;
   }
 }

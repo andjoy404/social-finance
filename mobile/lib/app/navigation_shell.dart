@@ -21,12 +21,16 @@ bool isDirectlyOnTopLevelTab(
   String currentLocation,
   Iterable<String> tabPaths,
 ) {
-  if (currentLocation == '/home/notifikasi/waste-truck' &&
-      tabPaths.contains('/home/notifikasi')) {
+  final cleanLocation = currentLocation.split('?').first.split('#').first;
+  final cleanTabs = tabPaths
+      .map((path) => path.split('?').first.split('#').first)
+      .toSet();
+  if (cleanLocation == '/home/notifikasi/waste-truck' &&
+      cleanTabs.contains('/home/notifikasi')) {
     return true;
   }
-  if (currentLocation.startsWith('/rw/')) return true;
-  return tabPaths.contains(currentLocation);
+  if (cleanLocation.startsWith('/rw/')) return true;
+  return cleanTabs.contains(cleanLocation);
 }
 
 class MainNavigationShell extends ConsumerStatefulWidget {
@@ -852,26 +856,40 @@ class _MainNavigationShellState extends ConsumerState<MainNavigationShell> {
     final showOfflineSyncBanner =
         profileStatus == 'stale' || profileStatus == 'error';
 
-    final isActiveFormRoute = FormNavigationGuard.isFormPath(location);
+    final isOnTopLevelTab = _isDirectlyOnTopLevelTab(location, allTabs);
+    final isDedicatedFormRoute =
+        !isOnTopLevelTab && FormNavigationGuard.isFormPath(location);
     return DoubleBackExitScope(
-      allowPop: !isActiveFormRoute && !_isDirectlyOnTopLevelTab(location, allTabs),
+      allowPop: !isDedicatedFormRoute && !isOnTopLevelTab,
       onBeforeExit: () async {
-        if (!FormNavigationGuard.isFormPath(location)) return true;
-        // Never allow DoubleBackExitScope to exit the app while on a form route
-        // (e.g. /home/pengumuman/create or /home/pengumuman/:id/edit).
-        // Always delegate back handling to FormNavigationGuard.requestFormCancel.
-        String? fallback;
-        if (location.startsWith('/home/pengumuman')) {
-          fallback = '/home/pengumuman';
-        } else if (location.startsWith('/home/kegiatan')) {
-          fallback = '/home/kegiatan';
+        // Prioritize closing an open Drawer before exit confirmation.
+        if (_scaffoldKey.currentState?.isDrawerOpen ?? false) {
+          Navigator.of(context).pop();
+          return false;
         }
-        await FormNavigationGuard.requestFormCancel(
-          context,
-          routePath: location,
-          fallbackRoute: fallback,
-        );
-        return false;
+        // Dedicated form sub-routes (e.g. /home/pengumuman/create, /home/kas/masuk):
+        // always delegate back handling to FormNavigationGuard.requestFormCancel.
+        if (isDedicatedFormRoute) {
+          String? fallback;
+          if (location.startsWith('/home/pengumuman')) {
+            fallback = '/home/pengumuman';
+          } else if (location.startsWith('/home/kegiatan')) {
+            fallback = '/home/kegiatan';
+          }
+          await FormNavigationGuard.requestFormCancel(
+            context,
+            routePath: location,
+            fallbackRoute: fallback,
+          );
+          return false;
+        }
+        // Top-level tabs that host inline forms (e.g. KEAMANAN, PATROLI, PAKET):
+        // only prompt discard when the inline form actually has unsaved edits;
+        // otherwise let DoubleBackExitScope handle 2x Back-to-Close normally.
+        if (isOnTopLevelTab && FormNavigationGuard.isDirty(location)) {
+          return await FormNavigationGuard.confirm(context);
+        }
+        return true;
       },
       child: Scaffold(
         key: _scaffoldKey,

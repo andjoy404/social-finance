@@ -533,6 +533,7 @@ class _KasReportScreenState extends ConsumerState<KasReportScreen> {
                         decoration: const BoxDecoration(color: Color(0xFFFFFFFF)),
                         child: KasReportDocument(
                           model: model,
+                          transactions: _transactions,
                           zoom: _zoom,
                           viewportWidth: viewportWidth,
                         ),
@@ -669,100 +670,126 @@ class _KasReportScreenState extends ConsumerState<KasReportScreen> {
 // Dokumen selalu putih, tabel dengan lebar minimum untuk proporsi benar
 // ---------------------------------------------------------------------------
 
+/// Lebar kanonis lembar dokumen Laporan KAS (portrait) sebelum fit-to-width.
+/// Seluruh tabel (Overview, Rekap, dan Lampiran Rincian Transaksi) dirender pada
+/// lebar kanonis ini lalu diskalakan proporsional ke lebar layar perangkat
+/// (Android & iOS) sehingga seluruh kolom termasuk nominal terlihat utuh tanpa
+/// perlu scroll horizontal pada zoom 100%.
+const double kKasDocumentCanonicalWidth = 680.0;
+
 class KasReportDocument extends StatelessWidget {
   const KasReportDocument({
     super.key,
     required this.model,
+    this.transactions = const [],
     this.zoom = 1.0,
-    this.viewportWidth = 900.0,
+    this.viewportWidth = kKasDocumentCanonicalWidth,
   });
   final KasReportModel model;
+  final List<BackendTransaction> transactions;
   final double zoom;
   final double viewportWidth;
 
   @override
   Widget build(BuildContext context) {
     final rows = model.statementRows();
+    final detailRows = buildKasTransactionDetailRows(transactions);
     final generatedAt = model.generatedAt;
     final hasOther = model.expenseHasOther;
 
-    // Lebar efektif diskalakan oleh zoom agar dokumen membesar/mengecil sesuai zoom level.
-    // Dikalikan zoomMax (2.5) sebagai batas maksimal agar dokumen tidak terlalu lebar pada zoom > 1.
-    final effectiveWidth =
-        (viewportWidth.isFinite ? viewportWidth : 900.0) * zoom;
-    final effectiveMaxWidth = effectiveWidth * 2.5;
-    final effectiveMinWidth = effectiveWidth.clamp(300.0, effectiveMaxWidth);
+    // Fit-to-width: pada zoom 1.0 dokumen mengisi tepat lebar viewport perangkat
+    // (Android & iOS) tanpa overflow horizontal; pada zoom > 1.0 melebar sesuai
+    // zoom dan dapat digeser melalui outer horizontal ScrollView.
+    final baseViewport = (viewportWidth.isFinite && viewportWidth > 0)
+        ? viewportWidth
+        : kKasDocumentCanonicalWidth;
+    final displayWidth = (baseViewport * zoom).clamp(240.0, 2400.0);
 
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        minWidth: effectiveMinWidth,
-        maxWidth: effectiveMaxWidth,
-      ),
-      child: Container(
-        key: const Key('kas-report-document'),
-        decoration: const BoxDecoration(color: Color(0xFFFFFFFF)),
-        padding: EdgeInsets.all(16 * zoom),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // ---- Header ----
-            _buildHeader(),
+    return SizedBox(
+      width: displayWidth,
+      child: FittedBox(
+        fit: BoxFit.fitWidth,
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+          width: kKasDocumentCanonicalWidth * zoom,
+          child: Container(
+            key: const Key('kas-report-document'),
+            decoration: const BoxDecoration(color: Color(0xFFFFFFFF)),
+            padding: EdgeInsets.all(16 * zoom),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // ---- Halaman 1: Overview KAS ----
+                _buildHeader(),
 
-            Divider(
-              height: 24 * zoom,
-              thickness: 0.5 * zoom,
-              color: const Color(0xFFDDDDDD),
-            ),
+                Divider(
+                  height: 24 * zoom,
+                  thickness: 0.5 * zoom,
+                  color: const Color(0xFFDDDDDD),
+                ),
 
-            // ---- Tabel transaksi ----
-            if (model.transactionCount == 0)
-              Padding(
-                padding: EdgeInsets.symmetric(vertical: 24 * zoom),
-                child: Center(
-                  child: Text(
-                    'Belum ada transaksi KAS pada ${model.periodLabel}.',
-                    key: const Key('kas-report-empty'),
-                    style: TextStyle(
-                      fontSize: 11 * zoom,
-                      color: const Color(0xFF666666),
+                // ---- Tabel transaksi utama ----
+                if (model.transactionCount == 0)
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24 * zoom),
+                    child: Center(
+                      child: Text(
+                        'Belum ada transaksi KAS pada ${model.periodLabel}.',
+                        key: const Key('kas-report-empty'),
+                        style: TextStyle(
+                          fontSize: 11 * zoom,
+                          color: const Color(0xFF666666),
+                        ),
+                      ),
                     ),
+                  )
+                else
+                  _buildStatementTable(rows),
+
+                // ---- Rekap Pengeluaran per Kategori ----
+                SizedBox(height: 28 * zoom),
+                _buildRecapSection(hasOther),
+
+                // ---- Halaman 2+: Lampiran Rincian Transaksi (identik dengan PDF) ----
+                if (detailRows.isNotEmpty) ...[
+                  SizedBox(height: 28 * zoom),
+                  Divider(
+                    height: 24 * zoom,
+                    thickness: 1.0 * zoom,
+                    color: const Color(0xFFCCCCCC),
+                  ),
+                  _buildTransactionDetailSection(detailRows),
+                ],
+
+                // ---- Footer ----
+                SizedBox(height: 16 * zoom),
+                Padding(
+                  padding: EdgeInsets.only(top: 12 * zoom),
+                  child: Divider(
+                    thickness: 0.5 * zoom,
+                    color: const Color(0xFFE0E0E0),
                   ),
                 ),
-              )
-            else
-              _buildStatementTable(rows),
-
-            // ---- Rekap Pengeluaran per Kategori ----
-            SizedBox(height: 28 * zoom),
-            _buildRecapSection(hasOther),
-
-            // ---- Footer ----
-            SizedBox(height: 16 * zoom),
-            Padding(
-              padding: EdgeInsets.only(top: 12 * zoom),
-              child: Divider(
-                thickness: 0.5 * zoom,
-                color: const Color(0xFFE0E0E0),
-              ),
-            ),
-            Padding(
-              padding: EdgeInsets.only(top: 12 * zoom),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.start,
-                children: [
-                  Text(
-                    'Dicetak: ${_formatDate(generatedAt)}',
-                    style: TextStyle(
-                      fontSize: 9 * zoom,
-                      color: const Color(0xFF888888),
-                    ),
+                Padding(
+                  padding: EdgeInsets.only(top: 12 * zoom),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Dicetak: ${_formatDate(generatedAt)}',
+                        style: TextStyle(
+                          fontSize: 9 * zoom,
+                          color: const Color(0xFF888888),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-            ],
           ),
+        ),
       ),
     );
   }
@@ -835,11 +862,11 @@ class KasReportDocument extends StatelessWidget {
             width: 0.5 * zoom,
           ),
           columnWidths: {
-            0: FixedColumnWidth(25 * zoom),       // No
-            1: FlexColumnWidth(1.0),              // Uraian — ambil sisa ruang
-            2: FixedColumnWidth(85 * zoom),       // Debet
-            3: FixedColumnWidth(85 * zoom),       // Kredit
-            4: FixedColumnWidth(95 * zoom),       // Saldo
+            0: FixedColumnWidth(28 * zoom),  // No
+            1: const FlexColumnWidth(1.0),   // Uraian — ambil sisa ruang
+            2: FixedColumnWidth(96 * zoom),  // Debet
+            3: FixedColumnWidth(96 * zoom),  // Kredit
+            4: FixedColumnWidth(104 * zoom), // Saldo
           },
           defaultVerticalAlignment: TableCellVerticalAlignment.middle,
           children: [
@@ -919,6 +946,7 @@ class KasReportDocument extends StatelessWidget {
     bool right = false,
     bool bold = false,
     double size = 10,
+    bool wrap = false,
   }) {
     return Container(
       padding: EdgeInsets.symmetric(
@@ -927,9 +955,9 @@ class KasReportDocument extends StatelessWidget {
       ),
       child: Text(
         text,
-        softWrap: false,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+        softWrap: wrap,
+        maxLines: wrap ? null : 1,
+        overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
         textAlign: right ? TextAlign.right : TextAlign.left,
         style: TextStyle(
           fontSize: size * zoom,
@@ -943,12 +971,85 @@ class KasReportDocument extends StatelessWidget {
   }
 
   // ------------------------------------------------------------------
+  // Lampiran: Rincian Transaksi (Halaman 2+, konsisten dengan PDF)
+  // ------------------------------------------------------------------
+
+  Widget _buildTransactionDetailSection(List<KasTransactionDetailRow> detailRows) {
+    return Column(
+      key: const Key('kas-report-detail-section'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Lampiran: Rincian Transaksi',
+          style: TextStyle(
+            fontSize: 12 * zoom,
+            fontWeight: FontWeight.bold,
+            color: const Color(0xFF222222),
+          ),
+        ),
+        SizedBox(height: 8 * zoom),
+        Table(
+          key: const Key('kas-report-detail-table'),
+          border: TableBorder.all(
+            color: const Color(0xFFCCCCCC),
+            width: 0.5 * zoom,
+          ),
+          columnWidths: {
+            0: FixedColumnWidth(66 * zoom), // Tanggal
+            1: FixedColumnWidth(46 * zoom), // Jenis
+            2: FixedColumnWidth(86 * zoom), // Kategori
+            3: FixedColumnWidth(58 * zoom), // Metode
+            4: const FlexColumnWidth(1.0),  // Keterangan
+            5: FixedColumnWidth(88 * zoom), // Debet
+            6: FixedColumnWidth(88 * zoom), // Kredit
+          },
+          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+          children: [
+            _tableRow(
+              header: true,
+              children: [
+                _tc('Tanggal', bold: true, size: 8.5),
+                _tc('Jenis', bold: true, size: 8.5),
+                _tc('Kategori', bold: true, size: 8.5),
+                _tc('Metode', bold: true, size: 8.5),
+                _tc('Keterangan', bold: true, size: 8.5),
+                _tc('Debet', right: true, bold: true, size: 8.5),
+                _tc('Kredit', right: true, bold: true, size: 8.5),
+              ],
+            ),
+            for (final r in detailRows)
+              _tableRow(
+                children: [
+                  _tc(r.tanggal, size: 8.5),
+                  _tc(r.jenis, size: 8.5),
+                  _tc(r.kategori, size: 8.5, wrap: true),
+                  _tc(r.metode, size: 8.5),
+                  _tc(r.keterangan, size: 8.5, wrap: true),
+                  _tc(
+                    r.debetCents != null ? formatRp(r.debetCents!) : '',
+                    right: true,
+                    size: 8.5,
+                  ),
+                  _tc(
+                    r.kreditCents != null ? formatRp(r.kreditCents!) : '',
+                    right: true,
+                    size: 8.5,
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ------------------------------------------------------------------
   // Rekap pengeluaran per kategori
   // ------------------------------------------------------------------
 
   Widget _buildRecapSection(bool hasOther) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
           'REKAP PENGELUARAN PER KATEGORI',
@@ -976,77 +1077,68 @@ class KasReportDocument extends StatelessWidget {
   }
 
   Widget _buildRecapTable(bool hasOther) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(
-        minWidth: 450 * zoom,
-        maxWidth: 2000 * zoom,
+    return Table(
+      key: const Key('kas-report-recap'),
+      border: TableBorder.all(
+        color: const Color(0xFFCCCCCC),
+        width: 0.5 * zoom,
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Table(
-          key: const Key('kas-report-recap'),
-          border: TableBorder.all(
-            color: const Color(0xFFCCCCCC),
-            width: 0.5 * zoom,
-          ),
-          columnWidths: {
-            0: FlexColumnWidth(),
-            1: FixedColumnWidth(100 * zoom),
-            2: FixedColumnWidth(100 * zoom),
-            if (hasOther) 3: FixedColumnWidth(100 * zoom),
-          },
-          defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      columnWidths: {
+        0: const FlexColumnWidth(),
+        1: FixedColumnWidth(110 * zoom),
+        2: FixedColumnWidth(110 * zoom),
+        if (hasOther) 3: FixedColumnWidth(110 * zoom),
+      },
+      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+      children: [
+        // Header
+        _tableRow(
           children: [
-            // Header
-            _tableRow(
-              children: [
-                _tc('Kategori', bold: true, size: 10),
-                _tc('Tunai', right: true, bold: true, size: 10),
-                _tc('Transfer', right: true, bold: true, size: 10),
-                if (hasOther) _tc('Lainnya', right: true, bold: true, size: 10),
-              ],
-              header: true,
-              bg: const Color(0xFFD6E8F7),
-            ),
-            // Baris kategori
-            for (final c in model.expenseCategories)
-              _tableRow(
-                children: [
-                  _tc(c.category, size: 10),
-                  _tc(formatNum(c.cash), right: true, size: 10),
-                  _tc(formatNum(c.transfer), right: true, size: 10),
-                  if (hasOther) _tc(formatNum(c.other), right: true, size: 10),
-                ],
-              ),
-            // Grand Total
-            _tableRow(
-              children: [
-                _tc('Total', bold: true, size: 10),
-                _tc(
-                  formatNum(model.expense.cash),
-                  right: true,
-                  bold: true,
-                  size: 10,
-                ),
-                _tc(
-                  formatNum(model.expense.transfer),
-                  right: true,
-                  bold: true,
-                  size: 10,
-                ),
-                if (hasOther)
-                  _tc(
-                    formatNum(model.expense.other),
-                    right: true,
-                    bold: true,
-                    size: 10,
-                  ),
-              ],
-              bg: const Color(0xFFD6E8F7),
-            ),
+            _tc('Kategori', bold: true, size: 10),
+            _tc('Tunai', right: true, bold: true, size: 10),
+            _tc('Transfer', right: true, bold: true, size: 10),
+            if (hasOther) _tc('Lainnya', right: true, bold: true, size: 10),
           ],
+          header: true,
+          bg: const Color(0xFFD6E8F7),
         ),
-      ),
+        // Baris kategori
+        for (final c in model.expenseCategories)
+          _tableRow(
+            children: [
+              _tc(c.category, size: 10),
+              _tc(formatNum(c.cash), right: true, size: 10),
+              _tc(formatNum(c.transfer), right: true, size: 10),
+              if (hasOther) _tc(formatNum(c.other), right: true, size: 10),
+            ],
+          ),
+        // Grand Total
+        _tableRow(
+          children: [
+            _tc('Total', bold: true, size: 10),
+            _tc(
+              formatNum(model.expense.cash),
+              right: true,
+              bold: true,
+              size: 10,
+            ),
+            _tc(
+              formatNum(model.expense.transfer),
+              right: true,
+              bold: true,
+              size: 10,
+            ),
+            if (hasOther)
+              _tc(
+                formatNum(model.expense.other),
+                right: true,
+                bold: true,
+                size: 10,
+              ),
+          ],
+          bg: const Color(0xFFD6E8F7),
+        ),
+      ],
     );
   }
 

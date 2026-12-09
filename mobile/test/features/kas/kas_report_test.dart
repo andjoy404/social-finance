@@ -798,9 +798,9 @@ void main() {
         await pumpScreen(tester, _FakeRepo(txs: fixture, closing: '3200000.00'));
         await tester.pumpAndSettle();
         // Tombol minus
-        expect(find.text('-'), findsOneWidget);
+        expect(find.byKey(const Key('kas-report-zoom-out')), findsOneWidget);
         // Tombol plus
-        expect(find.text('+'), findsOneWidget);
+        expect(find.byKey(const Key('kas-report-zoom-in')), findsOneWidget);
         // Persentase zoom (default 100%)
         expect(find.text('100%'), findsOneWidget);
       },
@@ -823,10 +823,10 @@ void main() {
       await pumpScreen(tester, _FakeRepo(txs: fixture, closing: '3200000.00'));
       await tester.pumpAndSettle();
       // Tekan tombol -
-      await tester.tap(find.text('-'));
+      await tester.tap(find.byKey(const Key('kas-report-zoom-out')));
       await tester.pumpAndSettle();
       expect(find.text('90%'), findsOneWidget);
-      await tester.tap(find.text('-'));
+      await tester.tap(find.byKey(const Key('kas-report-zoom-out')));
       await tester.pumpAndSettle();
       expect(find.text('80%'), findsOneWidget);
     });
@@ -847,7 +847,7 @@ void main() {
       await tester.pumpAndSettle();
       // Tekan - hingga mencapai batas
       for (var i = 0; i < 20; i++) {
-        await tester.tap(find.text('-'));
+        await tester.tap(find.byKey(const Key('kas-report-zoom-out')));
         await tester.pumpAndSettle();
       }
       expect(find.text('70%'), findsOneWidget);
@@ -878,9 +878,21 @@ void main() {
           find.text('Saldo akhir (saldo awal + penerimaan - pengeluaran)'),
           findsOneWidget,
         );
-        // Rekap: nama kategori muncul
-        expect(find.text('Keamanan'), findsOneWidget);
-        expect(find.text('Kebersihan'), findsOneWidget);
+        // Rekap: nama kategori muncul (dan juga muncul di Lampiran: Rincian Transaksi)
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('kas-report-recap')),
+            matching: find.text('Keamanan'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const Key('kas-report-recap')),
+            matching: find.text('Kebersihan'),
+          ),
+          findsOneWidget,
+        );
       },
     );
 

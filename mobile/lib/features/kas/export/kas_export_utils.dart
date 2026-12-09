@@ -274,18 +274,7 @@ Future<Uint8List> generateKasReportPdf({
           ),
           pw.SizedBox(height: 6),
           () {
-            final iuranWarga = posted
-                .where((t) =>
-                    t.type == 'income' &&
-                    (t.categoryName ?? '').trim().toLowerCase() ==
-                        'iuran warga')
-                .toList();
-            final otherPosted = posted
-                .where((t) => !(t.type == 'income' &&
-                    (t.categoryName ?? '').trim().toLowerCase() ==
-                        'iuran warga'))
-                .toList();
-
+            final detailRows = buildKasTransactionDetailRows(transactions);
             final tableRows = <pw.TableRow>[
               pw.TableRow(
                 repeat: true,
@@ -302,54 +291,27 @@ Future<Uint8List> generateKasReportPdf({
                     cell(h, bold: true, size: 7.5),
                 ],
               ),
+              for (final r in detailRows)
+                pw.TableRow(
+                  children: [
+                    cell(r.tanggal, size: 7.5),
+                    cell(r.jenis, size: 7.5),
+                    cell(r.kategori, size: 7.5),
+                    cell(r.metode, size: 7.5),
+                    cell(r.keterangan, size: 7.5),
+                    cell(
+                      r.debetCents != null ? formatRp(r.debetCents!) : '',
+                      right: true,
+                      size: 7.5,
+                    ),
+                    cell(
+                      r.kreditCents != null ? formatRp(r.kreditCents!) : '',
+                      right: true,
+                      size: 7.5,
+                    ),
+                  ],
+                ),
             ];
-
-            if (iuranWarga.isNotEmpty) {
-              final totalIuranCents = iuranWarga.fold<int>(
-                0,
-                (sum, t) => sum + parseCents(t.amount),
-              );
-              tableRows.add(
-                pw.TableRow(
-                  children: [
-                    cell('-', size: 7.5),
-                    cell('Masuk', size: 7.5),
-                    cell('Iuran Warga', size: 7.5),
-                    cell('-', size: 7.5),
-                    cell('Akumulasi Iuran Warga', size: 7.5),
-                    cell(formatRp(totalIuranCents), right: true, size: 7.5),
-                    cell('', right: true, size: 7.5),
-                  ],
-                ),
-              );
-            }
-
-            for (final t in otherPosted) {
-              tableRows.add(
-                pw.TableRow(
-                  children: [
-                    cell(_dateLabel(t.occurredAt), size: 7.5),
-                    cell(t.type == 'income' ? 'Masuk' : 'Keluar', size: 7.5),
-                    cell(t.categoryName ?? '-', size: 7.5),
-                    cell(_methodLabel(t.paymentMethod), size: 7.5),
-                    cell(
-                      t.description.isEmpty ? '-' : t.description,
-                      size: 7.5,
-                    ),
-                    cell(
-                      t.type == 'income' ? formatRp(parseCents(t.amount)) : '',
-                      right: true,
-                      size: 7.5,
-                    ),
-                    cell(
-                      t.type == 'expense' ? formatRp(parseCents(t.amount)) : '',
-                      right: true,
-                      size: 7.5,
-                    ),
-                  ],
-                ),
-              );
-            }
 
             return pw.Table(
               border: pw.TableBorder.all(width: 0.4),

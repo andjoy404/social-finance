@@ -12,14 +12,15 @@ import type { ApiTransaction } from '@/app/api'
 import {
   buildCategoryRecap,
   buildStatementRows,
+  buildTransactionDetailRows,
   formatNum,
   formatRp,
+  KAS_WEB_PAPER_FORMAT,
   parseCents,
   reportFileBase,
   bucketOf,
   type KasReportModel,
 } from './kasReportModel'
-import { formatTanggal } from './kasTypes'
 
 const DATE_ID = (d: Date) =>
   d.toLocaleDateString('id-ID', { day: '2-digit', month: 'long', year: 'numeric' })
@@ -65,7 +66,7 @@ export async function generateKasReportPdf(
 ) {
   const { jsPDF } = await import('jspdf')
   const { autoTable } = await import('jspdf-autotable')
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: KAS_WEB_PAPER_FORMAT })
   const pageW = doc.internal.pageSize.getWidth()
   const margin = 14
 
@@ -159,41 +160,18 @@ export async function generateKasReportPdf(
     },
   })
 
-  // Lampiran rincian transaksi
-  const posted = transactions.filter((t) => t.status === 'posted')
-  if (posted.length > 0) {
-    const isIuranWargaIncome = (t: ApiTransaction) =>
-      t.type === 'income' && (t.category_name ?? '').trim().toLowerCase() === 'iuran warga'
-
-    const iuranWargaTxs = posted.filter(isIuranWargaIncome)
-    const otherTxs = posted.filter((t) => !isIuranWargaIncome(t))
-
-    const bodyRows: (string | number)[][] = []
-
-    if (iuranWargaTxs.length > 0) {
-      const totalIuranCents = iuranWargaTxs.reduce((sum, t) => sum + parseCents(t.amount), 0)
-      bodyRows.push([
-        '-',
-        'Masuk',
-        'Iuran Warga',
-        '-',
-        'Akumulasi Iuran Warga',
-        formatRp(totalIuranCents),
-        '',
-      ])
-    }
-
-    for (const t of otherTxs) {
-      bodyRows.push([
-        formatTanggal(t.occurred_at),
-        t.type === 'income' ? 'Masuk' : 'Keluar',
-        t.category_name ?? '-',
-        methodLabel(t.payment_method),
-        t.description || '-',
-        t.type === 'income' ? formatRp(parseCents(t.amount)) : '',
-        t.type === 'expense' ? formatRp(parseCents(t.amount)) : '',
-      ])
-    }
+  // Lampiran rincian transaksi (satu sumber data bersama dengan Preview Web)
+  const detailRows = buildTransactionDetailRows(transactions)
+  if (detailRows.length > 0) {
+    const bodyRows: (string | number)[][] = detailRows.map((r) => [
+      r.tanggal,
+      r.jenis,
+      r.kategori,
+      r.metode,
+      r.uraian,
+      r.debetCents !== null ? formatRp(r.debetCents) : '',
+      r.kreditCents !== null ? formatRp(r.kreditCents) : '',
+    ])
 
     doc.addPage()
     doc.setFont('helvetica', 'bold')

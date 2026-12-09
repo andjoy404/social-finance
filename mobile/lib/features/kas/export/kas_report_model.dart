@@ -380,6 +380,99 @@ String kasBucketOf(String? method) {
   return 'other';
 }
 
+/// Satu baris pada Lampiran: Rincian Transaksi (dipakai bersama oleh Preview & PDF
+/// agar konten, urutan, kolom, dan nominal selalu 100% identik).
+class KasTransactionDetailRow {
+  const KasTransactionDetailRow({
+    required this.tanggal,
+    required this.jenis,
+    required this.kategori,
+    required this.metode,
+    required this.keterangan,
+    this.debetCents,
+    this.kreditCents,
+  });
+
+  final String tanggal;
+  final String jenis;
+  final String kategori;
+  final String metode;
+  final String keterangan;
+  final int? debetCents;
+  final int? kreditCents;
+}
+
+String _formatDetailDate(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return '-';
+  final dt = DateTime.tryParse(s);
+  if (dt == null) return s.length >= 10 ? s.substring(0, 10) : s;
+  final local = dt.toLocal();
+  final d = local.day.toString().padLeft(2, '0');
+  final m = local.month.toString().padLeft(2, '0');
+  return '$d/$m/${local.year}';
+}
+
+String _formatDetailMethod(String? method) {
+  final b = kasBucketOf(method);
+  if (b == 'cash') return 'Tunai';
+  if (b == 'transfer') return 'Transfer';
+  return '-';
+}
+
+/// Membangun seluruh baris Lampiran: Rincian Transaksi dari transaksi posted.
+/// Mengakumulasi pemasukan "Iuran Warga" dalam 1 baris lalu menyertakan seluruh
+/// transaksi posted lainnya secara lengkap tanpa pemotongan atau ringkasan.
+List<KasTransactionDetailRow> buildKasTransactionDetailRows(
+  List<BackendTransaction> transactions,
+) {
+  final posted = transactions.where((t) => t.status == 'posted').toList();
+  if (posted.isEmpty) return const [];
+
+  bool isIuranWargaIncome(BackendTransaction t) =>
+      t.type == 'income' &&
+      (t.categoryName ?? '').trim().toLowerCase() == 'iuran warga';
+
+  final iuranWarga = posted.where(isIuranWargaIncome).toList();
+  final otherPosted = posted.where((t) => !isIuranWargaIncome(t)).toList();
+
+  final rows = <KasTransactionDetailRow>[];
+
+  if (iuranWarga.isNotEmpty) {
+    final totalIuranCents = iuranWarga.fold<int>(
+      0,
+      (sum, t) => sum + parseCents(t.amount),
+    );
+    rows.add(
+      KasTransactionDetailRow(
+        tanggal: '-',
+        jenis: 'Masuk',
+        kategori: 'Iuran Warga',
+        metode: '-',
+        keterangan: 'Akumulasi Iuran Warga',
+        debetCents: totalIuranCents,
+      ),
+    );
+  }
+
+  for (final t in otherPosted) {
+    final cents = parseCents(t.amount);
+    rows.add(
+      KasTransactionDetailRow(
+        tanggal: _formatDetailDate(t.occurredAt ?? ''),
+        jenis: t.type == 'income' ? 'Masuk' : 'Keluar',
+        kategori: (t.categoryName ?? '').trim().isEmpty ? '-' : t.categoryName!,
+        metode: _formatDetailMethod(t.paymentMethod),
+        keterangan: t.description.isEmpty ? '-' : t.description,
+        debetCents: t.type == 'income' ? cents : null,
+        kreditCents: t.type == 'expense' ? cents : null,
+      ),
+    );
+  }
+
+  return rows;
+}
+
 String _group(int whole) {
   final s = whole.toString();
   final buf = StringBuffer();

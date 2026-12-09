@@ -2298,9 +2298,12 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
   color: #000;
   border: 1px solid var(--sf-border);
   border-radius: var(--sf-radius-md);
-  padding: 20px;
+  padding: 12mm;
   margin-bottom: 16px;
-  max-width: 900px;
+  width: 215.9mm;
+  max-width: 100%;
+  min-height: 279.4mm;
+  box-sizing: border-box;
   margin-left: auto;
   margin-right: auto;
   font-family: Arial, Helvetica, sans-serif;
@@ -2344,6 +2347,35 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
 .sf-kas-doc-table.recap th { background: #ddebf7; border: none; }
 .sf-kas-doc-table.recap td { border: none; }
 .sf-kas-doc-table.recap tr.kind-grand td { background: #ddebf7; }
+.sf-kas-doc-appendix {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px dashed #bbb;
+  break-before: page;
+  page-break-before: always;
+}
+.sf-kas-doc-table.detail {
+  font-size: 11px;
+  table-layout: auto;
+}
+.sf-kas-doc-table.detail th {
+  background: #ebebeb;
+}
+.sf-kas-doc-table.detail thead th:nth-child(n),
+.sf-kas-doc-table.detail tbody td:nth-child(n) {
+  width: auto;
+  min-width: 0;
+  text-align: left;
+}
+.sf-kas-doc-table.detail thead th.num,
+.sf-kas-doc-table.detail tbody td.num {
+  text-align: right;
+  white-space: nowrap;
+}
+.sf-kas-doc-table.detail td.wrap {
+  white-space: normal;
+  word-break: break-word;
+}
 .sf-kas-doc-empty { padding: 10px; text-align: center; font-size: 13px; color: #444; }
 .sf-kas-doc-foot { margin-top: 12px; font-size: 11px; color: #444; }
 
@@ -2356,10 +2388,11 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
 @media print {
   body * { visibility: hidden; }
   .sf-kas-doc, .sf-kas-doc * { visibility: visible; }
-  .sf-kas-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: none; border: none; padding: 0; }
+  .sf-kas-doc { position: absolute; left: 0; top: 0; width: 100%; max-width: none; min-height: auto; border: none; padding: 0; page: kas-letter; }
+  .sf-kas-doc-appendix { border-top: none; margin-top: 0; padding-top: 0; }
   .sf-no-print { display: none !important; }
   .sf-kas-doc-table thead { display: table-header-group; }
-  @page { size: A4 portrait; margin: 12mm; }
+  @page kas-letter { size: letter portrait; margin: 12mm; }
 }
 
 /* ── Activity table: override sf-warga-table globals for wrap columns ── */

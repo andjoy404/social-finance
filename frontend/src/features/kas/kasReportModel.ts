@@ -368,3 +368,75 @@ export function buildCategoryRecap(m: KasReportModel) {
 export function reportFileBase(m: KasReportModel): string {
   return `Laporan-KAS-${m.period ?? 'semua-periode'}`
 }
+
+/** Ukuran kertas default Laporan KAS RT/RW pada Web: US Letter (8,5 × 11 inci). */
+export const KAS_WEB_PAPER_FORMAT = 'letter' as const
+export const KAS_WEB_PAPER_DIMENSIONS_MM = { width: 215.9, height: 279.4 } as const
+
+export interface TransactionDetailRow {
+  tanggal: string
+  jenis: 'Masuk' | 'Keluar'
+  kategori: string
+  metode: string
+  uraian: string
+  debetCents: number | null
+  kreditCents: number | null
+}
+
+function formatDetailDateId(raw: string): string {
+  if (!raw) return '-'
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw.slice(0, 10)
+  return d.toLocaleDateString('id-ID', { day: '2-digit', month: '2-digit', year: 'numeric' })
+}
+
+function detailMethodLabel(method: string | null | undefined): string {
+  const b = bucketOf(method)
+  return b === 'cash' ? 'Tunai' : b === 'transfer' ? 'Transfer' : '-'
+}
+
+/**
+ * Membangun seluruh baris Lampiran: Rincian Transaksi dari transaksi posted.
+ * Dipakai bersama oleh Preview Web (RT & RW) dan Ekspor PDF agar konten, urutan,
+ * kolom, dan nominal selalu 100% identik tanpa ada transaksi yang terlewat.
+ */
+export function buildTransactionDetailRows(transactions: ApiTransaction[]): TransactionDetailRow[] {
+  const posted = transactions.filter((t) => t.status === 'posted')
+  if (posted.length === 0) return []
+
+  const isIuranWargaIncome = (t: ApiTransaction) =>
+    t.type === 'income' && (t.category_name ?? '').trim().toLowerCase() === 'iuran warga'
+
+  const iuranWargaTxs = posted.filter(isIuranWargaIncome)
+  const otherTxs = posted.filter((t) => !isIuranWargaIncome(t))
+
+  const rows: TransactionDetailRow[] = []
+
+  if (iuranWargaTxs.length > 0) {
+    const totalIuranCents = iuranWargaTxs.reduce((sum, t) => sum + parseCents(t.amount), 0)
+    rows.push({
+      tanggal: '-',
+      jenis: 'Masuk',
+      kategori: 'Iuran Warga',
+      metode: '-',
+      uraian: 'Akumulasi Iuran Warga',
+      debetCents: totalIuranCents,
+      kreditCents: null,
+    })
+  }
+
+  for (const t of otherTxs) {
+    const cents = parseCents(t.amount)
+    rows.push({
+      tanggal: formatDetailDateId(t.occurred_at),
+      jenis: t.type === 'income' ? 'Masuk' : 'Keluar',
+      kategori: t.category_name ?? '-',
+      metode: detailMethodLabel(t.payment_method),
+      uraian: t.description || '-',
+      debetCents: t.type === 'income' ? cents : null,
+      kreditCents: t.type === 'expense' ? cents : null,
+    })
+  }
+
+  return rows
+}
