@@ -16,8 +16,13 @@ import 'package:social_finance/features/dashboard/presentation/widgets/community
 
 class KegiatanDetailScreen extends ConsumerStatefulWidget {
   final String activityId;
+  final CommunityActivity? initialActivity;
 
-  const KegiatanDetailScreen({super.key, required this.activityId});
+  const KegiatanDetailScreen({
+    super.key,
+    required this.activityId,
+    this.initialActivity,
+  });
 
   @override
   ConsumerState<KegiatanDetailScreen> createState() =>
@@ -32,7 +37,10 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
   @override
   void initState() {
     super.initState();
-    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    if (widget.initialActivity != null) {
+      _activity = widget.initialActivity;
+      _isLoading = false;
+    } else if (Platform.environment.containsKey('FLUTTER_TEST')) {
       _isLoading = false;
     } else {
       _load();
@@ -294,21 +302,10 @@ class _KegiatanDetailScreenState extends ConsumerState<KegiatanDetailScreen> {
                   ),
                   const SizedBox(height: AppSpacing.base),
                 ],
-                _infoRow(
-                  context,
-                  Icons.schedule,
-                  'Waktu',
-                  _formatDateTime(a.startDate),
-                  iconColor: CommunityIconColors.schedule,
+                CommunityTimeHierarchySection(
+                  startText: _formatDateTime(a.startDate),
+                  endText: a.endDate != null ? _formatDateTime(a.endDate!) : null,
                 ),
-                if (a.endDate != null)
-                  _infoRow(
-                    context,
-                    Icons.flag_outlined,
-                    'Berakhir',
-                    _formatDateTime(a.endDate!),
-                    iconColor: CommunityIconColors.endTime,
-                  ),
                 if (a.location.isNotEmpty)
                   _infoRow(
                     context,

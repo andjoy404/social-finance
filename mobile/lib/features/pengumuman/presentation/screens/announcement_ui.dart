@@ -54,36 +54,37 @@ AppBadge announcementStatusBadge(String status) {
   }
 }
 
+/// Formats an announcement schedule timestamp in local time (e.g. `20 Jan 2027, 09:00`).
+String formatAnnouncementDateTime(DateTime t) {
+  final local = t.toLocal();
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'Mei',
+    'Jun',
+    'Jul',
+    'Agu',
+    'Sep',
+    'Okt',
+    'Nov',
+    'Des',
+  ];
+  final day = local.day.toString().padLeft(2, '0');
+  final month = months[local.month - 1];
+  final hour = local.hour.toString().padLeft(2, '0');
+  final minute = local.minute.toString().padLeft(2, '0');
+  return '$day $month ${local.year}, $hour:$minute';
+}
+
 /// Display window label for the tayang period, in local time.
 String? scheduleWindowLabel(DateTime? start, DateTime? end) {
-  String fmt(DateTime t) {
-    final local = t.toLocal();
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'Mei',
-      'Jun',
-      'Jul',
-      'Agu',
-      'Sep',
-      'Okt',
-      'Nov',
-      'Des',
-    ];
-    final day = local.day.toString().padLeft(2, '0');
-    final month = months[local.month - 1];
-    final hour = local.hour.toString().padLeft(2, '0');
-    final minute = local.minute.toString().padLeft(2, '0');
-    return '$day $month ${local.year}, $hour:$minute';
-  }
-
   if (start != null && end != null) {
-    return 'Tayang ${fmt(start)} — ${fmt(end)}';
+    return 'Tayang ${formatAnnouncementDateTime(start)} — ${formatAnnouncementDateTime(end)}';
   }
-  if (start != null) return 'Tayang mulai ${fmt(start)}';
-  if (end != null) return 'Tayang sampai ${fmt(end)}';
+  if (start != null) return 'Tayang mulai ${formatAnnouncementDateTime(start)}';
+  if (end != null) return 'Tayang sampai ${formatAnnouncementDateTime(end)}';
   return null;
 }
 

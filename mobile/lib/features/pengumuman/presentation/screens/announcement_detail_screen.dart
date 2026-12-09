@@ -20,8 +20,13 @@ import 'announcement_ui.dart';
 
 class AnnouncementDetailScreen extends ConsumerStatefulWidget {
   final String announcementId;
+  final CommunityAnnouncement? initialAnnouncement;
 
-  const AnnouncementDetailScreen({super.key, required this.announcementId});
+  const AnnouncementDetailScreen({
+    super.key,
+    required this.announcementId,
+    this.initialAnnouncement,
+  });
 
   @override
   ConsumerState<AnnouncementDetailScreen> createState() =>
@@ -38,7 +43,10 @@ class _AnnouncementDetailScreenState
   @override
   void initState() {
     super.initState();
-    if (Platform.environment.containsKey('FLUTTER_TEST')) {
+    if (widget.initialAnnouncement != null) {
+      _announcement = widget.initialAnnouncement;
+      _isLoading = false;
+    } else if (Platform.environment.containsKey('FLUTTER_TEST')) {
       _isLoading = false;
     } else {
       _load();
@@ -333,28 +341,14 @@ class _AnnouncementDetailScreenState
                     ),
                   ),
                   const SizedBox(height: 8),
-                  if (scheduleWindowLabel(a.scheduledStart, a.scheduledEnd) !=
-                      null)
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.schedule,
-                          size: 16,
-                          color: CommunityIconColors.schedule,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            scheduleWindowLabel(
-                              a.scheduledStart,
-                              a.scheduledEnd,
-                            )!,
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              color: AppColors.textMutedColor(context),
-                            ),
-                          ),
-                        ),
-                      ],
+                  if (a.scheduledStart != null || a.scheduledEnd != null)
+                    CommunityTimeHierarchySection(
+                      startText: a.scheduledStart != null
+                          ? formatAnnouncementDateTime(a.scheduledStart!)
+                          : null,
+                      endText: a.scheduledEnd != null
+                          ? formatAnnouncementDateTime(a.scheduledEnd!)
+                          : null,
                     ),
                   if (a.publishedAt != null) ...[
                     const SizedBox(height: 4),
@@ -465,33 +459,47 @@ class _AnnouncementDetailScreenState
                     AppCard(
                       child: Padding(
                         padding: const EdgeInsets.all(AppSpacing.base),
-                        child: Row(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            const Icon(
-                              Icons.link,
-                              size: 20,
-                              color: CommunityIconColors.link,
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Tautan Terkait',
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: AppColors.textMutedColor(context),
-                                    ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.link,
+                                  size: 20,
+                                  color: CommunityIconColors.link,
+                                ),
+                                const SizedBox(width: 8),
+                                Flexible(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Tautan Terkait',
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                          color: AppColors.textMutedColor(
+                                            context,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        formatDeepLinkDestination(a.deepLink),
+                                        style: theme.textTheme.bodyMedium
+                                            ?.copyWith(
+                                          fontWeight: FontWeight.bold,
+                                          color: AppColors.accent,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    formatDeepLinkDestination(a.deepLink),
-                                    style: theme.textTheme.bodyMedium?.copyWith(
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.accent,
-                                    ),
-                                  ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
                             FilledButton.tonalIcon(
                               icon: const Icon(Icons.arrow_forward, size: 16),

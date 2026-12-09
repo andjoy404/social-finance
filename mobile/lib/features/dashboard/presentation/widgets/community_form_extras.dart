@@ -176,10 +176,160 @@ class CommunityIconColors {
   CommunityIconColors._();
 
   static const Color schedule = Color(0xFFFF9830); // Neon smooth orange — Waktu / Jadwal
-  static const Color endTime = Color(0xFFF2495C); // Neon smooth red — Berakhir
-  static const Color location = Color(0xFF22C55E); // Neon smooth green — Lokasi
-  static const Color contact = Color(0xFF5794F2); // Neon smooth blue — Penyelenggara / Kontak
-  static const Color link = Color(0xFFA970FF); // Neon smooth purple — Link
+  static const Color startTime = Color(0xFF22C55E); // Neon smooth green — Mulai
+  static const Color endTime = Color(0xFFF2495C); // Neon smooth red — Selesai
+  static const Color location = Color(0xFFB0B8C4); // Light gray — Lokasi
+  static const Color contact = Color(0xFFA970FF); // Neon smooth purple — Penyelenggara / Kontak
+  static const Color link = Color(0xFF5794F2); // Neon smooth blue — Link
+}
+
+/// Shared hierarchical time display for Detail Kegiatan and Detail Pengumuman:
+///
+///   `[Waktu icon]` Waktu
+///       `[Green Mulai icon]` Mulai
+///           `startText`
+///       `[Red Selesai icon]` Selesai
+///           `endText`
+class CommunityTimeHierarchySection extends StatelessWidget {
+  final String? startText;
+  final String? endText;
+
+  const CommunityTimeHierarchySection({
+    super.key,
+    this.startText,
+    this.endText,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final normalizedStart = startText?.trim() ?? '';
+    final normalizedEnd = endText?.trim() ?? '';
+    if (normalizedStart.isEmpty && normalizedEnd.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final theme = Theme.of(context);
+    final mutedColor = AppColors.textMutedColor(context);
+
+    return Padding(
+      key: const Key('community-time-hierarchy-section'),
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              const Icon(
+                Icons.schedule,
+                key: Key('community-time-header-icon'),
+                size: 18,
+                color: CommunityIconColors.schedule,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Waktu',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: mutedColor,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.only(left: 26),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (normalizedStart.isNotEmpty)
+                  Padding(
+                    key: const Key('community-time-start-row'),
+                    padding: EdgeInsets.only(
+                      bottom: normalizedEnd.isNotEmpty ? 8 : 0,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Padding(
+                          padding: EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.play_circle_outline,
+                            key: Key('community-time-start-icon'),
+                            size: 16,
+                            color: CommunityIconColors.startTime,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Mulai',
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: mutedColor,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                normalizedStart,
+                                softWrap: true,
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (normalizedEnd.isNotEmpty)
+                  Row(
+                    key: const Key('community-time-end-row'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 1),
+                        child: Icon(
+                          Icons.stop_circle_outlined,
+                          key: Key('community-time-end-icon'),
+                          size: 16,
+                          color: CommunityIconColors.endTime,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Selesai',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: mutedColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              normalizedEnd,
+                              softWrap: true,
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 /// Official 4-color Google Maps pin icon (Red, Blue, Yellow, Green).
@@ -1845,10 +1995,12 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                     color: CommunityIconColors.contact,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'Kontak Penyelenggara',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: Text(
+                      'Kontak Penyelenggara',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -1960,10 +2112,12 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                     color: CommunityIconColors.link,
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    'Link',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
+                  Expanded(
+                    child: Text(
+                      'Link',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -2056,10 +2210,12 @@ class CommunityLocationAndLinksDisplay extends StatelessWidget {
                       color: CommunityIconColors.location,
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      'Lokasi & Peta',
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
+                    Expanded(
+                      child: Text(
+                        'Lokasi & Peta',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ],

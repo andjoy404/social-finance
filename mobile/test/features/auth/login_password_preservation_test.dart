@@ -204,6 +204,10 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpAndSettle();
 
+      // Simulate OS process death / cold restart by resetting the volatile
+      // process-level RAM store before mounting a fresh ProviderScope.
+      LoginPasswordDraftStore.instance.resetForColdRestart();
+
       final restartedClient = ApiClient();
       final restartedRepo = AuthRepository(
         authService: _FakeAuthService(restartedClient),

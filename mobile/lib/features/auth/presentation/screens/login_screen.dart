@@ -17,18 +17,17 @@ import 'package:social_finance/core/utils/phone_utils.dart';
 import 'package:social_finance/core/utils/url_utils.dart';
 import 'package:social_finance/core/widgets/one_shot_animated_gif.dart';
 import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
+import 'package:social_finance/features/auth/presentation/providers/login_password_draft_store.dart';
 import 'package:social_finance/features/auth/presentation/widgets/gitops_login_background.dart';
 
-enum LoginMethod { email, phone }
+export 'package:social_finance/features/auth/presentation/providers/login_password_draft_store.dart'
+    show
+        LoginPasswordDraftNotifier,
+        LoginPasswordDraftStore,
+        loginPasswordDraftProvider,
+        loginPasswordDraftStoreProvider;
 
-/// Ephemeral in-memory buffer preserving the user's typed password input across
-/// LoginScreen unmount/remount cycles (e.g., manual logout via Profil -> Keluar).
-///
-/// Security invariants:
-/// - Stored strictly in volatile RAM for the lifetime of the current app process.
-/// - NEVER persisted to SharedPreferences, FlutterSecureStorage, SQLite, files, or logs.
-/// - Immediately updated whenever the user edits or clears the password field.
-final loginPasswordDraftProvider = StateProvider<String>((ref) => '');
+enum LoginMethod { email, phone }
 
 /// Login screen that supports manual API URL entry, Email or Phone login,
 /// and "Ingat Saya" session persistence.
@@ -51,8 +50,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   final _phoneController = TextEditingController();
   final _phoneFocus = FocusNode();
 
+  late final LoginPasswordDraftStore _passwordDraftStore;
   late final TextEditingController _passwordController;
   final _passwordFocus = FocusNode();
+  bool _isRestoringPasswordDraft = false;
 
   String _activeServerUrl = ApiConfig.effectiveDefaultBaseUrl;
   bool _isEditingServerUrl = false;
@@ -71,9 +72,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   void initState() {
     super.initState();
+    _passwordDraftStore = ref.read(loginPasswordDraftStoreProvider);
+    _isRestoringPasswordDraft = true;
     _passwordController = TextEditingController(
-      text: ref.read(loginPasswordDraftProvider),
+      text: _passwordDraftStore.password,
     );
+    _isRestoringPasswordDraft = false;
     _passwordController.addListener(_syncPasswordDraft);
     // Load last remembered login details from preferences
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -151,15 +155,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   void _syncPasswordDraft() {
-    if (!mounted) return;
-    final current = _passwordController.text;
-    if (ref.read(loginPasswordDraftProvider) != current) {
-      ref.read(loginPasswordDraftProvider.notifier).state = current;
-    }
+    if (_isRestoringPasswordDraft) return;
+    _passwordDraftStore.setPassword(_passwordController.text);
   }
 
   @override
   void dispose() {
+    // Flush the latest password draft to the app-level RAM store before
+    // detaching listeners and disposing the controller so no input is lost
+    // on route transitions or teardown.
+    _passwordDraftStore.setPassword(_passwordController.text);
     _passwordController.removeListener(_syncPasswordDraft);
     _serverUrlController.dispose();
     _serverUrlFocus.dispose();
