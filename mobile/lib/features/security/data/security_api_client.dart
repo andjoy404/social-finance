@@ -68,7 +68,17 @@ class SecurityApiClient {
         return 'QR ini berasal dari RT lain dan tidak dapat digunakan untuk akun Anda.';
       case 'no_matching_schedule':
         return 'Tidak ada jadwal jaga aktif yang cocok untuk Anda saat ini.';
+      case 'shift_inactive':
+        return 'Konfigurasi shift sedang nonaktif. Hubungi pengurus RT.';
       case 'check_in_window_closed':
+        if (rawMessage != null &&
+            rawMessage.toLowerCase().contains('belum dibuka')) {
+          return 'Waktu check-in untuk shift ini belum dibuka.';
+        }
+        if (rawMessage != null &&
+            rawMessage.toLowerCase().contains('sudah berakhir')) {
+          return 'Waktu check-in untuk shift ini sudah berakhir.';
+        }
         return 'Waktu check-in untuk jadwal ini sudah berakhir atau belum dibuka.';
       case 'already_checked_in':
         return 'Anda sudah melakukan check-in pada jadwal ini.';
@@ -80,7 +90,9 @@ class SecurityApiClient {
         return 'Terjadi kendala saat memproses absensi di server. Silakan coba lagi beberapa saat.';
       default:
         if (rawMessage != null &&
-            rawMessage.toLowerCase().contains('internal security module error')) {
+            rawMessage.toLowerCase().contains(
+              'internal security module error',
+            )) {
           return 'Terjadi kendala saat memproses permintaan keamanan. Silakan coba lagi atau hubungi pengurus RT.';
         }
         return null;
@@ -142,7 +154,10 @@ class SecurityApiClient {
   }) async {
     final key = idempotencyKey ?? _uuid.v4();
     try {
-      final body = <String, dynamic>{'qr_token': qrToken.trim(), 'action': action};
+      final body = <String, dynamic>{
+        'qr_token': qrToken.trim(),
+        'action': action,
+      };
       if (shiftConfigId != null && shiftConfigId.isNotEmpty) {
         body['shift_config_id'] = shiftConfigId;
       }
@@ -284,10 +299,7 @@ class SecurityApiClient {
     try {
       final res = await apiClient.post(
         '/api/v1/security/devices',
-        data: {
-          'device_name': deviceName,
-          'location_label': locationLabel,
-        },
+        data: {'device_name': deviceName, 'location_label': locationLabel},
       );
       return _parseProvisionResult(res.data);
     } on DioException catch (e) {
@@ -740,12 +752,10 @@ class SecurityApiClient {
     try {
       final res = await apiClient.dio.post(
         '/api/v1/security/patrol/templates',
-        data: {
-          'name': name.trim(),
-          'location_label': locationLabel.trim(),
-        },
+        data: {'name': name.trim(), 'location_label': locationLabel.trim()},
       );
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PatrolTemplate.fromJson(data);
@@ -769,7 +779,8 @@ class SecurityApiClient {
           if (isActive != null) 'is_active': isActive,
         },
       );
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PatrolTemplate.fromJson(data);
@@ -780,7 +791,9 @@ class SecurityApiClient {
 
   Future<void> deletePatrolTemplate(String templateId) async {
     try {
-      await apiClient.dio.delete('/api/v1/security/patrol/templates/$templateId');
+      await apiClient.dio.delete(
+        '/api/v1/security/patrol/templates/$templateId',
+      );
     } on DioException catch (e) {
       throw _extractDioError(e, 'Gagal menghapus template patroli');
     }
@@ -828,7 +841,8 @@ class SecurityApiClient {
           'photos': photos,
         },
       );
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PatrolBundle.fromJson(data);
@@ -892,12 +906,10 @@ class SecurityApiClient {
     try {
       final res = await apiClient.dio.post(
         '/api/v1/security/paket/reports',
-        data: {
-          'receiver_warga_id': receiverWargaId,
-          'items': items,
-        },
+        data: {'receiver_warga_id': receiverWargaId, 'items': items},
       );
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PaketReport.fromJson(data);
@@ -926,8 +938,11 @@ class SecurityApiClient {
 
   Future<PaketReport> getPaketReport(String reportId) async {
     try {
-      final res = await apiClient.dio.get('/api/v1/security/paket/reports/$reportId');
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final res = await apiClient.dio.get(
+        '/api/v1/security/paket/reports/$reportId',
+      );
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PaketReport.fromJson(data);
@@ -951,7 +966,8 @@ class SecurityApiClient {
             'proof_image_key': proofImageKey,
         },
       );
-      final data = (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
+      final data =
+          (res.data?['data'] as Map?)?.cast<String, dynamic>() ??
           (res.data as Map?)?.cast<String, dynamic>() ??
           {};
       return PaketItem.fromJson(data);
@@ -1013,7 +1029,10 @@ class SecurityApiClient {
   /// Fetch a resident avatar as raw bytes through the device-scoped image
   /// endpoint. The backend restricts this to `community/{deviceRT}/profile/*`
   /// keys referenced by active residents of that RT.
-  Future<Uint8List?> fetchDeviceImage(PosDeviceSession session, String key) async {
+  Future<Uint8List?> fetchDeviceImage(
+    PosDeviceSession session,
+    String key,
+  ) async {
     try {
       final res = await _deviceDio.get<List<int>>(
         '${session.serverUrl}/api/v1/security-device/images/$key',
@@ -1150,7 +1169,8 @@ class SecurityApiClient {
           if (vehiclePlate != null && vehiclePlate.trim().isNotEmpty)
             'vehicle_plate': vehiclePlate.trim(),
           if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
-          if (photoKey != null && photoKey.trim().isNotEmpty) 'photo_key': photoKey.trim(),
+          if (photoKey != null && photoKey.trim().isNotEmpty)
+            'photo_key': photoKey.trim(),
         },
         options: _deviceOptions(session),
       );

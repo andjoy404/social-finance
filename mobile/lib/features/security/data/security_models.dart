@@ -576,6 +576,10 @@ class ShiftConfig {
   final String endTime;
   final bool crossesMidnight;
   final int latenessToleranceMinutes;
+  final int absentCutoffMinutes;
+  final int checkInWindowBeforeMinutes;
+  final int checkInWindowAfterMinutes;
+  final int missingCheckoutCutoffMinutes;
   final bool isActive;
   const ShiftConfig({
     required this.id,
@@ -585,6 +589,10 @@ class ShiftConfig {
     required this.endTime,
     required this.crossesMidnight,
     required this.latenessToleranceMinutes,
+    this.absentCutoffMinutes = 60,
+    this.checkInWindowBeforeMinutes = 30,
+    this.checkInWindowAfterMinutes = 60,
+    this.missingCheckoutCutoffMinutes = 120,
     required this.isActive,
   });
   factory ShiftConfig.fromJson(Map<String, dynamic> json) => ShiftConfig(
@@ -596,6 +604,13 @@ class ShiftConfig {
     crossesMidnight: json['crosses_midnight'] as bool? ?? false,
     latenessToleranceMinutes:
         (json['lateness_tolerance_minutes'] as num?)?.toInt() ?? 0,
+    absentCutoffMinutes: (json['absent_cutoff_minutes'] as num?)?.toInt() ?? 60,
+    checkInWindowBeforeMinutes:
+        (json['check_in_window_before_minutes'] as num?)?.toInt() ?? 30,
+    checkInWindowAfterMinutes:
+        (json['check_in_window_after_minutes'] as num?)?.toInt() ?? 60,
+    missingCheckoutCutoffMinutes:
+        (json['missing_checkout_cutoff_minutes'] as num?)?.toInt() ?? 120,
     isActive: json['is_active'] as bool? ?? true,
   );
 }
@@ -873,7 +888,10 @@ class PatrolBundle {
       submittedAt: _tryParseDateTime(json['submitted_at']) ?? DateTime.now(),
       notes: json['notes'] as String?,
       photoCount: (json['photo_count'] as num?)?.toInt() ?? list.length,
-      photos: list.whereType<Map<String, dynamic>>().map(PatrolPhoto.fromJson).toList(),
+      photos: list
+          .whereType<Map<String, dynamic>>()
+          .map(PatrolPhoto.fromJson)
+          .toList(),
       createdAt: _tryParseDateTime(json['created_at']) ?? DateTime.now(),
     );
   }
@@ -971,9 +989,14 @@ class PaketItem {
       statusChangedAt: _tryParseDateTime(json['status_changed_at']),
       changedByName: json['changed_by_name'] as String?,
       handedOverAt: _tryParseDateTime(json['handed_over_at']),
-      handedOverBy: json['handed_over_by']?.toString() ?? json['handed_over_by_user_id']?.toString(),
+      handedOverBy:
+          json['handed_over_by']?.toString() ??
+          json['handed_over_by_user_id']?.toString(),
       handedOverByName: json['handed_over_by_name'] as String?,
-      photos: list.whereType<Map<String, dynamic>>().map(PaketPhoto.fromJson).toList(),
+      photos: list
+          .whereType<Map<String, dynamic>>()
+          .map(PaketPhoto.fromJson)
+          .toList(),
       createdAt: _tryParseDateTime(json['created_at']) ?? DateTime.now(),
     );
   }
@@ -999,9 +1022,11 @@ class PaketReport {
 
   int get totalItems => totalItemsCount ?? items.length;
   int get handedOverCount =>
-      handedOverItemsCount ?? items.where((it) => it.status == 'sudah_diambil').length;
+      handedOverItemsCount ??
+      items.where((it) => it.status == 'sudah_diambil').length;
   int get pendingCount =>
-      pendingItemsCount ?? items.where((it) => it.status != 'sudah_diambil').length;
+      pendingItemsCount ??
+      items.where((it) => it.status != 'sudah_diambil').length;
 
   const PaketReport({
     required this.id,
@@ -1034,12 +1059,17 @@ class PaketReport {
       createdByName: json['created_by_name']?.toString() ?? '',
       overallStatus: json['overall_status']?.toString() ?? 'dititipkan',
       handedOverAt: _tryParseDateTime(json['handed_over_at']),
-      handedOverBy: json['handed_over_by']?.toString() ?? json['handed_over_by_user_id']?.toString(),
+      handedOverBy:
+          json['handed_over_by']?.toString() ??
+          json['handed_over_by_user_id']?.toString(),
       handedOverByName: json['handed_over_by_name'] as String?,
       totalItemsCount: json['total_items'] as int?,
       handedOverItemsCount: json['handed_over_items_count'] as int?,
       pendingItemsCount: json['pending_items_count'] as int?,
-      items: list.whereType<Map<String, dynamic>>().map(PaketItem.fromJson).toList(),
+      items: list
+          .whereType<Map<String, dynamic>>()
+          .map(PaketItem.fromJson)
+          .toList(),
       createdAt: _tryParseDateTime(json['created_at']) ?? DateTime.now(),
     );
   }

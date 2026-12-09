@@ -452,20 +452,19 @@ func (s *Service) GetOfficerOverview(ctx context.Context, rtID, userID string) (
 			}
 
 			winBefore := sc.CheckInWindowBeforeMinutes
-			if winBefore <= 0 {
+			if winBefore < 0 {
 				winBefore = 15
 			}
 			winAfter := sc.CheckInWindowAfterMinutes
-			if winAfter <= 0 {
+			if winAfter < 0 {
 				winAfter = 60
 			}
 			missOutMin := sc.MissingCheckoutCutoffMinutes
-			if missOutMin <= 0 {
+			if missOutMin < 0 {
 				missOutMin = 120
 			}
 
-			openAt := occStart.Add(-time.Duration(winBefore) * time.Minute)
-			closeAt := occEnd.Add(time.Duration(winAfter) * time.Minute)
+			openAt, closeAt := ComputeCheckInWindow(occStart, winBefore, winAfter)
 			maxOut := occEnd.Add(time.Duration(missOutMin) * time.Minute)
 
 			// Look up matching record

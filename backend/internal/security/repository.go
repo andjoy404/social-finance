@@ -654,6 +654,57 @@ func (r *Repository) UpdateShift(ctx context.Context, rtID, shiftID, actorID str
 		return nil, err
 	}
 
+	// Propagate updated shift config to active continuous schedules (shift_date IS NULL)
+	// and un-checked-in today/future schedules so shift time/window edits take effect
+	// immediately without mutating historical attendance records.
+	todayJkt := now.In(JakartaLoc).Format("2006-01-02")
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE security_schedules s
+		SET shift_version = $3,
+		    shift_name_snapshot = $4,
+		    start_time_snapshot = $5::time,
+		    end_time_snapshot = $6::time,
+		    crosses_midnight_snapshot = $7,
+		    lateness_tolerance_minutes = $8,
+		    check_in_window_before_minutes = $9,
+		    check_in_window_after_minutes = $10,
+		    absent_cutoff_minutes = $11,
+		    missing_checkout_cutoff_minutes = $12,
+		    scheduled_start_at = CASE
+		        WHEN s.shift_date IS NOT NULL THEN (s.shift_date + $5::time) AT TIME ZONE 'Asia/Jakarta'
+		        ELSE s.scheduled_start_at
+		    END,
+		    scheduled_end_at = CASE
+		        WHEN s.shift_date IS NOT NULL THEN (
+		            CASE WHEN $7 OR $6::time <= $5::time
+		                 THEN (s.shift_date + INTERVAL '1 day' + $6::time) AT TIME ZONE 'Asia/Jakarta'
+		                 ELSE (s.shift_date + $6::time) AT TIME ZONE 'Asia/Jakarta'
+		            END
+		        )
+		        ELSE s.scheduled_end_at
+		    END,
+		    updated_by = $13,
+		    updated_at = $14
+		WHERE s.rt_id = $1
+		  AND s.shift_config_id = $2
+		  AND s.status = 'scheduled'
+		  AND s.is_active = true
+		  AND (
+		        s.shift_date IS NULL
+		        OR (
+		            s.shift_date >= $15::date
+		            AND NOT EXISTS (
+		                SELECT 1 FROM security_attendance_records ar
+		                WHERE ar.schedule_id = s.id AND ar.checked_in_at IS NOT NULL
+		            )
+		        )
+		      )
+	`, rtID, shiftID, s.Version, strings.TrimSpace(req.Name), startNorm, endNorm, crosses,
+		req.LatenessToleranceMinutes, req.CheckInWindowBeforeMinutes, req.CheckInWindowAfterMinutes,
+		req.AbsentCutoffMinutes, req.MissingCheckoutCutoffMinutes, actorID, now, todayJkt); err != nil {
+		return nil, err
+	}
+
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}

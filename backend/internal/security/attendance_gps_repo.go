@@ -612,8 +612,10 @@ func (r *Repository) recordAttendanceCoreTx(
 		       s.check_in_window_before_minutes, s.check_in_window_after_minutes,
 		       s.absent_cutoff_minutes, s.missing_checkout_cutoff_minutes,
 		       s.scheduled_start_at, s.scheduled_end_at,
-		       ar.id, ar.status, ar.checked_in_at, ar.checked_out_at
+		       ar.id, ar.status, ar.checked_in_at, ar.checked_out_at,
+		       COALESCE(sc.is_active, true)
 		FROM security_schedules s
+		LEFT JOIN security_shift_configs sc ON sc.id = s.shift_config_id
 		LEFT JOIN LATERAL (
 			SELECT id, shift_date, status, checked_in_at, checked_out_at
 			FROM security_attendance_records
@@ -643,7 +645,7 @@ func (r *Repository) recordAttendanceCoreTx(
 	type candidate struct {
 		scheduleID, shiftConfigID, shiftDate, shiftName, startTime, endTime string
 		shiftVersion, tolMin, winBefore, winAfter, absentMin, missOutMin    int
-		crossesMidnight, isContinuous                                       bool
+		crossesMidnight, isContinuous, shiftConfigActive                    bool
 		schedStart, schedEnd                                                time.Time
 		attID, attStatus                                                    sql.NullString
 		checkedIn, checkedOut                                               sql.NullTime
@@ -659,6 +661,7 @@ func (r *Repository) recordAttendanceCoreTx(
 			&c.tolMin, &c.winBefore, &c.winAfter, &c.absentMin, &c.missOutMin,
 			&schedStartNull, &schedEndNull,
 			&c.attID, &c.attStatus, &c.checkedIn, &c.checkedOut,
+			&c.shiftConfigActive,
 		); err != nil {
 			rows.Close()
 			return nil, "", "", err
@@ -673,35 +676,30 @@ func (r *Repository) recordAttendanceCoreTx(
 			c.schedStart = schedStartNull.Time
 			c.schedEnd = schedEndNull.Time
 		} else {
-			nowJkt := now.In(JakartaLoc)
-			sh, sm, _, err1 := ParseHHMM(c.startTime)
-			eh, em, _, err2 := ParseHHMM(c.endTime)
-			if err1 == nil && err2 == nil {
-				tTodayStart := time.Date(nowJkt.Year(), nowJkt.Month(), nowJkt.Day(), sh, sm, 0, 0, JakartaLoc)
-				tTodayEnd := time.Date(nowJkt.Year(), nowJkt.Month(), nowJkt.Day(), eh, em, 0, 0, JakartaLoc)
-				if c.crossesMidnight || !tTodayEnd.After(tTodayStart) {
-					tTodayEnd = tTodayEnd.AddDate(0, 0, 1)
-				}
-				tYestStart := tTodayStart.AddDate(0, 0, -1)
-				tYestEnd := tTodayEnd.AddDate(0, 0, -1)
-
-				tailMin := c.missOutMin
-				if c.winAfter > tailMin {
-					tailMin = c.winAfter
-				}
-				if c.crossesMidnight && c.checkedIn.Valid && !c.checkedOut.Valid && !c.checkedIn.Time.Before(tYestStart.Add(-time.Duration(c.winBefore)*time.Minute)) && c.checkedIn.Time.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) {
-					c.schedStart = tYestStart.UTC()
-					c.schedEnd = tYestEnd.UTC()
-					c.shiftDate = tYestStart.Format("2006-01-02")
-				} else if c.crossesMidnight && nowJkt.Before(tTodayStart.Add(-time.Duration(c.winBefore)*time.Minute)) && !nowJkt.After(tYestEnd.Add(time.Duration(tailMin)*time.Minute)) {
-					c.schedStart = tYestStart.UTC()
-					c.schedEnd = tYestEnd.UTC()
-					c.shiftDate = tYestStart.Format("2006-01-02")
-				} else {
-					c.schedStart = tTodayStart.UTC()
-					c.schedEnd = tTodayEnd.UTC()
-					c.shiftDate = tTodayStart.Format("2006-01-02")
-				}
+			var cinPtr, coutPtr *time.Time
+			if c.checkedIn.Valid {
+				t := c.checkedIn.Time
+				cinPtr = &t
+			}
+			if c.checkedOut.Valid {
+				t := c.checkedOut.Time
+				coutPtr = &t
+			}
+			if occ, occErr := ResolveOperationalShiftOccurrence(
+				now,
+				c.startTime,
+				c.endTime,
+				c.crossesMidnight,
+				c.winBefore,
+				c.winAfter,
+				c.missOutMin,
+				cinPtr,
+				coutPtr,
+			); occErr == nil {
+				c.schedStart = occ.ShiftStart
+				c.schedEnd = occ.ShiftEnd
+				c.shiftDate = occ.ShiftDate
+				c.crossesMidnight = occ.IsOvernight
 			}
 		}
 
@@ -763,6 +761,9 @@ func (r *Repository) recordAttendanceCoreTx(
 	findOpenForCheckin := func() *candidate {
 		for i := range candidates {
 			c := &candidates[i]
+			if !c.shiftConfigActive {
+				continue
+			}
 			st := StatusBelumHadir
 			if c.attStatus.Valid {
 				st = c.attStatus.String
@@ -770,9 +771,8 @@ func (r *Repository) recordAttendanceCoreTx(
 			if c.checkedIn.Valid || st != StatusBelumHadir {
 				continue
 			}
-			openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-			closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
-			if !now.Before(openAt) && !now.After(closeAt) {
+			openAt, closeAt := ComputeCheckInWindow(c.schedStart, c.winBefore, c.winAfter)
+			if EvaluateCheckInTime(now, openAt, closeAt) == CheckInWindowOpen {
 				return c
 			}
 		}
@@ -794,12 +794,19 @@ func (r *Repository) recordAttendanceCoreTx(
 	case "check_in":
 		chosen = findOpenForCheckin()
 		if chosen == nil {
+			var sawTooEarly, sawInactive bool
 			for i := range candidates {
 				c := &candidates[i]
-				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
-				inWindow := !now.Before(openAt) && !now.After(closeAt)
-				if inWindow {
+				if !c.shiftConfigActive {
+					sawInactive = true
+					continue
+				}
+				openAt, closeAt := ComputeCheckInWindow(c.schedStart, c.winBefore, c.winAfter)
+				verdict := EvaluateCheckInTime(now, openAt, closeAt)
+				if verdict == CheckInWindowTooEarly {
+					sawTooEarly = true
+				}
+				if verdict == CheckInWindowOpen {
 					if c.checkedIn.Valid && !c.checkedOut.Valid {
 						return nil, "", "", newAppError(409, "already_checked_in", "you have already checked in for this shift", ErrAlreadyCheckedIn)
 					}
@@ -811,7 +818,13 @@ func (r *Repository) recordAttendanceCoreTx(
 					}
 				}
 			}
-			return nil, "", "", newAppError(400, "check_in_window_closed", "current time is outside your shift check-in window", ErrWindowClosed)
+			if sawInactive && !sawTooEarly {
+				return nil, "", "", newAppError(400, "shift_inactive", "konfigurasi shift sedang nonaktif", ErrWindowClosed)
+			}
+			if sawTooEarly {
+				return nil, "", "", newAppError(400, "check_in_window_closed", "waktu check-in belum dibuka untuk shift ini", ErrWindowClosed)
+			}
+			return nil, "", "", newAppError(400, "check_in_window_closed", "waktu check-in sudah berakhir untuk shift ini", ErrWindowClosed)
 		}
 	case "auto":
 		if c := findOpenForCheckout(); c != nil {
@@ -821,16 +834,29 @@ func (r *Repository) recordAttendanceCoreTx(
 			chosen = c
 			resolvedAction = "check_in"
 		} else {
+			var sawTooEarly, sawInactive bool
 			for i := range candidates {
 				c := &candidates[i]
-				openAt := c.schedStart.Add(-time.Duration(c.winBefore) * time.Minute)
-				closeAt := c.schedEnd.Add(time.Duration(c.winAfter) * time.Minute)
-				inWindow := !now.Before(openAt) && !now.After(closeAt)
-				if inWindow && c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang {
+				if !c.shiftConfigActive {
+					sawInactive = true
+					continue
+				}
+				openAt, closeAt := ComputeCheckInWindow(c.schedStart, c.winBefore, c.winAfter)
+				verdict := EvaluateCheckInTime(now, openAt, closeAt)
+				if verdict == CheckInWindowTooEarly {
+					sawTooEarly = true
+				}
+				if verdict == CheckInWindowOpen && c.attStatus.Valid && c.attStatus.String == StatusSudahAbsenPulang {
 					return nil, "", "", newAppError(409, "already_checked_out", "you have already completed attendance for this shift", ErrAlreadyCheckedOut)
 				}
 			}
-			return nil, "", "", newAppError(400, "check_in_window_closed", "current time is outside the allowed attendance window", ErrWindowClosed)
+			if sawInactive && !sawTooEarly {
+				return nil, "", "", newAppError(400, "shift_inactive", "konfigurasi shift sedang nonaktif", ErrWindowClosed)
+			}
+			if sawTooEarly {
+				return nil, "", "", newAppError(400, "check_in_window_closed", "waktu check-in belum dibuka untuk shift ini", ErrWindowClosed)
+			}
+			return nil, "", "", newAppError(400, "check_in_window_closed", "waktu check-in sudah berakhir untuk shift ini", ErrWindowClosed)
 		}
 	}
 

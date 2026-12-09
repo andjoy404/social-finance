@@ -86,7 +86,7 @@ func TestCheckInWindow_ShiftPagiAndOvernightRegression(t *testing.T) {
 		return fx, shiftCfgID
 	}
 
-	// Shift Pagi: 06:00 - 18:00 WIB, before=30m (05:30), after=240m (22:00)
+	// Shift Pagi: 06:00 - 18:00 WIB, before=30m (05:30), after=240m from shift_start (10:00)
 	baseDate := time.Date(2026, 12, 5, 0, 0, 0, 0, JakartaLoc)
 	pagiStart := time.Date(2026, 12, 5, 6, 0, 0, 0, JakartaLoc)
 	pagiEnd := time.Date(2026, 12, 5, 18, 0, 0, 0, JakartaLoc)
@@ -98,11 +98,10 @@ func TestCheckInWindow_ShiftPagiAndOvernightRegression(t *testing.T) {
 	}{
 		{"05:29_before_open_rejected", time.Date(2026, 12, 5, 5, 29, 0, 0, JakartaLoc), false},
 		{"05:30_exact_open_accepted", time.Date(2026, 12, 5, 5, 30, 0, 0, JakartaLoc), true},
-		{"09:00_actual_bug_case_accepted", time.Date(2026, 12, 5, 9, 0, 0, 0, JakartaLoc), true},
-		{"18:00_shift_end_accepted", time.Date(2026, 12, 5, 18, 0, 0, 0, JakartaLoc), true},
-		{"21:59_before_close_accepted", time.Date(2026, 12, 5, 21, 59, 0, 0, JakartaLoc), true},
-		{"22:00_exact_close_inclusive_accepted", time.Date(2026, 12, 5, 22, 0, 0, 0, JakartaLoc), true},
-		{"22:01_after_close_rejected", time.Date(2026, 12, 5, 22, 1, 0, 0, JakartaLoc), false},
+		{"09:00_mid_window_accepted", time.Date(2026, 12, 5, 9, 0, 0, 0, JakartaLoc), true},
+		{"09:59_before_close_accepted", time.Date(2026, 12, 5, 9, 59, 0, 0, JakartaLoc), true},
+		{"10:00_exact_close_inclusive_accepted", time.Date(2026, 12, 5, 10, 0, 0, 0, JakartaLoc), true},
+		{"10:01_after_close_rejected", time.Date(2026, 12, 5, 10, 1, 0, 0, JakartaLoc), false},
 	}
 
 	for _, tc := range pagiCases {
@@ -136,7 +135,7 @@ func TestCheckInWindow_ShiftPagiAndOvernightRegression(t *testing.T) {
 		})
 	}
 
-	// Shift Malam (overnight): 18:00 (Dec 5) - 06:00 (Dec 6) WIB, before=30m (17:30), after=240m (10:00 Dec 6)
+	// Shift Malam (overnight): 18:00 (Dec 5) - 06:00 (Dec 6) WIB, before=30m (17:30), after=240m from shift_start (22:00 Dec 5)
 	malamStart := time.Date(2026, 12, 5, 18, 0, 0, 0, JakartaLoc)
 	malamEnd := time.Date(2026, 12, 6, 6, 0, 0, 0, JakartaLoc)
 
@@ -147,9 +146,11 @@ func TestCheckInWindow_ShiftPagiAndOvernightRegression(t *testing.T) {
 	}{
 		{"17:29_before_open_rejected", time.Date(2026, 12, 5, 17, 29, 0, 0, JakartaLoc), false},
 		{"17:30_exact_open_accepted", time.Date(2026, 12, 5, 17, 30, 0, 0, JakartaLoc), true},
-		{"02:00_next_day_mid_shift_accepted", time.Date(2026, 12, 6, 2, 0, 0, 0, JakartaLoc), true},
-		{"10:00_next_day_exact_close_accepted", time.Date(2026, 12, 6, 10, 0, 0, 0, JakartaLoc), true},
-		{"10:01_next_day_after_close_rejected", time.Date(2026, 12, 6, 10, 1, 0, 0, JakartaLoc), false},
+		{"18:00_exact_start_accepted", time.Date(2026, 12, 5, 18, 0, 0, 0, JakartaLoc), true},
+		{"18:45_reported_bug_case_accepted", time.Date(2026, 12, 5, 18, 45, 0, 0, JakartaLoc), true},
+		{"21:59_before_close_accepted", time.Date(2026, 12, 5, 21, 59, 0, 0, JakartaLoc), true},
+		{"22:00_exact_close_inclusive_accepted", time.Date(2026, 12, 5, 22, 0, 0, 0, JakartaLoc), true},
+		{"22:01_after_close_rejected", time.Date(2026, 12, 5, 22, 1, 0, 0, JakartaLoc), false},
 	}
 
 	for _, tc := range overnightCases {

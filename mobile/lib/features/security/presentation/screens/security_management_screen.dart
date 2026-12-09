@@ -28,6 +28,7 @@ import '../providers/security_providers.dart';
 import '../utils/attendance_order.dart';
 import '../widgets/attendance_method_settings_section.dart';
 import '../widgets/attendance_status_badge.dart';
+import '../widgets/security_dialog_action_row.dart';
 import '../widgets/guest_visit_status_badge.dart';
 import '../widgets/security_photo_viewer.dart';
 import '../widgets/paket_detail_content.dart';
@@ -159,11 +160,9 @@ class _SecurityManagementScreenState
   int _resolveInitialTopTabIndex(List<_SecurityTopTab> visibleTabs) {
     final desired = switch (widget.mode) {
       SecurityManagementMode.officerPatrol ||
-      SecurityManagementMode.managePatrol =>
-        _SecurityTopTab.patroli,
+      SecurityManagementMode.managePatrol => _SecurityTopTab.patroli,
       SecurityManagementMode.officerPaket ||
-      SecurityManagementMode.managePaket =>
-        _SecurityTopTab.paket,
+      SecurityManagementMode.managePaket => _SecurityTopTab.paket,
       SecurityManagementMode.full => switch (widget.initialTopTabIndex ?? 0) {
         1 => _SecurityTopTab.absensi,
         2 => _SecurityTopTab.perangkat,
@@ -182,7 +181,10 @@ class _SecurityManagementScreenState
       final targetIdx = _topTabs.index;
       if (targetIdx != _lastTopTabIndex) {
         final prevTab =
-            _visibleTopTabs[_lastTopTabIndex.clamp(0, _visibleTopTabs.length - 1)];
+            _visibleTopTabs[_lastTopTabIndex.clamp(
+              0,
+              _visibleTopTabs.length - 1,
+            )];
         final leavingDirtyPatrol =
             prevTab == _SecurityTopTab.patroli &&
             (_isPatrolFormDirty || _submittingPatrol);
@@ -195,9 +197,10 @@ class _SecurityManagementScreenState
           _revertingTab = false;
           final allow = await FormNavigationGuard.confirmTabChange(
             context,
-            isDirty: leavingDirtyPatrol ? _isPatrolFormDirty : _isPaketFormDirty,
-            isSaving:
-                leavingDirtyPatrol ? _submittingPatrol : _submittingPaket,
+            isDirty: leavingDirtyPatrol
+                ? _isPatrolFormDirty
+                : _isPaketFormDirty,
+            isSaving: leavingDirtyPatrol ? _submittingPatrol : _submittingPaket,
           );
           if (!mounted || !allow) return;
           _revertingTab = true;
@@ -261,11 +264,9 @@ class _SecurityManagementScreenState
 
   String get _routePath => switch (widget.mode) {
     SecurityManagementMode.officerPatrol ||
-    SecurityManagementMode.managePatrol =>
-      '/home/patroli',
+    SecurityManagementMode.managePatrol => '/home/patroli',
     SecurityManagementMode.officerPaket ||
-    SecurityManagementMode.managePaket =>
-      '/home/paket',
+    SecurityManagementMode.managePaket => '/home/paket',
     SecurityManagementMode.full => '/home/security-management',
   };
 
@@ -287,8 +288,7 @@ class _SecurityManagementScreenState
     SecurityManagementMode.officerPatrol => _isPatrolFormDirty,
     SecurityManagementMode.officerPaket => _isPaketFormDirty,
     SecurityManagementMode.managePatrol ||
-    SecurityManagementMode.managePaket =>
-      false,
+    SecurityManagementMode.managePaket => false,
     SecurityManagementMode.full => _isPatrolFormDirty || _isPaketFormDirty,
   };
 
@@ -341,10 +341,15 @@ class _SecurityManagementScreenState
     _topTabs.addListener(_onTopTabsChanged);
     _kelolaTabs = TabController(length: 3, vsync: this);
     int absensiSubIndex = 0;
-    if (widget.initialSubTab == 'corrections' || widget.initialSubTab == 'koreksi') {
+    if (widget.initialSubTab == 'corrections' ||
+        widget.initialSubTab == 'koreksi') {
       absensiSubIndex = 1;
     }
-    _absensiTabs = TabController(length: 2, vsync: this, initialIndex: absensiSubIndex);
+    _absensiTabs = TabController(
+      length: 2,
+      vsync: this,
+      initialIndex: absensiSubIndex,
+    );
     int patrolSubIndex = 0;
     if (widget.initialSubTab == 'history' ||
         widget.initialSubTab == 'riwayat') {
@@ -371,12 +376,7 @@ class _SecurityManagementScreenState
       isDirty: () => _isInlineFormDirty,
       isSaving: () => _isInlineFormSaving,
     );
-    for (final ctrl in [
-      _kelolaTabs,
-      _absensiTabs,
-      _patroliTabs,
-      _paketTabs,
-    ]) {
+    for (final ctrl in [_kelolaTabs, _absensiTabs, _patroliTabs, _paketTabs]) {
       ctrl.addListener(() async {
         if (_revertingTab) return;
         if (!ctrl.indexIsChanging && mounted) {
@@ -392,7 +392,9 @@ class _SecurityManagementScreenState
           } else if (ctrl == _patroliTabs) {
             _lastPatroliSubTabIndex = _patroliTabs.index;
           }
-          if (ctrl == _paketTabs && _canPaketWrite && !_useSimplifiedPaketList) {
+          if (ctrl == _paketTabs &&
+              _canPaketWrite &&
+              !_useSimplifiedPaketList) {
             final moved = await _guardSubTabChange(
               controller: _paketTabs,
               previousIndex: _lastPaketSubTabIndex,
@@ -775,27 +777,20 @@ class _SecurityManagementScreenState
             ),
           ),
           actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
+            SecurityDialogActionRow(
+              cancelKey: const Key('patrol_template_cancel_button'),
+              submitKey: const Key('patrol_template_save_button'),
+              onCancel: () => FormNavigationGuard.requestModalClose(
                 ctx,
                 isDirty: isDirty(),
                 isSaving: false,
                 result: false,
               ),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () {
+              onSubmit: () {
                 if (formKey.currentState?.validate() == true) {
                   Navigator.pop(ctx, true);
                 }
               },
-              child: const Text('Simpan'),
             ),
           ],
         ),
@@ -1240,10 +1235,7 @@ class _SecurityManagementScreenState
                 ),
         ),
         actions: [
-          AppButton.danger(
-            text: 'Tutup',
-            onPressed: () => Navigator.pop(ctx),
-          ),
+          AppButton.danger(text: 'Tutup', onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );
@@ -1372,14 +1364,9 @@ class _SecurityManagementScreenState
   ) async {
     final noteCtrl = TextEditingController(text: report.receiverName);
     XFile? proofPhoto;
-    final snapshot = FormSnapshot({
-      'note': report.receiverName,
-      'photo': null,
-    });
-    bool isDirty() => snapshot.isDirty({
-      'note': noteCtrl.text,
-      'photo': proofPhoto?.path,
-    });
+    final snapshot = FormSnapshot({'note': report.receiverName, 'photo': null});
+    bool isDirty() =>
+        snapshot.isDirty({'note': noteCtrl.text, 'photo': proofPhoto?.path});
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1608,10 +1595,7 @@ class _SecurityManagementScreenState
                 ),
         ),
         actions: [
-          AppButton.danger(
-            text: 'Tutup',
-            onPressed: () => Navigator.pop(ctx),
-          ),
+          AppButton.danger(text: 'Tutup', onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );
@@ -1809,10 +1793,7 @@ class _SecurityManagementScreenState
           ),
         ),
         actions: [
-          AppButton.danger(
-            text: 'Tutup',
-            onPressed: () => Navigator.pop(ctx),
-          ),
+          AppButton.danger(text: 'Tutup', onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );
@@ -1935,23 +1916,16 @@ class _SecurityManagementScreenState
             ],
           ),
           actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
+            SecurityDialogActionRow(
+              cancelKey: const Key('pos_device_cancel_button'),
+              submitKey: const Key('pos_device_save_button'),
+              onCancel: () => FormNavigationGuard.requestModalClose(
                 ctx,
                 isDirty: isDirty(),
                 isSaving: false,
                 result: false,
               ),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Simpan'),
+              onSubmit: () => Navigator.pop(ctx, true),
             ),
           ],
         ),
@@ -2047,7 +2021,8 @@ class _SecurityManagementScreenState
                             ),
                           )
                           .toList(),
-                      onChanged: (v) => setDialog(() => selectedShift = v ?? ''),
+                      onChanged: (v) =>
+                          setDialog(() => selectedShift = v ?? ''),
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
@@ -2083,23 +2058,16 @@ class _SecurityManagementScreenState
               ),
             ),
             actions: [
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                ),
-                onPressed: () => FormNavigationGuard.requestModalClose(
+              SecurityDialogActionRow(
+                cancelKey: const Key('schedule_form_cancel_button'),
+                submitKey: const Key('schedule_form_save_button'),
+                onCancel: () => FormNavigationGuard.requestModalClose(
                   ctx,
                   isDirty: isDirty(),
                   isSaving: false,
                   result: false,
                 ),
-                child: const Text('Batal'),
-              ),
-              FilledButton(
-                onPressed: () => Navigator.pop(ctx, true),
-                child: const Text('Simpan'),
+                onSubmit: () => Navigator.pop(ctx, true),
               ),
             ],
           ),
@@ -2371,10 +2339,7 @@ class _SecurityManagementScreenState
           ],
         ),
         actions: [
-          AppButton.danger(
-            text: 'Tutup',
-            onPressed: () => Navigator.pop(ctx),
-          ),
+          AppButton.danger(text: 'Tutup', onPressed: () => Navigator.pop(ctx)),
         ],
       ),
     );
@@ -2875,12 +2840,13 @@ class _SecurityManagementScreenState
                             _patrolHistoryTab(),
                           ],
                         ),
-                        _SecurityTopTab.paket => _useSimplifiedPaketList
-                            ? _paketListTab()
-                            : TabBarView(
-                                controller: _paketTabs,
-                                children: [_paketFormTab(), _paketListTab()],
-                              ),
+                        _SecurityTopTab.paket =>
+                          _useSimplifiedPaketList
+                              ? _paketListTab()
+                              : TabBarView(
+                                  controller: _paketTabs,
+                                  children: [_paketFormTab(), _paketListTab()],
+                                ),
                       };
                     }).toList(),
                   ),
@@ -3459,7 +3425,9 @@ class _SecurityManagementScreenState
                   _statusBadge(c.requestedStatus),
                   const Spacer(),
                   Text(
-                    c.reason.length > 40 ? '${c.reason.substring(0, 40)}…' : c.reason,
+                    c.reason.length > 40
+                        ? '${c.reason.substring(0, 40)}…'
+                        : c.reason,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                       fontSize: 11,
@@ -3480,14 +3448,19 @@ class _SecurityManagementScreenState
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: (isPending ? AppColors.warning : (isApp ? AppColors.success : AppColors.danger))
-            .withValues(alpha: 0.12),
+        color:
+            (isPending
+                    ? AppColors.warning
+                    : (isApp ? AppColors.success : AppColors.danger))
+                .withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(4),
       ),
       child: Text(
         isPending ? 'Menunggu' : (isApp ? 'Disetujui' : 'Ditolak'),
         style: TextStyle(
-          color: isPending ? AppColors.warning : (isApp ? AppColors.success : AppColors.danger),
+          color: isPending
+              ? AppColors.warning
+              : (isApp ? AppColors.success : AppColors.danger),
           fontSize: 10,
           fontWeight: FontWeight.w700,
         ),
@@ -4136,8 +4109,9 @@ class _SecurityManagementScreenState
             return Container(
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xFF1E293B) : Colors.white,
-                borderRadius:
-                    const BorderRadius.vertical(top: Radius.circular(20)),
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(20),
+                ),
               ),
               child: Column(
                 children: [
@@ -4153,8 +4127,10 @@ class _SecurityManagementScreenState
                     ),
                   ),
                   Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
@@ -4176,10 +4152,7 @@ class _SecurityManagementScreenState
                   ),
                   const Divider(height: 1),
                   Expanded(
-                    child: PaketDetailContent(
-                      report: report,
-                      isModal: true,
-                    ),
+                    child: PaketDetailContent(report: report, isModal: true),
                   ),
                 ],
               ),
@@ -4359,292 +4332,304 @@ class _SecurityManagementScreenState
                           child: Padding(
                             padding: const EdgeInsets.all(12),
                             child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Icon(
-                                    Icons.inventory_2,
-                                    color: AppColors.seed,
-                                    size: 22,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Icon(
+                                      Icons.inventory_2,
+                                      color: AppColors.seed,
+                                      size: 22,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${r.receiverName} (${r.receiverHouseNumber})',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 14,
+                                            ),
+                                          ),
+                                          Text(
+                                            'Diterima: ${DateFormat('dd MMM yyyy, HH:mm').format(r.createdAt)} · Petugas: ${r.createdByName}',
+                                            style: TextStyle(
+                                              color: theme
+                                                  .colorScheme
+                                                  .onSurfaceVariant,
+                                              fontSize: 11,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const Divider(height: 16),
+                                ...r.items.map((it) {
+                                  final isDititipkan =
+                                      it.status == 'dititipkan';
+                                  final hours = DateTime.now()
+                                      .difference(it.createdAt)
+                                      .inHours;
+                                  final isOverdue = isDititipkan && hours >= 24;
+
+                                  return Container(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest
+                                          .withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
                                     child: Column(
                                       crossAxisAlignment:
                                           CrossAxisAlignment.start,
                                       children: [
-                                        Text(
-                                          '${r.receiverName} (${r.receiverHouseNumber})',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                        Text(
-                                          'Diterima: ${DateFormat('dd MMM yyyy, HH:mm').format(r.createdAt)} · Petugas: ${r.createdByName}',
-                                          style: TextStyle(
-                                            color: theme
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                            fontSize: 11,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const Divider(height: 16),
-                              ...r.items.map((it) {
-                                final isDititipkan = it.status == 'dititipkan';
-                                final hours = DateTime.now()
-                                    .difference(it.createdAt)
-                                    .inHours;
-                                final isOverdue = isDititipkan && hours >= 24;
-
-                                return Container(
-                                  margin: const EdgeInsets.only(bottom: 8),
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: theme
-                                        .colorScheme
-                                        .surfaceContainerHighest
-                                        .withValues(alpha: 0.25),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              it.description ?? 'Paket',
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w600,
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                          ),
-                                          if (isOverdue)
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: AppColors.danger
-                                                    .withValues(alpha: 0.15),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
+                                        Row(
+                                          children: [
+                                            Expanded(
                                               child: Text(
-                                                '> 24 Jam ($hours jam)',
+                                                it.description ?? 'Paket',
                                                 style: const TextStyle(
-                                                  color: AppColors.danger,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            )
-                                          else if (isDititipkan)
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: AppColors.warning
-                                                    .withValues(alpha: 0.15),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
-                                              child: const Text(
-                                                'Dititipkan',
-                                                style: TextStyle(
-                                                  color: AppColors.warning,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            )
-                                          else
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 6,
-                                                    vertical: 2,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                color: AppColors.success
-                                                    .withValues(alpha: 0.15),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
-                                              child: const Text(
-                                                'Sudah Diambil',
-                                                style: TextStyle(
-                                                  color: AppColors.success,
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.bold,
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 13,
                                                 ),
                                               ),
                                             ),
-                                        ],
-                                      ),
-                                      if (it.photos.isNotEmpty) ...[
-                                        const SizedBox(height: 8),
-                                        SizedBox(
-                                          height: 56,
-                                          child: ListView.separated(
-                                            scrollDirection: Axis.horizontal,
-                                            itemCount: it.photos.length,
-                                            separatorBuilder: (_, _) =>
-                                                const SizedBox(width: 8),
-                                            itemBuilder: (ctx, pIdx) {
-                                              final photo = it.photos[pIdx];
-                                              return GestureDetector(
-                                                onTap: () {
-                                                  final viewerItems = it.photos
-                                                      .where(
-                                                        (p) => p
-                                                            .imageUrl
-                                                            .isNotEmpty,
-                                                      )
-                                                      .map(
-                                                        (
-                                                          p,
-                                                        ) => SecurityPhotoViewerItem(
-                                                          imageUrl: p.imageUrl,
-                                                          title:
-                                                              it.description ??
-                                                              'Paket',
-                                                          subtitle:
-                                                              photo.photoType ==
-                                                                  'bukti_pengambilan'
-                                                              ? 'Bukti Pengambilan'
-                                                              : 'Foto Paket',
-                                                        ),
-                                                      )
-                                                      .toList();
-                                                  if (viewerItems.isNotEmpty) {
-                                                    SecurityPhotoViewerScreen.show(
-                                                      context,
-                                                      photos: viewerItems,
-                                                      initialIndex:
-                                                          pIdx <
-                                                              viewerItems.length
-                                                          ? pIdx
-                                                          : 0,
-                                                    );
-                                                  } else {
-                                                    _viewPaketPhotos(it);
-                                                  }
-                                                },
-                                                child: ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(6),
-                                                  child: Container(
-                                                    width: 56,
-                                                    height: 56,
-                                                    decoration: BoxDecoration(
-                                                      border: Border.all(
-                                                        color: AppColors
-                                                            .lightBorder,
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            6,
-                                                          ),
+                                            if (isOverdue)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
                                                     ),
-                                                    child:
-                                                        photo
-                                                            .imageUrl
-                                                            .isNotEmpty
-                                                        ? AuthenticatedNetworkImage(
-                                                            imageUrl:
-                                                                photo.imageUrl,
-                                                            width: 56,
-                                                            height: 56,
-                                                            fit: BoxFit.cover,
-                                                          )
-                                                        : const Center(
-                                                            child: Icon(
-                                                              Icons
-                                                                  .broken_image,
-                                                              size: 20,
-                                                            ),
-                                                          ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.danger
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: Text(
+                                                  '> 24 Jam ($hours jam)',
+                                                  style: const TextStyle(
+                                                    color: AppColors.danger,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
                                                   ),
                                                 ),
-                                              );
-                                            },
-                                          ),
-                                        ),
-                                      ],
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          if (it.photos.isNotEmpty)
-                                            TextButton.icon(
-                                              icon: const Icon(
-                                                Icons.photo_outlined,
-                                                size: 16,
+                                              )
+                                            else if (isDititipkan)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.warning
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: const Text(
+                                                  'Dititipkan',
+                                                  style: TextStyle(
+                                                    color: AppColors.warning,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
+                                              )
+                                            else
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: AppColors.success
+                                                      .withValues(alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                ),
+                                                child: const Text(
+                                                  'Sudah Diambil',
+                                                  style: TextStyle(
+                                                    color: AppColors.success,
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.bold,
+                                                  ),
+                                                ),
                                               ),
-                                              label: Text(
-                                                'Foto (${it.photos.length})',
-                                                style: const TextStyle(
+                                          ],
+                                        ),
+                                        if (it.photos.isNotEmpty) ...[
+                                          const SizedBox(height: 8),
+                                          SizedBox(
+                                            height: 56,
+                                            child: ListView.separated(
+                                              scrollDirection: Axis.horizontal,
+                                              itemCount: it.photos.length,
+                                              separatorBuilder: (_, _) =>
+                                                  const SizedBox(width: 8),
+                                              itemBuilder: (ctx, pIdx) {
+                                                final photo = it.photos[pIdx];
+                                                return GestureDetector(
+                                                  onTap: () {
+                                                    final viewerItems = it
+                                                        .photos
+                                                        .where(
+                                                          (p) => p
+                                                              .imageUrl
+                                                              .isNotEmpty,
+                                                        )
+                                                        .map(
+                                                          (
+                                                            p,
+                                                          ) => SecurityPhotoViewerItem(
+                                                            imageUrl:
+                                                                p.imageUrl,
+                                                            title:
+                                                                it.description ??
+                                                                'Paket',
+                                                            subtitle:
+                                                                photo.photoType ==
+                                                                    'bukti_pengambilan'
+                                                                ? 'Bukti Pengambilan'
+                                                                : 'Foto Paket',
+                                                          ),
+                                                        )
+                                                        .toList();
+                                                    if (viewerItems
+                                                        .isNotEmpty) {
+                                                      SecurityPhotoViewerScreen.show(
+                                                        context,
+                                                        photos: viewerItems,
+                                                        initialIndex:
+                                                            pIdx <
+                                                                viewerItems
+                                                                    .length
+                                                            ? pIdx
+                                                            : 0,
+                                                      );
+                                                    } else {
+                                                      _viewPaketPhotos(it);
+                                                    }
+                                                  },
+                                                  child: ClipRRect(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          6,
+                                                        ),
+                                                    child: Container(
+                                                      width: 56,
+                                                      height: 56,
+                                                      decoration: BoxDecoration(
+                                                        border: Border.all(
+                                                          color: AppColors
+                                                              .lightBorder,
+                                                        ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              6,
+                                                            ),
+                                                      ),
+                                                      child:
+                                                          photo
+                                                              .imageUrl
+                                                              .isNotEmpty
+                                                          ? AuthenticatedNetworkImage(
+                                                              imageUrl: photo
+                                                                  .imageUrl,
+                                                              width: 56,
+                                                              height: 56,
+                                                              fit: BoxFit.cover,
+                                                            )
+                                                          : const Center(
+                                                              child: Icon(
+                                                                Icons
+                                                                    .broken_image,
+                                                                size: 20,
+                                                              ),
+                                                            ),
+                                                    ),
+                                                  ),
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ],
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            if (it.photos.isNotEmpty)
+                                              TextButton.icon(
+                                                icon: const Icon(
+                                                  Icons.photo_outlined,
+                                                  size: 16,
+                                                ),
+                                                label: Text(
+                                                  'Foto (${it.photos.length})',
+                                                  style: const TextStyle(
+                                                    fontSize: 11,
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    _viewPaketPhotos(it),
+                                              )
+                                            else
+                                              const SizedBox.shrink(),
+                                            if (isDititipkan &&
+                                                _canPaketStatusChange)
+                                              FilledButton.tonalIcon(
+                                                icon: const Icon(
+                                                  Icons.assignment_turned_in,
+                                                  size: 16,
+                                                ),
+                                                label: const Text(
+                                                  'Serah Terima',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                                onPressed: () =>
+                                                    _openSerahTerimaDialog(
+                                                      r,
+                                                      it,
+                                                    ),
+                                              ),
+                                            if (!isDititipkan &&
+                                                it.statusChangedAt != null)
+                                              Text(
+                                                'Diambil: ${DateFormat('dd/MM HH:mm').format(it.statusChangedAt!)}',
+                                                style: TextStyle(
+                                                  color: theme
+                                                      .colorScheme
+                                                      .onSurfaceVariant,
                                                   fontSize: 11,
                                                 ),
                                               ),
-                                              onPressed: () =>
-                                                  _viewPaketPhotos(it),
-                                            )
-                                          else
-                                            const SizedBox.shrink(),
-                                          if (isDititipkan &&
-                                              _canPaketStatusChange)
-                                            FilledButton.tonalIcon(
-                                              icon: const Icon(
-                                                Icons.assignment_turned_in,
-                                                size: 16,
-                                              ),
-                                              label: const Text(
-                                                'Serah Terima',
-                                                style: TextStyle(fontSize: 12),
-                                              ),
-                                              onPressed: () =>
-                                                  _openSerahTerimaDialog(r, it),
-                                            ),
-                                          if (!isDititipkan &&
-                                              it.statusChangedAt != null)
-                                            Text(
-                                              'Diambil: ${DateFormat('dd/MM HH:mm').format(it.statusChangedAt!)}',
-                                              style: TextStyle(
-                                                color: theme
-                                                    .colorScheme
-                                                    .onSurfaceVariant,
-                                                fontSize: 11,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                );
-                              }),
-                            ],
+                                          ],
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    );
+                      );
                     },
                   ),
           ),
@@ -4783,21 +4768,21 @@ class _SecurityManagementScreenState
                         children: [
                           IconButton(
                             icon: const Icon(Icons.vpn_key_outlined),
-                                  color: AppColors.accent,
-                                  tooltip: 'Token Baru',
-                                  onPressed: () => _rotatePairingToken(d),
-                                ),
-                                IconButton(
-                                  icon: const Icon(Icons.power_settings_new),
-                                  tooltip: 'Cabut',
-                                  onPressed: () => _revokeDevice(d),
-                                ),
-                              ],
-                            )
-                          : null,
-                    ),
-                  ),
-                ),
+                            color: AppColors.accent,
+                            tooltip: 'Token Baru',
+                            onPressed: () => _rotatePairingToken(d),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.power_settings_new),
+                            tooltip: 'Cabut',
+                            onPressed: () => _revokeDevice(d),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
+            ),
+          ),
       ],
     ),
   );
@@ -4844,6 +4829,10 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
   final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameController;
   late final TextEditingController _toleranceController;
+  late final TextEditingController _absentCutoffController;
+  late final TextEditingController _checkInBeforeController;
+  late final TextEditingController _checkInAfterController;
+  late final TextEditingController _missingCheckoutController;
   late TimeOfDay _startTime;
   late TimeOfDay _endTime;
   late bool _crosses;
@@ -4855,6 +4844,10 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
   Map<String, Object?> _currentValues() => {
     'name': _nameController.text,
     'tolerance': _toleranceController.text,
+    'absentCutoff': _absentCutoffController.text,
+    'checkInBefore': _checkInBeforeController.text,
+    'checkInAfter': _checkInAfterController.text,
+    'missingCheckout': _missingCheckoutController.text,
     'startHour': _startTime.hour,
     'startMinute': _startTime.minute,
     'endHour': _endTime.hour,
@@ -4865,6 +4858,9 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
 
   bool get _isDirty => _snapshot.isDirty(_currentValues());
 
+  bool _isEndBeforeOrEqualStart(TimeOfDay s, TimeOfDay e) =>
+      (e.hour * 60 + e.minute) <= (s.hour * 60 + s.minute);
+
   @override
   void initState() {
     super.initState();
@@ -4872,9 +4868,23 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
     _toleranceController = TextEditingController(
       text: '${widget.item?.latenessToleranceMinutes ?? 15}',
     );
+    _absentCutoffController = TextEditingController(
+      text: '${widget.item?.absentCutoffMinutes ?? 60}',
+    );
+    _checkInBeforeController = TextEditingController(
+      text: '${widget.item?.checkInWindowBeforeMinutes ?? 30}',
+    );
+    _checkInAfterController = TextEditingController(
+      text: '${widget.item?.checkInWindowAfterMinutes ?? 60}',
+    );
+    _missingCheckoutController = TextEditingController(
+      text: '${widget.item?.missingCheckoutCutoffMinutes ?? 120}',
+    );
     _startTime = widget.initialStartTime;
     _endTime = widget.initialEndTime;
-    _crosses = widget.item?.crossesMidnight ?? false;
+    _crosses =
+        widget.item?.crossesMidnight ??
+        _isEndBeforeOrEqualStart(_startTime, _endTime);
     _isActive = widget.item?.isActive ?? true;
     _snapshot = FormSnapshot(_currentValues());
   }
@@ -4883,6 +4893,10 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
   void dispose() {
     _nameController.dispose();
     _toleranceController.dispose();
+    _absentCutoffController.dispose();
+    _checkInBeforeController.dispose();
+    _checkInAfterController.dispose();
+    _missingCheckoutController.dispose();
     super.dispose();
   }
 
@@ -4902,19 +4916,25 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
       _formError = null;
     });
 
+    final crossesMidnight =
+        _crosses || _isEndBeforeOrEqualStart(_startTime, _endTime);
     final payload = {
       'name': _nameController.text.trim(),
       'start_time':
           '${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
       'end_time':
           '${_endTime.hour.toString().padLeft(2, '0')}:${_endTime.minute.toString().padLeft(2, '0')}',
-      'crosses_midnight': _crosses,
+      'crosses_midnight': crossesMidnight,
       'lateness_tolerance_minutes':
           int.tryParse(_toleranceController.text.trim()) ?? 15,
-      'check_in_window_before_minutes': 60,
-      'check_in_window_after_minutes': 120,
-      'absent_cutoff_minutes': 120,
-      'missing_checkout_cutoff_minutes': 180,
+      'absent_cutoff_minutes':
+          int.tryParse(_absentCutoffController.text.trim()) ?? 60,
+      'check_in_window_before_minutes':
+          int.tryParse(_checkInBeforeController.text.trim()) ?? 30,
+      'check_in_window_after_minutes':
+          int.tryParse(_checkInAfterController.text.trim()) ?? 60,
+      'missing_checkout_cutoff_minutes':
+          int.tryParse(_missingCheckoutController.text.trim()) ?? 120,
       'is_active': _isActive,
     };
 
@@ -4945,179 +4965,248 @@ class _ShiftFormDialogState extends State<_ShiftFormDialog> {
       popResult: null,
       child: AlertDialog(
         title: Text(widget.item == null ? 'Tambah Shift' : 'Ubah Shift'),
-      content: SingleChildScrollView(
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (_formError != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  margin: const EdgeInsets.only(bottom: 12),
-                  decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.errorContainer,
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.error_outline,
-                        size: 18,
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _formError!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                            fontSize: 13,
+        content: SingleChildScrollView(
+          child: Form(
+            key: _formKey,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_formError != null) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.error_outline,
+                          size: 18,
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _formError!,
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                              fontSize: 13,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                ],
+                TextFormField(
+                  key: const Key('shift_name_field'),
+                  controller: _nameController,
+                  enabled: !_isSubmitting,
+                  decoration: const InputDecoration(
+                    labelText: 'Nama Shift *',
+                    hintText: 'Contoh: Shift Malam',
+                  ),
+                  validator: (v) {
+                    final trimmed = v?.trim() ?? '';
+                    if (trimmed.isEmpty) {
+                      return 'Nama shift wajib diisi';
+                    }
+                    if (trimmed.length < 2 || trimmed.length > 80) {
+                      return 'Nama shift harus antara 2 dan 80 karakter';
+                    }
+                    return null;
+                  },
                 ),
-              ],
-              TextFormField(
-                controller: _nameController,
-                enabled: !_isSubmitting,
-                decoration: const InputDecoration(
-                  labelText: 'Nama shift *',
-                  hintText: 'Contoh: Shift Pagi',
+                const SizedBox(height: 8),
+                ListTile(
+                  key: const Key('shift_start_time_tile'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Jam Mulai (WIB) *'),
+                  subtitle: Text(
+                    '${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
+                  ),
+                  trailing: const Icon(
+                    Icons.access_time,
+                    color: AppColors.accent,
+                  ),
+                  onTap: _isSubmitting
+                      ? null
+                      : () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: _startTime,
+                          );
+                          if (picked != null && mounted) {
+                            setState(() {
+                              _startTime = picked;
+                              if (_isEndBeforeOrEqualStart(
+                                _startTime,
+                                _endTime,
+                              )) {
+                                _crosses = true;
+                              }
+                              _formError = null;
+                            });
+                          }
+                        },
                 ),
-                validator: (v) {
-                  final trimmed = v?.trim() ?? '';
-                  if (trimmed.isEmpty) {
-                    return 'Nama shift wajib diisi';
-                  }
-                  if (trimmed.length < 2 || trimmed.length > 80) {
-                    return 'Nama shift harus antara 2 dan 80 karakter';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 8),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Jam mulai *'),
-                subtitle: Text(
-                  '${_startTime.hour.toString().padLeft(2, '0')}:${_startTime.minute.toString().padLeft(2, '0')}',
+                ListTile(
+                  key: const Key('shift_end_time_tile'),
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Jam Selesai (WIB) *'),
+                  subtitle: Text(
+                    '${_endTime.hour.toString().padLeft(2, '0')}:${_endTime.minute.toString().padLeft(2, '0')}',
+                  ),
+                  trailing: const Icon(
+                    Icons.access_time,
+                    color: AppColors.accent,
+                  ),
+                  onTap: _isSubmitting
+                      ? null
+                      : () async {
+                          final picked = await showTimePicker(
+                            context: context,
+                            initialTime: _endTime,
+                          );
+                          if (picked != null && mounted) {
+                            setState(() {
+                              _endTime = picked;
+                              if (_isEndBeforeOrEqualStart(
+                                _startTime,
+                                _endTime,
+                              )) {
+                                _crosses = true;
+                              }
+                              _formError = null;
+                            });
+                          }
+                        },
                 ),
-                trailing: const Icon(
-                  Icons.access_time,
-                  color: AppColors.accent,
-                ),
-                onTap: _isSubmitting
-                    ? null
-                    : () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _startTime,
-                        );
-                        if (picked != null && mounted) {
-                          setState(() {
-                            _startTime = picked;
-                            _formError = null;
-                          });
-                        }
-                      },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Jam selesai *'),
-                subtitle: Text(
-                  '${_endTime.hour.toString().padLeft(2, '0')}:${_endTime.minute.toString().padLeft(2, '0')}',
-                ),
-                trailing: const Icon(
-                  Icons.access_time,
-                  color: AppColors.accent,
-                ),
-                onTap: _isSubmitting
-                    ? null
-                    : () async {
-                        final picked = await showTimePicker(
-                          context: context,
-                          initialTime: _endTime,
-                        );
-                        if (picked != null && mounted) {
-                          setState(() {
-                            _endTime = picked;
-                            _formError = null;
-                          });
-                        }
-                      },
-              ),
-              TextFormField(
-                controller: _toleranceController,
-                enabled: !_isSubmitting,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Toleransi keterlambatan (menit) *',
-                ),
-                validator: (v) {
-                  final val = int.tryParse(v?.trim() ?? '');
-                  if (val == null || val < 0 || val > 240) {
-                    return 'Toleransi keterlambatan harus antara 0 dan 240 menit';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                value: _crosses,
-                title: const Text('Melewati tengah malam'),
-                onChanged: _isSubmitting
-                    ? null
-                    : (v) => setState(() => _crosses = v),
-              ),
-              if (widget.item != null)
                 SwitchListTile(
+                  key: const Key('shift_crosses_midnight_switch'),
+                  contentPadding: EdgeInsets.zero,
+                  value: _crosses,
+                  title: const Text('Shift Lintas Tengah Malam'),
+                  onChanged: _isSubmitting
+                      ? null
+                      : (v) => setState(() => _crosses = v),
+                ),
+                const SizedBox(height: 6),
+                TextFormField(
+                  key: const Key('shift_tolerance_field'),
+                  controller: _toleranceController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Toleransi Telat (menit) *',
+                  ),
+                  validator: (v) {
+                    final val = int.tryParse(v?.trim() ?? '');
+                    if (val == null || val < 0 || val > 240) {
+                      return 'Toleransi telat harus antara 0 dan 240 menit';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: const Key('shift_absent_cutoff_field'),
+                  controller: _absentCutoffController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Batas Alpa (menit) *',
+                  ),
+                  validator: (v) {
+                    final val = int.tryParse(v?.trim() ?? '');
+                    if (val == null || val < 0 || val > 480) {
+                      return 'Batas alpa harus antara 0 dan 480 menit';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: const Key('shift_checkin_before_field'),
+                  controller: _checkInBeforeController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Buka Check-In Sebelum (menit) *',
+                  ),
+                  validator: (v) {
+                    final val = int.tryParse(v?.trim() ?? '');
+                    if (val == null || val < 0 || val > 360) {
+                      return 'Buka Check-In sebelum harus antara 0 dan 360 menit';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: const Key('shift_checkin_after_field'),
+                  controller: _checkInAfterController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Tutup Check-In Sesudah (menit) *',
+                  ),
+                  validator: (v) {
+                    final val = int.tryParse(v?.trim() ?? '');
+                    if (val == null || val < 0 || val > 480) {
+                      return 'Tutup Check-In sesudah harus antara 0 dan 480 menit';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                TextFormField(
+                  key: const Key('shift_missing_checkout_field'),
+                  controller: _missingCheckoutController,
+                  enabled: !_isSubmitting,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Batas Lupa Checkout (menit) *',
+                  ),
+                  validator: (v) {
+                    final val = int.tryParse(v?.trim() ?? '');
+                    if (val == null || val < 0 || val > 720) {
+                      return 'Batas lupa checkout harus antara 0 dan 720 menit';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  key: const Key('shift_is_active_switch'),
                   contentPadding: EdgeInsets.zero,
                   value: _isActive,
-                  title: const Text('Status aktif'),
+                  title: const Text('Aktif'),
                   onChanged: _isSubmitting
                       ? null
                       : (v) => setState(() => _isActive = v),
                 ),
-            ],
+              ],
+            ),
           ),
         ),
-      ),
-      actions: [
-        ElevatedButton(
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppColors.danger,
-            foregroundColor: Colors.white,
-            elevation: 0,
+        actions: [
+          SecurityDialogActionRow(
+            cancelKey: const Key('shift_form_cancel_button'),
+            submitKey: const Key('shift_form_save_button'),
+            isSubmitting: _isSubmitting,
+            onCancel: () => FormNavigationGuard.requestModalClose(
+              context,
+              isDirty: _isDirty,
+              isSaving: _isSubmitting,
+              result: null,
+            ),
+            onSubmit: _submit,
           ),
-          onPressed: _isSubmitting
-              ? null
-              : () => FormNavigationGuard.requestModalClose(
-                  context,
-                  isDirty: _isDirty,
-                  isSaving: _isSubmitting,
-                  result: null,
-                ),
-          child: const Text('Batal'),
-        ),
-        FilledButton(
-          onPressed: _isSubmitting ? null : _submit,
-          child: _isSubmitting
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text('Simpan'),
-        ),
-      ],
+        ],
       ),
     );
   }

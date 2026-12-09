@@ -28,6 +28,7 @@ import '../../data/security_models.dart';
 import '../providers/security_providers.dart';
 import '../widgets/security_waste_list.dart';
 import '../widgets/pos_resident_image.dart';
+import '../widgets/security_dialog_action_row.dart';
 
 class PosKioskScreen extends ConsumerStatefulWidget {
   const PosKioskScreen({super.key});
@@ -366,240 +367,243 @@ class _PosKioskScreenState extends ConsumerState<PosKioskScreen>
             popResult: false,
             child: AlertDialog(
               title: const Text('Catat Tamu Masuk'),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Nama Tamu *',
-                      border: OutlineInputBorder(),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Tamu *',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: phoneCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'No. HP (Opsional)',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: phoneCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'No. HP (Opsional)',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.phone,
                     ),
-                    keyboardType: TextInputType.phone,
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: destinationCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Rumah / Tujuan *',
-                      hintText: 'Contoh: Rumah No. 12 Pak Budi',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: destinationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Rumah / Tujuan *',
+                        hintText: 'Contoh: Rumah No. 12 Pak Budi',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: purposeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Keperluan *',
-                      hintText: 'Contoh: Mengantar Paket / Bertamu',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: purposeCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Keperluan *',
+                        hintText: 'Contoh: Mengantar Paket / Bertamu',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: plateCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Plat Kendaraan (Opsional)',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: plateCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Plat Kendaraan (Opsional)',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: notesCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Catatan (Opsional)',
-                      border: OutlineInputBorder(),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: notesCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Catatan (Opsional)',
+                        border: OutlineInputBorder(),
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    'Foto Tamu (Kamera Lapangan)',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
+                    const SizedBox(height: 14),
+                    Text(
+                      'Foto Tamu (Kamera Lapangan)',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  if (capturedPhoto != null) ...[
-                    Row(
-                      children: [
-                        GestureDetector(
-                          onTap: () =>
-                              _showPhotoPreview(ctx, capturedPhoto!.path),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Container(
-                              width: 80,
-                              height: 80,
-                              decoration: BoxDecoration(
-                                border: Border.all(
-                                  color: AppColors.accent,
-                                  width: 2,
-                                ),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Image.file(
-                                File(capturedPhoto!.path),
+                    const SizedBox(height: 8),
+                    if (capturedPhoto != null) ...[
+                      Row(
+                        children: [
+                          GestureDetector(
+                            onTap: () =>
+                                _showPhotoPreview(ctx, capturedPhoto!.path),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
                                 width: 80,
                                 height: 80,
-                                fit: BoxFit.cover,
+                                decoration: BoxDecoration(
+                                  border: Border.all(
+                                    color: AppColors.accent,
+                                    width: 2,
+                                  ),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Image.file(
+                                  File(capturedPhoto!.path),
+                                  width: 80,
+                                  height: 80,
+                                  fit: BoxFit.cover,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              OutlinedButton.icon(
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text(
-                                  'Ambil Ulang',
-                                  style: TextStyle(fontSize: 12),
-                                ),
-                                onPressed: isProcessingCamera
-                                    ? null
-                                    : () async {
-                                        setDialogState(
-                                          () => isProcessingCamera = true,
-                                        );
-                                        try {
-                                          final picker = ImagePicker();
-                                          final photo = await picker.pickImage(
-                                            source: ImageSource.camera,
-                                            imageQuality: 85,
-                                            maxWidth: 1280,
-                                          );
-                                          if (photo != null) {
-                                            setDialogState(
-                                              () => capturedPhoto = photo,
-                                            );
-                                          }
-                                        } catch (e) {
-                                          if (mounted) {
-                                            ScaffoldMessenger.of(
-                                              context,
-                                            ).showSnackBar(
-                                              SnackBar(
-                                                content: Text(
-                                                  'Gagal mengakses kamera: $e',
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                        } finally {
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                OutlinedButton.icon(
+                                  icon: const Icon(Icons.refresh, size: 16),
+                                  label: const Text(
+                                    'Ambil Ulang',
+                                    style: TextStyle(fontSize: 12),
+                                  ),
+                                  onPressed: isProcessingCamera
+                                      ? null
+                                      : () async {
                                           setDialogState(
-                                            () => isProcessingCamera = false,
+                                            () => isProcessingCamera = true,
                                           );
-                                        }
-                                      },
-                              ),
-                              const SizedBox(height: 4),
-                              TextButton.icon(
-                                icon: const Icon(
-                                  Icons.delete_outline,
-                                  size: 16,
-                                  color: AppColors.danger,
+                                          try {
+                                            final picker = ImagePicker();
+                                            final photo = await picker
+                                                .pickImage(
+                                                  source: ImageSource.camera,
+                                                  imageQuality: 85,
+                                                  maxWidth: 1280,
+                                                );
+                                            if (photo != null) {
+                                              setDialogState(
+                                                () => capturedPhoto = photo,
+                                              );
+                                            }
+                                          } catch (e) {
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(
+                                                context,
+                                              ).showSnackBar(
+                                                SnackBar(
+                                                  content: Text(
+                                                    'Gagal mengakses kamera: $e',
+                                                  ),
+                                                ),
+                                              );
+                                            }
+                                          } finally {
+                                            setDialogState(
+                                              () => isProcessingCamera = false,
+                                            );
+                                          }
+                                        },
                                 ),
-                                label: const Text(
-                                  'Hapus Foto',
-                                  style: TextStyle(
-                                    fontSize: 12,
+                                const SizedBox(height: 4),
+                                TextButton.icon(
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 16,
                                     color: AppColors.danger,
                                   ),
-                                ),
-                                onPressed: isProcessingCamera
-                                    ? null
-                                    : () {
-                                        setDialogState(
-                                          () => capturedPhoto = null,
-                                        );
-                                      },
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else ...[
-                    OutlinedButton.icon(
-                      icon: isProcessingCamera
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.camera_alt_outlined),
-                      label: const Text('Ambil Foto Tamu (Kamera)'),
-                      onPressed: isProcessingCamera
-                          ? null
-                          : () async {
-                              setDialogState(() => isProcessingCamera = true);
-                              try {
-                                final picker = ImagePicker();
-                                final photo = await picker.pickImage(
-                                  source: ImageSource.camera,
-                                  imageQuality: 85,
-                                  maxWidth: 1280,
-                                );
-                                if (photo != null) {
-                                  setDialogState(() => capturedPhoto = photo);
-                                }
-                              } catch (e) {
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text(
-                                        'Gagal mengakses kamera: $e',
-                                      ),
+                                  label: const Text(
+                                    'Hapus Foto',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppColors.danger,
                                     ),
+                                  ),
+                                  onPressed: isProcessingCamera
+                                      ? null
+                                      : () {
+                                          setDialogState(
+                                            () => capturedPhoto = null,
+                                          );
+                                        },
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      OutlinedButton.icon(
+                        icon: isProcessingCamera
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.camera_alt_outlined),
+                        label: const Text('Ambil Foto Tamu (Kamera)'),
+                        onPressed: isProcessingCamera
+                            ? null
+                            : () async {
+                                setDialogState(() => isProcessingCamera = true);
+                                try {
+                                  final picker = ImagePicker();
+                                  final photo = await picker.pickImage(
+                                    source: ImageSource.camera,
+                                    imageQuality: 85,
+                                    maxWidth: 1280,
+                                  );
+                                  if (photo != null) {
+                                    setDialogState(() => capturedPhoto = photo);
+                                  }
+                                } catch (e) {
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Gagal mengakses kamera: $e',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } finally {
+                                  setDialogState(
+                                    () => isProcessingCamera = false,
                                   );
                                 }
-                              } finally {
-                                setDialogState(
-                                  () => isProcessingCamera = false,
-                                );
-                              }
-                            },
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            actions: [
-              ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.danger,
-                  foregroundColor: Colors.white,
-                  elevation: 0,
-                ),
-                onPressed: isProcessingCamera
-                    ? null
-                    : () => FormNavigationGuard.requestModalClose(
-                        ctx,
-                        isDirty: isDirty(),
-                        isSaving: isProcessingCamera,
-                        result: false,
+                              },
                       ),
-                child: const Text('Batal'),
+                    ],
+                  ],
+                ),
               ),
-              ElevatedButton(
-                onPressed: isProcessingCamera
-                    ? null
-                    : () => Navigator.of(ctx).pop(true),
-                child: const Text('Simpan Tamu'),
-              ),
-            ],
+              actions: [
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.danger,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                  ),
+                  onPressed: isProcessingCamera
+                      ? null
+                      : () => FormNavigationGuard.requestModalClose(
+                          ctx,
+                          isDirty: isDirty(),
+                          isSaving: isProcessingCamera,
+                          result: false,
+                        ),
+                  child: const Text('Batal'),
+                ),
+                ElevatedButton(
+                  onPressed: isProcessingCamera
+                      ? null
+                      : () => Navigator.of(ctx).pop(true),
+                  child: const Text('Simpan Tamu'),
+                ),
+              ],
             ),
           ),
         );
@@ -1357,23 +1361,16 @@ class _PosKioskScreenState extends ConsumerState<PosKioskScreen>
             ),
           ),
           actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
+            SecurityDialogActionRow(
+              cancelKey: const Key('pos_note_cancel_button'),
+              submitKey: const Key('pos_note_save_button'),
+              onCancel: () => FormNavigationGuard.requestModalClose(
                 ctx,
                 isDirty: isDirty(),
                 isSaving: false,
                 result: false,
               ),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Simpan'),
+              onSubmit: () => Navigator.of(ctx).pop(true),
             ),
           ],
         ),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -27,7 +29,7 @@ class SecurityAbsenScreen extends ConsumerStatefulWidget {
 }
 
 class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabController;
   bool _loading = true;
   String? _error;
@@ -39,20 +41,72 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
   GpsLocationException? _gpsError;
   bool _gpsAcquiring = false;
   bool _gpsSubmitting = false;
+  int _gpsRequestSeq = 0;
+  StreamSubscription<GpsPositionSnapshot>? _gpsStreamSub;
   List<ShiftSwap> _swaps = [];
   List<AttendanceCorrection> _corrections = [];
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 2, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadData());
   }
 
   @override
   void dispose() {
+    _stopGpsWatch();
+    WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final settings = _attendanceSettings;
+    if (settings == null || !settings.isGps) return;
+    if (state == AppLifecycleState.resumed) {
+      _startGpsWatch();
+      _acquireGpsPreview();
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive) {
+      _stopGpsWatch();
+    }
+  }
+
+  void _startGpsWatch() {
+    _gpsStreamSub?.cancel();
+    _gpsStreamSub = null;
+    final settings = _attendanceSettings;
+    if (settings == null || !settings.isGps) return;
+    final gpsSvc = ref.read(gpsLocationServiceProvider);
+    if (gpsSvc is! StreamableGpsLocationService) return;
+    _gpsStreamSub = gpsSvc.watchPosition().listen(
+      (snap) {
+        if (!mounted) return;
+        if (!isAcceptableGpsUpdate(_gpsSnapshot, snap)) return;
+        setState(() {
+          _gpsSnapshot = snap;
+          _gpsError = null;
+          _gpsAcquiring = false;
+        });
+      },
+      onError: (Object err) {
+        if (!mounted) return;
+        if (err is GpsLocationException) {
+          setState(() {
+            _gpsError = err;
+            _gpsAcquiring = false;
+          });
+        }
+      },
+    );
+  }
+
+  void _stopGpsWatch() {
+    _gpsStreamSub?.cancel();
+    _gpsStreamSub = null;
   }
 
   Future<void> _loadData() async {
@@ -85,7 +139,10 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
         _loading = false;
       });
       if (settings.isGps) {
+        _startGpsWatch();
         await _acquireGpsPreview();
+      } else {
+        _stopGpsWatch();
       }
     } catch (e) {
       if (!mounted) return;
@@ -97,6 +154,7 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
   }
 
   Future<GpsPositionSnapshot?> _acquireGpsPreview() async {
+    final reqSeq = ++_gpsRequestSeq;
     setState(() {
       _gpsAcquiring = true;
       _gpsError = null;
@@ -105,6 +163,17 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
       final gpsSvc = ref.read(gpsLocationServiceProvider);
       final snap = await gpsSvc.getCurrentPosition();
       if (!mounted) return null;
+      // Ignore stale out-of-order response if a newer GPS request or live stream fix arrived.
+      if (reqSeq != _gpsRequestSeq &&
+          !isAcceptableGpsUpdate(_gpsSnapshot, snap)) {
+        return _gpsSnapshot;
+      }
+      if (!isAcceptableGpsUpdate(_gpsSnapshot, snap)) {
+        setState(() {
+          _gpsAcquiring = false;
+        });
+        return _gpsSnapshot;
+      }
       setState(() {
         _gpsSnapshot = snap;
         _gpsError = null;
@@ -112,7 +181,7 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
       });
       return snap;
     } on GpsLocationException catch (e) {
-      if (!mounted) return null;
+      if (!mounted || reqSeq != _gpsRequestSeq) return null;
       setState(() {
         _gpsSnapshot = null;
         _gpsError = e;
@@ -120,7 +189,7 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
       });
       return null;
     } catch (e) {
-      if (!mounted) return null;
+      if (!mounted || reqSeq != _gpsRequestSeq) return null;
       setState(() {
         _gpsSnapshot = null;
         _gpsError = GpsLocationException(
@@ -175,7 +244,8 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
             loc.longitude,
           );
           if (d <= loc.radiusMeters) {
-            final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
+            final effectiveMaxAcc =
+                loc.radiusMeters > settings.maxGpsAccuracyMeters
                 ? loc.radiusMeters
                 : settings.maxGpsAccuracyMeters;
             if (snap.accuracyMeters <= effectiveMaxAcc) {
@@ -268,7 +338,10 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString()), backgroundColor: AppColors.danger),
+        SnackBar(
+          content: Text(e.toString()),
+          backgroundColor: AppColors.danger,
+        ),
       );
     } finally {
       if (mounted) {
@@ -379,8 +452,10 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     String selectedTargetId = candidateSchedules.first.id;
     final reasonCtrl = TextEditingController();
     final swapSnap = FormSnapshot({'targetId': selectedTargetId, 'reason': ''});
-    bool isSwapDirty() =>
-        swapSnap.isDirty({'targetId': selectedTargetId, 'reason': reasonCtrl.text});
+    bool isSwapDirty() => swapSnap.isDirty({
+      'targetId': selectedTargetId,
+      'reason': reasonCtrl.text,
+    });
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -390,72 +465,72 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
           popResult: false,
           child: AlertDialog(
             title: const Text('Ajukan Tukar Shift'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Shift Anda: ${mySchedule.shiftDate} · ${mySchedule.shiftName} (${mySchedule.assignmentStartDate} – ${mySchedule.assignmentEndDate})',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 12),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedTargetId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Tukar Dengan Jadwal Petugas',
-                    border: OutlineInputBorder(),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Shift Anda: ${mySchedule.shiftDate} · ${mySchedule.shiftName} (${mySchedule.assignmentStartDate} – ${mySchedule.assignmentEndDate})',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
                   ),
-                  items: candidateSchedules
-                      .map(
-                        (s) => DropdownMenuItem(
-                          value: s.id,
-                          child: Text(
-                            '${s.officerName} · ${s.shiftDate} (${s.shiftName})',
-                            overflow: TextOverflow.ellipsis,
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedTargetId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Tukar Dengan Jadwal Petugas',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: candidateSchedules
+                        .map(
+                          (s) => DropdownMenuItem(
+                            value: s.id,
+                            child: Text(
+                              '${s.officerName} · ${s.shiftDate} (${s.shiftName})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) {
-                    if (v != null) {
-                      setDialogState(() => selectedTargetId = v);
-                    }
-                  },
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: reasonCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Alasan Tukar Shift',
-                    border: OutlineInputBorder(),
+                        )
+                        .toList(),
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() => selectedTargetId = v);
+                      }
+                    },
                   ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: reasonCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan Tukar Shift',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
                 ),
-              ],
-            ),
-          ),
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
+                onPressed: () => FormNavigationGuard.requestModalClose(
+                  ctx,
+                  isDirty: isSwapDirty(),
+                  isSaving: false,
+                  result: false,
+                ),
+                child: const Text('Batal'),
               ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
-                ctx,
-                isDirty: isSwapDirty(),
-                isSaving: false,
-                result: false,
+              ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Ajukan'),
               ),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Ajukan'),
-            ),
-          ],
+            ],
           ),
         ),
       ),
@@ -533,12 +608,133 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
           child: AlertDialog(
             title: const Text('Ajukan Koreksi Absensi'),
             content: SingleChildScrollView(
-            child: Column(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_dateLabelText(occ.dateLabel, occ.dateLabelId, occ.shiftDate)} · ${occ.shiftName} (${occ.statusLabel})',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    initialValue: requestedStatus,
+                    decoration: const InputDecoration(
+                      labelText: 'Status yang Diajukan',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'hadir', child: Text('Hadir')),
+                      DropdownMenuItem(
+                        value: 'terlambat',
+                        child: Text('Terlambat'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'sudah_absen_pulang',
+                        child: Text('Sudah Absen Pulang'),
+                      ),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) {
+                        setDialogState(() => requestedStatus = v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: reasonCtrl,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Alasan Koreksi',
+                      hintText: 'Misal: Lupa scan pulang karena darurat',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                ),
+                onPressed: () => FormNavigationGuard.requestModalClose(
+                  ctx,
+                  isDirty: isOccDirty(),
+                  isSaving: false,
+                  result: false,
+                ),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Kirim Koreksi'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (reasonCtrl.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Alasan koreksi wajib diisi.')),
+      );
+      return;
+    }
+    try {
+      await ref
+          .read(securityApiClientProvider)
+          .createCorrection(
+            attendanceRecordId: occ.attendanceId,
+            scheduleId: occ.scheduleId,
+            shiftDate: occ.shiftDate,
+            requestType: 'status_change',
+            requestedStatus: requestedStatus,
+            reason: reasonCtrl.text.trim(),
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Pengajuan koreksi dikirim untuk persetujuan Ketua RT.',
+          ),
+        ),
+      );
+      await _loadData();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.toString())));
+    }
+  }
+
+  Future<void> _openCorrectionDialog(AttendanceRecord record) async {
+    String requestedStatus = 'hadir';
+    final reasonCtrl = TextEditingController();
+    final corrSnap = FormSnapshot({'status': requestedStatus, 'reason': ''});
+    bool isCorrDirty() => corrSnap.isDirty({
+      'status': requestedStatus,
+      'reason': reasonCtrl.text,
+    });
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => GuardedFormModalScope(
+          isDirty: isCorrDirty,
+          isSaving: () => false,
+          popResult: false,
+          child: AlertDialog(
+            title: const Text('Ajukan Koreksi Absensi'),
+            content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${_dateLabelText(occ.dateLabel, occ.dateLabelId, occ.shiftDate)} · ${occ.shiftName} (${occ.statusLabel})',
+                  '${record.shiftDate} · ${record.shiftName} (${record.statusLabel})',
                   style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 12),
@@ -577,143 +773,26 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                 ),
               ],
             ),
-          ),
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
-                ctx,
-                isDirty: isOccDirty(),
-                isSaving: false,
-                result: false,
-              ),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Kirim Koreksi'),
-            ),
-          ],
-          ),
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    if (reasonCtrl.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Alasan koreksi wajib diisi.')),
-      );
-      return;
-    }
-    try {
-      await ref.read(securityApiClientProvider).createCorrection(
-            attendanceRecordId: occ.attendanceId,
-            scheduleId: occ.scheduleId,
-            shiftDate: occ.shiftDate,
-            requestType: 'status_change',
-            requestedStatus: requestedStatus,
-            reason: reasonCtrl.text.trim(),
-          );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Pengajuan koreksi dikirim untuk persetujuan Ketua RT.',
-          ),
-        ),
-      );
-      await _loadData();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.toString())));
-    }
-  }
-
-  Future<void> _openCorrectionDialog(AttendanceRecord record) async {
-    String requestedStatus = 'hadir';
-    final reasonCtrl = TextEditingController();
-    final corrSnap = FormSnapshot({'status': requestedStatus, 'reason': ''});
-    bool isCorrDirty() =>
-        corrSnap.isDirty({'status': requestedStatus, 'reason': reasonCtrl.text});
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => GuardedFormModalScope(
-          isDirty: isCorrDirty,
-          isSaving: () => false,
-          popResult: false,
-          child: AlertDialog(
-            title: const Text('Ajukan Koreksi Absensi'),
-            content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${record.shiftDate} · ${record.shiftName} (${record.statusLabel})',
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              DropdownButtonFormField<String>(
-                initialValue: requestedStatus,
-                decoration: const InputDecoration(
-                  labelText: 'Status yang Diajukan',
-                  border: OutlineInputBorder(),
+            actions: [
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.danger,
+                  foregroundColor: Colors.white,
+                  elevation: 0,
                 ),
-                items: const [
-                  DropdownMenuItem(value: 'hadir', child: Text('Hadir')),
-                  DropdownMenuItem(
-                    value: 'terlambat',
-                    child: Text('Terlambat'),
-                  ),
-                  DropdownMenuItem(
-                    value: 'sudah_absen_pulang',
-                    child: Text('Sudah Absen Pulang'),
-                  ),
-                ],
-                onChanged: (v) {
-                  if (v != null) {
-                    setDialogState(() => requestedStatus = v);
-                  }
-                },
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: reasonCtrl,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  labelText: 'Alasan Koreksi',
-                  hintText: 'Misal: Lupa scan pulang karena darurat',
-                  border: OutlineInputBorder(),
+                onPressed: () => FormNavigationGuard.requestModalClose(
+                  ctx,
+                  isDirty: isCorrDirty(),
+                  isSaving: false,
+                  result: false,
                 ),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Kirim Koreksi'),
               ),
             ],
-          ),
-          actions: [
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.danger,
-                foregroundColor: Colors.white,
-                elevation: 0,
-              ),
-              onPressed: () => FormNavigationGuard.requestModalClose(
-                ctx,
-                isDirty: isCorrDirty(),
-                isSaving: false,
-                result: false,
-              ),
-              child: const Text('Batal'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('Kirim Koreksi'),
-            ),
-          ],
           ),
         ),
       ),
@@ -839,346 +918,346 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-          // Today Shift Card + QR Action
-          Card(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Shift Saat Ini',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                      if (currentRecord != null)
-                        AttendanceStatusBadge(
-                          statusCode: currentRecord.status,
-                          statusLabel: currentRecord.statusLabel,
-                          fontSize: 12,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  if (currentSchedule == null)
+        // Today Shift Card + QR Action
+        Card(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
                     const Text(
-                      'Tidak ada shift aktif saat ini. Periksa jadwal mendatang di bawah.',
-                      style: TextStyle(color: Colors.grey),
-                    )
-                  else ...[
-                    Text(
-                      currentSchedule.shiftDate.isNotEmpty
-                          ? '${currentSchedule.shiftName} · ${currentSchedule.shiftDate}'
-                          : currentSchedule.shiftName,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+                      'Shift Saat Ini',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Jam Tugas: ${currentSchedule.startTime.length >= 5 ? currentSchedule.startTime.substring(0, 5) : currentSchedule.startTime} - ${currentSchedule.endTime.length >= 5 ? currentSchedule.endTime.substring(0, 5) : currentSchedule.endTime} WIB',
-                    ),
-                    if (currentRecord != null) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Masuk: ${_formatTime(currentRecord.checkedInAt)}',
-                            ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              'Pulang: ${_formatTime(currentRecord.checkedOutAt)}',
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-                    if (_attendanceSettings?.isGps == true)
-                      _buildGpsStatusAndActionPanel(
-                        isDoneToday: isDoneToday,
-                        canCheckOut: canCheckOut,
-                        shiftConfigId: currentSchedule.shiftConfigId,
-                      )
-                    else if (!isDoneToday)
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          key: const Key('qr_attendance_action_button'),
-                          onPressed: () => _openScanner(
-                            actionMode: canCheckOut ? 'check_out' : 'auto',
-                            shiftConfigId: currentSchedule.shiftConfigId,
-                          ),
-                          icon: const Icon(Icons.qr_code_scanner),
-                          label: Text(
-                            canCheckOut
-                                ? 'Scan QR untuk Check-Out'
-                                : 'Scan QR untuk Check-In',
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: canCheckOut
-                                ? AppColors.warning
-                                : AppColors.accent,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                          ),
-                        ),
-                      )
-                    else
-                      const Row(
-                        children: [
-                          Icon(Icons.check_circle, color: AppColors.success),
-                          SizedBox(width: 8),
-                          Text('Absensi shift ini telah selesai.'),
-                        ],
+                    if (currentRecord != null)
+                      AttendanceStatusBadge(
+                        statusCode: currentRecord.status,
+                        statusLabel: currentRecord.statusLabel,
+                        fontSize: 12,
                       ),
                   ],
+                ),
+                const SizedBox(height: 10),
+                if (currentSchedule == null)
+                  const Text(
+                    'Tidak ada shift aktif saat ini. Periksa jadwal mendatang di bawah.',
+                    style: TextStyle(color: Colors.grey),
+                  )
+                else ...[
+                  Text(
+                    currentSchedule.shiftDate.isNotEmpty
+                        ? '${currentSchedule.shiftName} · ${currentSchedule.shiftDate}'
+                        : currentSchedule.shiftName,
+                    style: const TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Jam Tugas: ${currentSchedule.startTime.length >= 5 ? currentSchedule.startTime.substring(0, 5) : currentSchedule.startTime} - ${currentSchedule.endTime.length >= 5 ? currentSchedule.endTime.substring(0, 5) : currentSchedule.endTime} WIB',
+                  ),
+                  if (currentRecord != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Masuk: ${_formatTime(currentRecord.checkedInAt)}',
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            'Pulang: ${_formatTime(currentRecord.checkedOutAt)}',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 14),
+                  if (_attendanceSettings?.isGps == true)
+                    _buildGpsStatusAndActionPanel(
+                      isDoneToday: isDoneToday,
+                      canCheckOut: canCheckOut,
+                      shiftConfigId: currentSchedule.shiftConfigId,
+                    )
+                  else if (!isDoneToday)
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        key: const Key('qr_attendance_action_button'),
+                        onPressed: () => _openScanner(
+                          actionMode: canCheckOut ? 'check_out' : 'auto',
+                          shiftConfigId: currentSchedule.shiftConfigId,
+                        ),
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: Text(
+                          canCheckOut
+                              ? 'Scan QR untuk Check-Out'
+                              : 'Scan QR untuk Check-In',
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: canCheckOut
+                              ? AppColors.warning
+                              : AppColors.accent,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                      ),
+                    )
+                  else
+                    const Row(
+                      children: [
+                        Icon(Icons.check_circle, color: AppColors.success),
+                        SizedBox(width: 8),
+                        Text('Absensi shift ini telah selesai.'),
+                      ],
+                    ),
                 ],
-              ),
+              ],
             ),
           ),
-          const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 16),
 
-          // Dynamic Occurrences [-1, H, +1, +2]
-          if ((overview?.occurrences ?? []).isNotEmpty) ...[
-            const Text(
-              'Jadwal Shift (Kemarin, Hari Ini, Besok, Lusa)',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            ...overview!.occurrences.map((occ) {
-              return Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            _dateLabelText(
-                              occ.dateLabel,
-                              occ.dateLabelId,
-                              occ.shiftDate,
-                            ),
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                          AttendanceStatusBadge(
-                            statusCode: occ.status,
-                            statusLabel: occ.statusLabel,
-                            fontSize: 12,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        occ.crossesMidnight
-                            ? '${occ.shiftName} (Lintas Tengah Malam)'
-                            : occ.shiftName,
-                        style: const TextStyle(fontSize: 14),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Jam Tugas: ${occ.startTime.length >= 5 ? occ.startTime.substring(0, 5) : occ.startTime} - ${occ.endTime.length >= 5 ? occ.endTime.substring(0, 5) : occ.endTime} WIB',
-                        style:
-                            const TextStyle(fontSize: 12, color: Colors.grey),
-                      ),
-                      if (occ.checkedInAt != null ||
-                          occ.checkedOutAt != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          'Masuk: ${_formatTime(occ.checkedInAt)} | Pulang: ${_formatTime(occ.checkedOutAt)}',
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ],
-                      if (occ.canCheckIn || occ.canCheckOut) ...[
-                        const SizedBox(height: 8),
-                        SizedBox(
-                          width: double.infinity,
-                          child: _attendanceSettings?.isGps == true
-                              ? ElevatedButton.icon(
-                                  onPressed: _gpsSubmitting
-                                      ? null
-                                      : () => _submitGpsAttendance(
-                                          actionMode: occ.canCheckOut
-                                              ? 'check_out'
-                                              : 'check_in',
-                                          shiftConfigId: occ.shiftConfigId,
-                                        ),
-                                  icon: const Icon(Icons.my_location, size: 18),
-                                  label: Text(
-                                    occ.canCheckOut
-                                        ? 'Absen Pulang (GPS)'
-                                        : 'Absen Masuk (GPS)',
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: occ.canCheckOut
-                                        ? AppColors.warning
-                                        : AppColors.accent,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                    ),
-                                  ),
-                                )
-                              : ElevatedButton.icon(
-                                  onPressed: () => _openScanner(
-                                    actionMode: occ.canCheckOut
-                                        ? 'check_out'
-                                        : 'check_in',
-                                    shiftConfigId: occ.shiftConfigId,
-                                  ),
-                                  icon: const Icon(
-                                    Icons.qr_code_scanner,
-                                    size: 18,
-                                  ),
-                                  label: Text(
-                                    occ.canCheckOut
-                                        ? 'Scan QR untuk Check-Out'
-                                        : 'Scan QR untuk Check-In',
-                                  ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: occ.canCheckOut
-                                        ? AppColors.warning
-                                        : AppColors.accent,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 8,
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }),
-            const SizedBox(height: 16),
-          ],
-
-          // Incoming Swap Requests for Target
-          if (_swaps.isNotEmpty) ...[
-            const Text(
-              'Permintaan Tukar Shift',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 8),
-            ..._swaps.map((sw) {
-              final canRespondTarget =
-                  sw.status == 'pending_target' &&
-                  sw.targetUserId == currentUserId;
-              return Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${sw.requesterName} (${sw.requesterShiftDate} · ${sw.requesterShiftName}) ↔ ${sw.targetName} (${sw.targetShiftDate} · ${sw.targetShiftName})',
-                        style: const TextStyle(fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 4),
-                      Text('Alasan: ${sw.reason}'),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Status: ${sw.status}',
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey,
-                        ),
-                      ),
-                      if (canRespondTarget) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            ElevatedButton(
-                              onPressed: () => _respondSwap(sw, false),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.danger,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(AppRadius.base),
-                                ),
-                              ),
-                              child: const Text('Tolak'),
-                            ),
-                            const SizedBox(width: 8),
-                            ElevatedButton(
-                              onPressed: () => _respondSwap(sw, true),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.success,
-                                foregroundColor: Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(AppRadius.base),
-                                ),
-                              ),
-                              child: const Text('Setujui Tukar'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            }),
-            const SizedBox(height: 12),
-          ],
-
-          // Upcoming Shifts
+        // Dynamic Occurrences [-1, H, +1, +2]
+        if ((overview?.occurrences ?? []).isNotEmpty) ...[
           const Text(
-            'Jadwal Shift Mendatang',
+            'Jadwal Shift (Kemarin, Hari Ini, Besok, Lusa)',
             style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
-          if ((overview?.upcomingShifts ?? []).isEmpty)
-            const Card(
+          ...overview!.occurrences.map((occ) {
+            return Card(
+              margin: const EdgeInsets.only(bottom: 8),
               child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Belum ada jadwal mendatang yang ditetapkan.'),
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          _dateLabelText(
+                            occ.dateLabel,
+                            occ.dateLabelId,
+                            occ.shiftDate,
+                          ),
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        AttendanceStatusBadge(
+                          statusCode: occ.status,
+                          statusLabel: occ.statusLabel,
+                          fontSize: 12,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      occ.crossesMidnight
+                          ? '${occ.shiftName} (Lintas Tengah Malam)'
+                          : occ.shiftName,
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Jam Tugas: ${occ.startTime.length >= 5 ? occ.startTime.substring(0, 5) : occ.startTime} - ${occ.endTime.length >= 5 ? occ.endTime.substring(0, 5) : occ.endTime} WIB',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    if (occ.checkedInAt != null ||
+                        occ.checkedOutAt != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Masuk: ${_formatTime(occ.checkedInAt)} | Pulang: ${_formatTime(occ.checkedOutAt)}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                    if (occ.canCheckIn || occ.canCheckOut) ...[
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: double.infinity,
+                        child: _attendanceSettings?.isGps == true
+                            ? ElevatedButton.icon(
+                                onPressed: _gpsSubmitting
+                                    ? null
+                                    : () => _submitGpsAttendance(
+                                        actionMode: occ.canCheckOut
+                                            ? 'check_out'
+                                            : 'check_in',
+                                        shiftConfigId: occ.shiftConfigId,
+                                      ),
+                                icon: const Icon(Icons.my_location, size: 18),
+                                label: Text(
+                                  occ.canCheckOut
+                                      ? 'Absen Pulang (GPS)'
+                                      : 'Absen Masuk (GPS)',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: occ.canCheckOut
+                                      ? AppColors.warning
+                                      : AppColors.accent,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                ),
+                              )
+                            : ElevatedButton.icon(
+                                onPressed: () => _openScanner(
+                                  actionMode: occ.canCheckOut
+                                      ? 'check_out'
+                                      : 'check_in',
+                                  shiftConfigId: occ.shiftConfigId,
+                                ),
+                                icon: const Icon(
+                                  Icons.qr_code_scanner,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  occ.canCheckOut
+                                      ? 'Scan QR untuk Check-Out'
+                                      : 'Scan QR untuk Check-In',
+                                ),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: occ.canCheckOut
+                                      ? AppColors.warning
+                                      : AppColors.accent,
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 8,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            )
-          else
-            ...overview!.upcomingShifts.map(
-              (s) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  leading: const Icon(Icons.calendar_today_outlined),
-                  title: Text(
-                    s.shiftDate.isNotEmpty
-                        ? '${s.shiftDate} · ${s.shiftName}'
-                        : s.shiftName,
-                  ),
-                  subtitle: Text(
-                    '${s.startTime.length >= 5 ? s.startTime.substring(0, 5) : s.startTime} - ${s.endTime.length >= 5 ? s.endTime.substring(0, 5) : s.endTime} WIB',
-                  ),
-                  trailing: TextButton.icon(
-                    onPressed: () => _openSwapDialog(s),
-                    icon: const Icon(Icons.swap_horiz, size: 18),
-                    label: const Text('Tukar'),
-                  ),
+            );
+          }),
+          const SizedBox(height: 16),
+        ],
+
+        // Incoming Swap Requests for Target
+        if (_swaps.isNotEmpty) ...[
+          const Text(
+            'Permintaan Tukar Shift',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          ..._swaps.map((sw) {
+            final canRespondTarget =
+                sw.status == 'pending_target' &&
+                sw.targetUserId == currentUserId;
+            return Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${sw.requesterName} (${sw.requesterShiftDate} · ${sw.requesterShiftName}) ↔ ${sw.targetName} (${sw.targetShiftDate} · ${sw.targetShiftName})',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('Alasan: ${sw.reason}'),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Status: ${sw.status}',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    if (canRespondTarget) ...[
+                      const SizedBox(height: 8),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          ElevatedButton(
+                            onPressed: () => _respondSwap(sw, false),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.danger,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.base,
+                                ),
+                              ),
+                            ),
+                            child: const Text('Tolak'),
+                          ),
+                          const SizedBox(width: 8),
+                          ElevatedButton(
+                            onPressed: () => _respondSwap(sw, true),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.success,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.base,
+                                ),
+                              ),
+                            ),
+                            child: const Text('Setujui Tukar'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 12),
+        ],
+
+        // Upcoming Shifts
+        const Text(
+          'Jadwal Shift Mendatang',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        if ((overview?.upcomingShifts ?? []).isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Belum ada jadwal mendatang yang ditetapkan.'),
+            ),
+          )
+        else
+          ...overview!.upcomingShifts.map(
+            (s) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                leading: const Icon(Icons.calendar_today_outlined),
+                title: Text(
+                  s.shiftDate.isNotEmpty
+                      ? '${s.shiftDate} · ${s.shiftName}'
+                      : s.shiftName,
+                ),
+                subtitle: Text(
+                  '${s.startTime.length >= 5 ? s.startTime.substring(0, 5) : s.startTime} - ${s.endTime.length >= 5 ? s.endTime.substring(0, 5) : s.endTime} WIB',
+                ),
+                trailing: TextButton.icon(
+                  onPressed: () => _openSwapDialog(s),
+                  icon: const Icon(Icons.swap_horiz, size: 18),
+                  label: const Text('Tukar'),
                 ),
               ),
             ),
-        ],
-      );
+          ),
+      ],
+    );
   }
 
   Widget _buildHistoryAndCorrectionTab() {
@@ -1255,70 +1334,70 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
           'Riwayat Absensi',
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
         ),
-          const SizedBox(height: 8),
-          if (history.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Belum ada riwayat absensi.'),
-              ),
-            )
-          else
-            ...history.map(
-              (rec) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text('${rec.shiftDate} · ${rec.shiftName}'),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      AttendanceStatusBadge(
-                        statusCode: rec.status,
-                        statusLabel: rec.statusLabel,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Masuk: ${_formatTime(rec.checkedInAt)} | Pulang: ${_formatTime(rec.checkedOutAt)}',
-                      ),
-                    ],
-                  ),
-                  isThreeLine: true,
-                  trailing: TextButton(
-                    onPressed: () => _openCorrectionDialog(rec),
-                    child: const Text('Koreksi'),
-                  ),
+        const SizedBox(height: 8),
+        if (history.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Belum ada riwayat absensi.'),
+            ),
+          )
+        else
+          ...history.map(
+            (rec) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Text('${rec.shiftDate} · ${rec.shiftName}'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AttendanceStatusBadge(
+                      statusCode: rec.status,
+                      statusLabel: rec.statusLabel,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Masuk: ${_formatTime(rec.checkedInAt)} | Pulang: ${_formatTime(rec.checkedOutAt)}',
+                    ),
+                  ],
+                ),
+                isThreeLine: true,
+                trailing: TextButton(
+                  onPressed: () => _openCorrectionDialog(rec),
+                  child: const Text('Koreksi'),
                 ),
               ),
             ),
-          const SizedBox(height: 16),
-          const Text(
-            'Daftar Pengajuan Koreksi',
-            style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
           ),
-          const SizedBox(height: 8),
-          if (_corrections.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Belum ada pengajuan koreksi absensi.'),
-              ),
-            )
-          else
-            ..._corrections.map(
-              (c) => Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text('${c.shiftDate} · ${c.shiftName}'),
-                  subtitle: Text(
-                    'Usulan: ${c.requestedStatus} | Alasan: ${c.reason}\nStatus: ${c.status}${c.decisionNote != null ? ' (${c.decisionNote})' : ''}',
-                  ),
-                  isThreeLine: true,
+        const SizedBox(height: 16),
+        const Text(
+          'Daftar Pengajuan Koreksi',
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        if (_corrections.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Belum ada pengajuan koreksi absensi.'),
+            ),
+          )
+        else
+          ..._corrections.map(
+            (c) => Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              child: ListTile(
+                title: Text('${c.shiftDate} · ${c.shiftName}'),
+                subtitle: Text(
+                  'Usulan: ${c.requestedStatus} | Alasan: ${c.reason}\nStatus: ${c.status}${c.decisionNote != null ? ' (${c.decisionNote})' : ''}',
                 ),
+                isThreeLine: true,
               ),
             ),
-        ],
-      );
+          ),
+      ],
+    );
   }
 
   Widget _buildGpsStatusAndActionPanel({
@@ -1330,59 +1409,18 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
     final snap = _gpsSnapshot;
     final gpsErr = _gpsError;
 
-    SecurityGpsLocation? matchedLoc;
-    double? matchedDist;
-    int? matchedEffectiveMaxAcc;
-    SecurityGpsLocation? inRadiusAccFailedLoc;
-    double? inRadiusAccFailedDist;
-    int? inRadiusAccFailedLimit;
-    SecurityGpsLocation? nearestLoc;
-    double? nearestDist;
-    bool inRadiusPreview = false;
-    if (snap != null && _activeGpsLocations.isNotEmpty) {
-      for (final loc in _activeGpsLocations) {
-        if (!loc.isActive) continue;
-        final d = haversineDistanceMeters(
-          snap.latitude,
-          snap.longitude,
-          loc.latitude,
-          loc.longitude,
-        );
-        if (nearestDist == null || d < nearestDist) {
-          nearestDist = d;
-          nearestLoc = loc;
-        }
-        if (d <= loc.radiusMeters) {
-          final effectiveMaxAcc = loc.radiusMeters > settings.maxGpsAccuracyMeters
-              ? loc.radiusMeters
-              : settings.maxGpsAccuracyMeters;
-          if (snap.accuracyMeters <= effectiveMaxAcc) {
-            inRadiusPreview = true;
-            if (matchedDist == null || d < matchedDist) {
-              matchedDist = d;
-              matchedLoc = loc;
-              matchedEffectiveMaxAcc = effectiveMaxAcc;
-            }
-          } else if (inRadiusAccFailedDist == null || d < inRadiusAccFailedDist) {
-            inRadiusAccFailedDist = d;
-            inRadiusAccFailedLoc = loc;
-            inRadiusAccFailedLimit = effectiveMaxAcc;
-          }
-        }
-      }
-    }
-    final displayLoc = inRadiusPreview
-        ? matchedLoc
-        : (inRadiusAccFailedLoc ?? nearestLoc);
-    final displayDist = inRadiusPreview
-        ? matchedDist
-        : (inRadiusAccFailedDist ?? nearestDist);
-    final effectiveAccuracyLimit =
-        matchedEffectiveMaxAcc ??
-        inRadiusAccFailedLimit ??
-        (displayLoc != null && displayLoc.radiusMeters > settings.maxGpsAccuracyMeters
-            ? displayLoc.radiusMeters
-            : settings.maxGpsAccuracyMeters);
+    final eval = evaluateGpsRadiusStatus(
+      snapshot: snap,
+      locations: _activeGpsLocations,
+      maxGpsAccuracyMeters: settings.maxGpsAccuracyMeters,
+    );
+    final inRadiusPreview = eval.isInsideValidRadius;
+    final inRadiusAccFailedLoc = eval.accuracyFailedLocation;
+    final inRadiusAccFailedDist = eval.accuracyFailedDistanceMeters;
+    final inRadiusAccFailedLimit = eval.accuracyFailedLimitMeters;
+    final displayLoc = eval.displayLocation;
+    final displayDist = eval.displayDistanceMeters;
+    final effectiveAccuracyLimit = eval.effectiveAccuracyLimitMeters;
 
     final accuracyOk =
         snap != null && snap.accuracyMeters <= effectiveAccuracyLimit;
@@ -1416,8 +1454,9 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
             latitude: snap.latitude,
             longitude: snap.longitude,
             accuracyMeters: snap.accuracyMeters,
-            isInsideRadius:
-                mapReferenceLocations.isEmpty ? null : inRadiusPreview,
+            isInsideRadius: mapReferenceLocations.isEmpty
+                ? null
+                : inRadiusPreview,
           )
         : null;
 
@@ -1497,8 +1536,9 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   ),
                 if (gpsErr.kind == GpsFailureKind.serviceDisabled)
                   TextButton(
-                    onPressed: () =>
-                        ref.read(gpsLocationServiceProvider).openLocationSettings(),
+                    onPressed: () => ref
+                        .read(gpsLocationServiceProvider)
+                        .openLocationSettings(),
                     child: const Text('Buka Pengaturan Lokasi'),
                   ),
                 if (gpsErr.kind == GpsFailureKind.permissionDeniedForever)
@@ -1542,7 +1582,8 @@ class _SecurityAbsenScreenState extends ConsumerState<SecurityAbsenScreen>
                   'Tekan tombol absensi untuk mengambil dan memvalidasi lokasi GPS di server.',
                   style: TextStyle(fontSize: 12, color: Colors.grey),
                 ),
-              if (mapDevicePoint != null || mapReferenceLocations.isNotEmpty) ...[
+              if (mapDevicePoint != null ||
+                  mapReferenceLocations.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 GpsLocationMapPreview(
                   devicePosition: mapDevicePoint,

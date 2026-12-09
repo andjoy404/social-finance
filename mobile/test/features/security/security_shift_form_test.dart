@@ -22,20 +22,21 @@ class _FakeAuthRepository
 
 class _MockSecurityApiClient extends SecurityApiClient {
   _MockSecurityApiClient({List<ShiftConfig>? initialShifts})
-      : shifts = initialShifts ??
-            [
-              const ShiftConfig(
-                id: 'shift-1',
-                rtId: 'rt-002',
-                name: 'Shift Pagi',
-                startTime: '08:00:00',
-                endTime: '16:00:00',
-                crossesMidnight: false,
-                latenessToleranceMinutes: 15,
-                isActive: true,
-              ),
-            ],
-        super(ApiClient(baseUrl: 'https://example.test'));
+    : shifts =
+          initialShifts ??
+          [
+            const ShiftConfig(
+              id: 'shift-1',
+              rtId: 'rt-002',
+              name: 'Shift Pagi',
+              startTime: '08:00:00',
+              endTime: '16:00:00',
+              crossesMidnight: false,
+              latenessToleranceMinutes: 15,
+              isActive: true,
+            ),
+          ],
+      super(ApiClient(baseUrl: 'https://example.test'));
 
   final List<ShiftConfig> shifts;
 
@@ -123,7 +124,7 @@ class _MockSecurityApiClient extends SecurityApiClient {
             payload['crosses_midnight'] as bool? ?? shifts[idx].crossesMidnight,
         latenessToleranceMinutes:
             payload['lateness_tolerance_minutes'] as int? ??
-                shifts[idx].latenessToleranceMinutes,
+            shifts[idx].latenessToleranceMinutes,
         isActive: payload['is_active'] as bool? ?? shifts[idx].isActive,
       );
     }
@@ -153,8 +154,142 @@ void main() {
     'rt_id': 'rt-002',
   };
 
-  testWidgets('A. Tambah Shift: membuka dialog, validasi, simpan, dan perbarui list',
-      (tester) async {
+  testWidgets(
+    'A. Tambah Shift: membuka dialog, validasi, simpan, dan perbarui list',
+    (tester) async {
+      final mockApi = _MockSecurityApiClient();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(AsyncData(managerUser)),
+            ),
+            securityApiClientProvider.overrideWithValue(mockApi),
+          ],
+          child: const MaterialApp(home: SecurityManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Shift tab
+      await tester.tap(find.text('Shift'));
+      await tester.pumpAndSettle();
+
+      // Tap Tambah Shift FAB
+      final addFab = find.byTooltip('Tambah Shift');
+      expect(addFab, findsOneWidget);
+      await tester.tap(addFab);
+      await tester.pumpAndSettle();
+
+      // Dialog should be open with all Web-parity shift fields
+      expect(find.text('Tambah Shift'), findsOneWidget);
+      expect(find.text('Nama Shift *'), findsOneWidget);
+      expect(find.text('Batas Alpa (menit) *'), findsOneWidget);
+      expect(find.text('Buka Check-In Sebelum (menit) *'), findsOneWidget);
+      expect(find.text('Tutup Check-In Sesudah (menit) *'), findsOneWidget);
+      expect(find.text('Batas Lupa Checkout (menit) *'), findsOneWidget);
+
+      // 1. Test validation on empty name
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Nama shift wajib diisi'), findsOneWidget);
+
+      // 2. Fill valid shift name
+      await tester.enterText(find.byType(TextFormField).first, 'Shift Malam');
+      await tester.pumpAndSettle();
+
+      // 3. Tap Simpan to create shift
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+
+      // Dialog should close
+      expect(find.text('Tambah Shift'), findsNothing);
+
+      // Feedback SnackBar should appear
+      expect(
+        find.text('Shift "Shift Malam" berhasil ditambahkan'),
+        findsOneWidget,
+      );
+
+      // Verify mock received correct payload
+      expect(mockApi.lastCreatedPayload, isNotNull);
+      expect(mockApi.lastCreatedPayload!['name'], 'Shift Malam');
+      expect(mockApi.lastCreatedPayload!['start_time'], '08:00');
+      expect(mockApi.lastCreatedPayload!['end_time'], '16:00');
+
+      // Verify new shift appears in list
+      expect(find.text('Shift Malam'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'B. Ubah Shift: membuka dialog dengan data terisi, simpan, dan perbarui list',
+    (tester) async {
+      final mockApi = _MockSecurityApiClient();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(AsyncData(managerUser)),
+            ),
+            securityApiClientProvider.overrideWithValue(mockApi),
+          ],
+          child: const MaterialApp(home: SecurityManagementScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Shift tab
+      await tester.tap(find.text('Shift'));
+      await tester.pumpAndSettle();
+
+      // Verify Shift Pagi is in the list
+      expect(find.text('Shift Pagi'), findsOneWidget);
+
+      // Tap Ubah Shift button
+      final editBtn = find.byTooltip('Ubah Shift');
+      expect(editBtn, findsOneWidget);
+      await tester.tap(editBtn);
+      await tester.pumpAndSettle();
+
+      // Edit dialog should be open with prefilled data
+      expect(find.text('Ubah Shift'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Shift Pagi'), findsOneWidget);
+
+      // Change shift name
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Shift Pagi'),
+        'Shift Pagi Revisi',
+      );
+      await tester.pumpAndSettle();
+
+      // Tap Simpan
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
+
+      // Dialog should close
+      expect(find.text('Ubah Shift'), findsNothing);
+
+      // Feedback SnackBar should appear
+      expect(
+        find.text('Shift "Shift Pagi Revisi" berhasil diperbarui'),
+        findsOneWidget,
+      );
+
+      // Verify mock received update
+      expect(mockApi.lastUpdatedId, 'shift-1');
+      expect(mockApi.lastUpdatedPayload!['name'], 'Shift Pagi Revisi');
+
+      // Verify updated shift in list
+      expect(find.text('Shift Pagi Revisi'), findsOneWidget);
+    },
+  );
+
+  testWidgets('C. Batal: tombol Batal menutup form tanpa menyimpan', (
+    tester,
+  ) async {
     final mockApi = _MockSecurityApiClient();
 
     await tester.pumpWidget(
@@ -165,128 +300,7 @@ void main() {
           ),
           securityApiClientProvider.overrideWithValue(mockApi),
         ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Switch to Shift tab
-    await tester.tap(find.text('Shift'));
-    await tester.pumpAndSettle();
-
-    // Tap Tambah Shift FAB
-    final addFab = find.byTooltip('Tambah Shift');
-    expect(addFab, findsOneWidget);
-    await tester.tap(addFab);
-    await tester.pumpAndSettle();
-
-    // Dialog should be open
-    expect(find.text('Tambah Shift'), findsOneWidget);
-    expect(find.text('Nama shift *'), findsOneWidget);
-
-    // 1. Test validation on empty name
-    await tester.tap(find.text('Simpan'));
-    await tester.pumpAndSettle();
-    expect(find.text('Nama shift wajib diisi'), findsOneWidget);
-
-    // 2. Fill valid shift name
-    await tester.enterText(find.byType(TextFormField).first, 'Shift Malam');
-    await tester.pumpAndSettle();
-
-    // 3. Tap Simpan to create shift
-    await tester.tap(find.text('Simpan'));
-    await tester.pumpAndSettle();
-
-    // Dialog should close
-    expect(find.text('Tambah Shift'), findsNothing);
-
-    // Feedback SnackBar should appear
-    expect(find.text('Shift "Shift Malam" berhasil ditambahkan'), findsOneWidget);
-
-    // Verify mock received correct payload
-    expect(mockApi.lastCreatedPayload, isNotNull);
-    expect(mockApi.lastCreatedPayload!['name'], 'Shift Malam');
-    expect(mockApi.lastCreatedPayload!['start_time'], '08:00');
-    expect(mockApi.lastCreatedPayload!['end_time'], '16:00');
-
-    // Verify new shift appears in list
-    expect(find.text('Shift Malam'), findsOneWidget);
-  });
-
-  testWidgets('B. Ubah Shift: membuka dialog dengan data terisi, simpan, dan perbarui list',
-      (tester) async {
-    final mockApi = _MockSecurityApiClient();
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authRepositoryProvider.overrideWith(
-            (_) => _FakeAuthRepository(AsyncData(managerUser)),
-          ),
-          securityApiClientProvider.overrideWithValue(mockApi),
-        ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    // Switch to Shift tab
-    await tester.tap(find.text('Shift'));
-    await tester.pumpAndSettle();
-
-    // Verify Shift Pagi is in the list
-    expect(find.text('Shift Pagi'), findsOneWidget);
-
-    // Tap Ubah Shift button
-    final editBtn = find.byTooltip('Ubah Shift');
-    expect(editBtn, findsOneWidget);
-    await tester.tap(editBtn);
-    await tester.pumpAndSettle();
-
-    // Edit dialog should be open with prefilled data
-    expect(find.text('Ubah Shift'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, 'Shift Pagi'), findsOneWidget);
-
-    // Change shift name
-    await tester.enterText(find.widgetWithText(TextFormField, 'Shift Pagi'), 'Shift Pagi Revisi');
-    await tester.pumpAndSettle();
-
-    // Tap Simpan
-    await tester.tap(find.text('Simpan'));
-    await tester.pumpAndSettle();
-
-    // Dialog should close
-    expect(find.text('Ubah Shift'), findsNothing);
-
-    // Feedback SnackBar should appear
-    expect(find.text('Shift "Shift Pagi Revisi" berhasil diperbarui'), findsOneWidget);
-
-    // Verify mock received update
-    expect(mockApi.lastUpdatedId, 'shift-1');
-    expect(mockApi.lastUpdatedPayload!['name'], 'Shift Pagi Revisi');
-
-    // Verify updated shift in list
-    expect(find.text('Shift Pagi Revisi'), findsOneWidget);
-  });
-
-  testWidgets('C. Batal: tombol Batal menutup form tanpa menyimpan', (tester) async {
-    final mockApi = _MockSecurityApiClient();
-
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authRepositoryProvider.overrideWith(
-            (_) => _FakeAuthRepository(AsyncData(managerUser)),
-          ),
-          securityApiClientProvider.overrideWithValue(mockApi),
-        ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
-        ),
+        child: const MaterialApp(home: SecurityManagementScreen()),
       ),
     );
     await tester.pumpAndSettle();
@@ -307,79 +321,87 @@ void main() {
     expect(mockApi.lastCreatedPayload, isNull);
   });
 
-  testWidgets('D. Error handling: kegagalan API mempertahankan dialog dan menampilkan pesan error',
-      (tester) async {
-    final mockApi = _MockSecurityApiClient();
-    mockApi.shouldThrowOnSave = true;
+  testWidgets(
+    'D. Error handling: kegagalan API mempertahankan dialog dan menampilkan pesan error',
+    (tester) async {
+      final mockApi = _MockSecurityApiClient();
+      mockApi.shouldThrowOnSave = true;
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authRepositoryProvider.overrideWith(
-            (_) => _FakeAuthRepository(AsyncData(managerUser)),
-          ),
-          securityApiClientProvider.overrideWithValue(mockApi),
-        ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(AsyncData(managerUser)),
+            ),
+            securityApiClientProvider.overrideWithValue(mockApi),
+          ],
+          child: const MaterialApp(home: SecurityManagementScreen()),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Shift'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Shift'));
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.byTooltip('Tambah Shift'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Tambah Shift'));
+      await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextFormField).first, 'Shift Error Test');
-    await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'Shift Error Test',
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Simpan'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Simpan'));
+      await tester.pumpAndSettle();
 
-    // Dialog stays open with error banner visible
-    expect(find.text('Tambah Shift'), findsOneWidget);
-    expect(find.text('Gagal menghubungi server'), findsOneWidget);
-    // Data remains in text field
-    expect(find.widgetWithText(TextFormField, 'Shift Error Test'), findsOneWidget);
-  });
+      // Dialog stays open with error banner visible
+      expect(find.text('Tambah Shift'), findsOneWidget);
+      expect(find.text('Gagal menghubungi server'), findsOneWidget);
+      // Data remains in text field
+      expect(
+        find.widgetWithText(TextFormField, 'Shift Error Test'),
+        findsOneWidget,
+      );
+    },
+  );
 
-  testWidgets('E. Empty state: menampilkan tombol Tambah Shift saat daftar kosong',
-      (tester) async {
-    final mockApi = _MockSecurityApiClient(initialShifts: []);
+  testWidgets(
+    'E. Empty state: menampilkan tombol Tambah Shift saat daftar kosong',
+    (tester) async {
+      final mockApi = _MockSecurityApiClient(initialShifts: []);
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authRepositoryProvider.overrideWith(
-            (_) => _FakeAuthRepository(AsyncData(managerUser)),
-          ),
-          securityApiClientProvider.overrideWithValue(mockApi),
-        ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authRepositoryProvider.overrideWith(
+              (_) => _FakeAuthRepository(AsyncData(managerUser)),
+            ),
+            securityApiClientProvider.overrideWithValue(mockApi),
+          ],
+          child: const MaterialApp(home: SecurityManagementScreen()),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
+      );
+      await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Shift'));
-    await tester.pumpAndSettle();
+      await tester.tap(find.text('Shift'));
+      await tester.pumpAndSettle();
 
-    expect(find.text('Belum ada shift.'), findsOneWidget);
-    // Empty state should have Tambah Shift button
-    final emptyStateBtn = find.widgetWithText(FilledButton, 'Tambah Shift');
-    expect(emptyStateBtn, findsOneWidget);
+      expect(find.text('Belum ada shift.'), findsOneWidget);
+      // Empty state should have Tambah Shift button
+      final emptyStateBtn = find.widgetWithText(FilledButton, 'Tambah Shift');
+      expect(emptyStateBtn, findsOneWidget);
 
-    await tester.tap(emptyStateBtn);
-    await tester.pumpAndSettle();
+      await tester.tap(emptyStateBtn);
+      await tester.pumpAndSettle();
 
-    expect(find.text('Tambah Shift'), findsWidgets);
-  });
+      expect(find.text('Tambah Shift'), findsWidgets);
+    },
+  );
 
-  testWidgets('F. Validasi: jam mulai dan jam selesai tidak boleh sama', (tester) async {
+  testWidgets('F. Validasi: jam mulai dan jam selesai tidak boleh sama', (
+    tester,
+  ) async {
     final mockApi = _MockSecurityApiClient(
       initialShifts: [
         const ShiftConfig(
@@ -403,9 +425,7 @@ void main() {
           ),
           securityApiClientProvider.overrideWithValue(mockApi),
         ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
-        ),
+        child: const MaterialApp(home: SecurityManagementScreen()),
       ),
     );
     await tester.pumpAndSettle();
@@ -427,13 +447,18 @@ void main() {
     await tester.pumpAndSettle();
 
     // Should display validation error
-    expect(find.text('Jam mulai dan jam selesai tidak boleh sama'), findsOneWidget);
+    expect(
+      find.text('Jam mulai dan jam selesai tidak boleh sama'),
+      findsOneWidget,
+    );
     // Dialog should stay open
     expect(find.text('Ubah Shift'), findsOneWidget);
     expect(mockApi.lastUpdatedPayload, isNull);
   });
 
-  testWidgets('G. Tap ListTile pada shift card membuka Ubah Shift', (tester) async {
+  testWidgets('G. Tap ListTile pada shift card membuka Ubah Shift', (
+    tester,
+  ) async {
     final mockApi = _MockSecurityApiClient();
 
     await tester.pumpWidget(
@@ -444,9 +469,7 @@ void main() {
           ),
           securityApiClientProvider.overrideWithValue(mockApi),
         ],
-        child: const MaterialApp(
-          home: SecurityManagementScreen(),
-        ),
+        child: const MaterialApp(home: SecurityManagementScreen()),
       ),
     );
     await tester.pumpAndSettle();
