@@ -63,28 +63,51 @@ func (s *TenantRestoreService) SetExplorerService(exp *HistoricalExplorerService
 	}
 }
 
-// RequestTenantRestore validates backup ownership, prevents concurrent indexing on the same RT,
-// creates a pending historical restore journal, and logs an audit event.
+// RequestTenantRestore validates backup ownership, prevents concurrent indexing or deletion
+// on the same backup/RT using a row-level FOR UPDATE transaction lock, creates a pending
+// historical restore journal, and logs an audit event.
 func (s *TenantRestoreService) RequestTenantRestore(ctx context.Context, backupID, targetRTID, actorID, actorName, actorRole, ipAddr, reqID string) (*TenantRestoreJournal, error) {
-	b, err := s.tenantBkp.GetTenantBackup(ctx, backupID)
+	tx, err := s.repo.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		bRTID           string
+		bCode           string
+		bStatus         string
+		bIntegrity      string
+	)
+	err = tx.QueryRowContext(ctx, `
+		SELECT rt_id::text, backup_code, status, integrity_status
+		FROM tenant_backups
+		WHERE id = $1::uuid AND deleted_at IS NULL
+		FOR UPDATE
+	`, backupID).Scan(&bRTID, &bCode, &bStatus, &bIntegrity)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
 	if err != nil {
 		return nil, err
 	}
 	// Strict tenant ownership check: backup MUST belong to targetRTID.
-	if b.RTID != targetRTID {
+	if bRTID != targetRTID {
 		return nil, fmt.Errorf("%w: backup does not belong to target RT", ErrForbidden)
 	}
-	if b.Status != "completed" && b.Status != "restored" {
-		return nil, fmt.Errorf("%w: cannot restore backup with status %s", ErrConflict, b.Status)
+	if bStatus != "completed" && bStatus != "restored" {
+		return nil, fmt.Errorf("%w: cannot restore backup with status %s", ErrConflict, bStatus)
 	}
-	if b.IntegrityStatus != "verified" {
-		return nil, fmt.Errorf("%w: backup integrity is not verified (%s)", ErrIntegrityFailed, b.IntegrityStatus)
+	if bIntegrity != "verified" {
+		return nil, fmt.Errorf("%w: backup integrity is not verified (%s)", ErrIntegrityFailed, bIntegrity)
 	}
 
 	var active bool
-	_ = s.repo.DB().QueryRowContext(ctx, `
+	if err := tx.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM tenant_restore_journals WHERE rt_id = $1::uuid AND status IN ('pending', 'running', 'validating', 'indexing'))
-	`, targetRTID).Scan(&active)
+	`, targetRTID).Scan(&active); err != nil {
+		return nil, err
+	}
 	if active {
 		return nil, ErrJobAlreadyRunning
 	}
@@ -95,7 +118,7 @@ func (s *TenantRestoreService) RequestTenantRestore(ctx context.Context, backupI
 		corrID = uuid.NewString()
 	}
 
-	_, err = s.repo.DB().ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO tenant_restore_journals (
 			id, tenant_backup_id, rt_id, requested_by, actor_role, phase, status, correlation_id
 		) VALUES (
@@ -104,6 +127,9 @@ func (s *TenantRestoreService) RequestTenantRestore(ctx context.Context, backupI
 	`, journalID, backupID, targetRTID, actorID, actorRole, corrID)
 	if err != nil {
 		return nil, fmt.Errorf("create tenant restore journal: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit tenant restore journal: %w", err)
 	}
 
 	s.repo.LogActivity(ctx, ActivityEntry{
@@ -118,7 +144,7 @@ func (s *TenantRestoreService) RequestTenantRestore(ctx context.Context, backupI
 		Status:      "success",
 		Details: map[string]any{
 			"backup_id":       backupID,
-			"backup_code":     b.BackupCode,
+			"backup_code":     bCode,
 			"rt_id":           targetRTID,
 			"correlation_id":  corrID,
 			"mode":            "historical_explorer",
@@ -150,6 +176,9 @@ func (s *TenantRestoreService) ExecuteTenantRestore(ctx context.Context, journal
 	}
 	if b.RTID != j.RTID {
 		return s.failJournal(ctx, journalID, j.RTID, "failed", "tenant ownership mismatch between journal and backup")
+	}
+	if b.Status == "deleting" || b.Status == "deleted" {
+		return s.failJournal(ctx, journalID, j.RTID, "failed", "backup is deleting or deleted and cannot be restored")
 	}
 
 	// Acquire tenant-scoped advisory lock (isolates RT001 without blocking RT002).

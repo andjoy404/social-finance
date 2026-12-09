@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -15,6 +15,7 @@ import {
 } from 'antd'
 import {
   DatabaseOutlined,
+  DeleteOutlined,
   EyeOutlined,
   HistoryOutlined,
   ReloadOutlined,
@@ -28,6 +29,7 @@ import {
   type TenantRestoreJournal,
   apiArchiveTenantBackup,
   apiCreateTenantBackup,
+  apiDeleteTenantBackup,
   apiGetTenantBackupDetail,
   apiListTenantBackupRTs,
   apiListTenantBackups,
@@ -42,6 +44,7 @@ const { Text, Title } = Typography
 
 interface TenantBackupTabProps {
   isSuperAdmin: boolean
+  canDelete?: boolean
   onOpenExplorer?: (snapshotId?: string) => void
 }
 
@@ -64,12 +67,12 @@ function renderStatusTag(status?: string | null) {
   if (['running', 'restoring', 'staging', 'indexing', 'db_committing', 'objects_restoring', 'verifying', 'validating'].includes(s)) {
     return <Tag color="blue">{status}</Tag>
   }
-  if (['pending', 'queued'].includes(s)) return <Tag color="orange">{status}</Tag>
+  if (['pending', 'queued', 'deleting'].includes(s)) return <Tag color="orange">{status}</Tag>
   if (['failed', 'corrupted', 'needs_recovery', 'rolled_back', 'cancelled'].includes(s)) return <Tag color="red">{status}</Tag>
   return <Tag>{status || '—'}</Tag>
 }
 
-export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTabProps) {
+export function TenantBackupTab({ isSuperAdmin, canDelete = true, onOpenExplorer }: TenantBackupTabProps) {
   const [rts, setRts] = useState<TenantBackupRTOption[]>([])
   const [selectedCreateRT, setSelectedCreateRT] = useState<string>('')
   const [filterRT, setFilterRT] = useState<string>('')
@@ -88,6 +91,9 @@ export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTa
   const [detailBackup, setDetailBackup] = useState<TenantBackup | null>(null)
   const [restoreTarget, setRestoreTarget] = useState<TenantBackup | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<TenantBackup | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const deletingRef = useRef(false)
   const [legacyRetryTarget, setLegacyRetryTarget] = useState<TenantRestoreJournal | null>(null)
 
   const loadRTs = useCallback(async () => {
@@ -187,6 +193,28 @@ export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTa
       message.error(err instanceof Error ? err.message : 'Gagal mengarsipkan backup RT')
     } finally {
       setArchivingId(null)
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deleting || deletingRef.current) return
+    deletingRef.current = true
+    setDeleting(true)
+    try {
+      const res = await apiDeleteTenantBackup(deleteTarget.id)
+      const label = deleteTarget.backup_code || deleteTarget.id
+      setDeleteTarget(null)
+      if (res.status === 'deleting') {
+        message.info(res.message || `Penghapusan backup RT ${label} sedang diproses di antrean backup-worker.`)
+      } else {
+        message.success(res.message || `Backup RT ${label} berhasil dihapus.`)
+      }
+      await loadData()
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Gagal menghapus backup RT')
+    } finally {
+      deletingRef.current = false
+      setDeleting(false)
     }
   }
 
@@ -374,7 +402,7 @@ export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTa
               title: 'Aksi',
               key: 'actions',
               render: (_: unknown, row: TenantBackup) => (
-                <Space size="small">
+                <Space size="small" wrap>
                   <Button size="small" icon={<EyeOutlined />} onClick={() => void handleOpenDetail(row.id)}>
                     Detail
                   </Button>
@@ -405,6 +433,17 @@ export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTa
                   >
                     Restore ke Explorer
                   </Button>
+                  {canDelete && (
+                    <Button
+                      size="small"
+                      danger
+                      icon={<DeleteOutlined />}
+                      disabled={['pending', 'running', 'restoring', 'deleting'].includes(row.status) || row.retention_hold}
+                      onClick={() => setDeleteTarget(row)}
+                    >
+                      Hapus
+                    </Button>
+                  )}
                 </Space>
               ),
             },
@@ -500,6 +539,45 @@ export function TenantBackupTab({ isSuperAdmin, onOpenExplorer }: TenantBackupTa
               </Descriptions.Item>
             )}
           </Descriptions>
+        )}
+      </Modal>
+
+      {/* Delete Tenant Backup Confirmation Modal */}
+      <Modal
+        open={Boolean(deleteTarget)}
+        title={<><DeleteOutlined style={{ color: '#ff4d4f' }} /> Hapus Backup RT</>}
+        okText="Hapus"
+        okButtonProps={{ danger: true, loading: deleting }}
+        cancelText="Batal"
+        cancelButtonProps={{ disabled: deleting }}
+        onOk={() => void handleConfirmDelete()}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null)
+        }}
+      >
+        {deleteTarget && (
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Alert
+              type="warning"
+              showIcon
+              message="Backup tidak lagi tersedia untuk recovery setelah dihapus"
+              description="Penghapusan ini hanya menghapus artifact backup milik Backup ID tersebut pada bucket backup. Data operasional aktif, file Active Bucket, dan Archive Bucket tidak akan terpengaruh."
+            />
+            <Descriptions bordered size="small" column={1}>
+              <Descriptions.Item label="Backup Kode">
+                <Text code>{deleteTarget.backup_code}</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="Backup ID">
+                <Text code>{deleteTarget.id}</Text>
+              </Descriptions.Item>
+              <Descriptions.Item label="Target RT">
+                RT {deleteTarget.rt_name || deleteTarget.rt_id}
+              </Descriptions.Item>
+              <Descriptions.Item label="Ukuran">
+                {formatBytes(deleteTarget.total_size_bytes)}
+              </Descriptions.Item>
+            </Descriptions>
+          </Space>
         )}
       </Modal>
 

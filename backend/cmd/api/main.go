@@ -1568,6 +1568,7 @@ func buildRouter(pool *database.Pool, authH *auth.Handler, scopingCfg *auth.Scop
 		r.Get("/api/v1/backup/tenants/restores/{journalId}", backupH.GetTenantRestoreJournal)
 		r.Post("/api/v1/backup/tenants/restores/{journalId}/retry", backupH.RetryTenantRestore)
 		r.Get("/api/v1/backup/tenants/{backupId}", backupH.GetTenantBackupDetail)
+		r.Delete("/api/v1/backup/tenants/{backupId}", backupH.DeleteTenantBackup)
 		r.Post("/api/v1/backup/tenants/{backupId}/verify", backupH.VerifyTenantBackup)
 		r.Post("/api/v1/backup/tenants/{backupId}/restore", backupH.RequestTenantRestore)
 		r.Post("/api/v1/backup/tenants/{backupId}/archive", backupH.ArchiveTenantBackup)
@@ -1756,6 +1757,7 @@ func runBackfillStorageMetadata() error {
 		"scanned", stats.Scanned,
 		"inserted", stats.Inserted,
 		"missing", stats.Missing,
+		"unmapped", stats.Unmapped,
 		"errors", stats.Errors,
 	)
 	return nil

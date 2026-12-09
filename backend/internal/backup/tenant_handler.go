@@ -253,6 +253,54 @@ func (h *Handler) GetTenantBackupDetail(w http.ResponseWriter, r *http.Request) 
 	writeJSONResp(w, http.StatusOK, bkp)
 }
 
+// DeleteTenantBackup safely removes a single RT backup and its backup-bucket artifacts
+// after strict server-side RBAC, RT ownership, and active-process validation.
+func (h *Handler) DeleteTenantBackup(w http.ResponseWriter, r *http.Request) {
+	if h.tenantBkpSvc == nil {
+		writeBackupError(w, fmt.Errorf("%w: tenant backup service unavailable", ErrConflict))
+		return
+	}
+	ac := auth.GetAuthContext(r)
+	isSuper, verifiedRTID, actorRole, err := h.resolveTenantBackupActor(r.Context(), ac)
+	if err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	backupID := chi.URLParam(r, "backupId")
+	if _, err := uuid.Parse(backupID); err != nil {
+		writeBackupError(w, fmt.Errorf("%w: invalid backupId", ErrValidation))
+		return
+	}
+	bkp, err := h.tenantBkpSvc.GetTenantBackupIncludingDeleted(r.Context(), backupID)
+	if err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	if !isSuper && bkp.RTID != verifiedRTID {
+		writeBackupError(w, ErrForbidden)
+		return
+	}
+	if isSuper && h.scopingCfg != nil {
+		allowedRTs, allowedRWs := h.allowedScopeLists()
+		ok, sErr := h.repo.IsRTInScope(r.Context(), bkp.RTID, allowedRTs, allowedRWs)
+		if sErr != nil || !ok {
+			writeBackupError(w, ErrForbidden)
+			return
+		}
+	}
+
+	res, err := h.tenantBkpSvc.DeleteTenantBackup(r.Context(), backupID, ac.UserID, "", actorRole, clientIP(r), httpx.GetRequestID(r.Context()))
+	if err != nil {
+		writeBackupError(w, err)
+		return
+	}
+	if res.Status == "deleting" {
+		writeJSONResp(w, http.StatusAccepted, res)
+		return
+	}
+	writeJSONResp(w, http.StatusOK, res)
+}
+
 // VerifyTenantBackup verifies integrity of a tenant backup (delegates to worker if API lacks backup-bucket access).
 func (h *Handler) VerifyTenantBackup(w http.ResponseWriter, r *http.Request) {
 	if h.tenantBkpSvc == nil {

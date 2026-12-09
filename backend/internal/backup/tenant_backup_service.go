@@ -84,6 +84,7 @@ type TenantBackupManifest struct {
 	SnapshotMetadata     TenantSnapshotMetadata     `json:"database_snapshot"`
 	TableInventory       []TenantTableArtifact      `json:"table_inventory"`
 	ObjectInventory      []TenantObjectArtifact     `json:"object_inventory"`
+	ObjectCompleteness   *TenantObjectCompleteness  `json:"object_completeness,omitempty"`
 	DependencyReferences TenantDependencyReferences `json:"dependency_references"`
 	ComponentStatuses    map[string]string          `json:"component_status"`
 	RootSHA256           string                     `json:"root_sha256"`
@@ -116,6 +117,22 @@ type TenantObjectArtifact struct {
 	SizeBytes    int64  `json:"size_bytes"`
 	SHA256       string `json:"sha256"`
 	IsShared     bool   `json:"is_shared"`
+}
+
+// TenantObjectCompleteness records object discovery, backup, and verification counts
+// so operators can distinguish complete, genuinely empty, and incomplete backups.
+type TenantObjectCompleteness struct {
+	DomainDiscoveredCount   int      `json:"domain_discovered_count"`
+	DomainReferencedCount   int      `json:"domain_referenced_count"`
+	RegistryDiscoveredCount int      `json:"registry_discovered_count"`
+	ArchiveDiscoveredCount  int      `json:"archive_discovered_count"`
+	ExpectedUniqueCount     int      `json:"expected_unique_count"`
+	BackedUpCount           int      `json:"backed_up_count"`
+	MissingCount            int      `json:"missing_count"`
+	FailedCount             int      `json:"failed_count"`
+	VerifiedCount           int      `json:"verified_count"`
+	CompletenessStatus      string   `json:"completeness_status"` // "complete", "empty", "incomplete"
+	MissingKeys             []string `json:"missing_keys,omitempty"`
 }
 
 type TenantDependencyReferences struct {
@@ -361,6 +378,9 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 	tableCounts := make(map[string]int64)
 	referencedUserIDs := make(map[string]struct{})
 	referencedMembershipIDs := make(map[string]struct{})
+	domainReferencedKeys := make(map[string]struct{})
+	registryDiscoveredKeys := make(map[string]struct{})
+	archiveDiscoveredKeys := make(map[string]struct{})
 	referencedObjectKeys := make(map[string]struct{})
 	var totalDBBytes int64
 	checksums := make(map[string]TenantChecksumEntry)
@@ -400,7 +420,10 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 			rowCount++
 
 			// Extract dependency references (user_ids, membership_ids, object URLs) from row JSON.
-			if len(spec.UserRefColumns) > 0 || len(spec.ObjectURLColumns) > 0 || spec.Table == "user_rt_memberships" || spec.Table == "security_schedules" {
+			if len(spec.UserRefColumns) > 0 || len(spec.ObjectURLColumns) > 0 ||
+				spec.Table == "user_rt_memberships" || spec.Table == "security_schedules" ||
+				spec.Table == "activities" || spec.Table == "announcements" ||
+				spec.Table == "banners" || spec.Table == "notification_logs" {
 				var rowMap map[string]any
 				if json.Unmarshal([]byte(line), &rowMap) == nil {
 					for _, col := range spec.UserRefColumns {
@@ -420,9 +443,17 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 					}
 					for _, col := range spec.ObjectURLColumns {
 						if v, ok := rowMap[col].(string); ok {
-							if key := normalizeRustFSObjectKey(v); key != "" {
+							if key := storage.NormalizeObjectKey(v); key != "" {
+								domainReferencedKeys[key] = struct{}{}
 								referencedObjectKeys[key] = struct{}{}
 							}
+						}
+					}
+					// Also extract nested JSONB image references consistent with BackfillExistingMetadata.
+					for _, nestedRaw := range extractNestedObjectURLs(spec.Table, rowMap) {
+						if key := storage.NormalizeObjectKey(nestedRaw); key != "" {
+							domainReferencedKeys[key] = struct{}{}
+							referencedObjectKeys[key] = struct{}{}
 						}
 					}
 				}
@@ -463,35 +494,141 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 		}
 	}
 
-	// 3. Discover additional RT-owned objects registered in storage_objects and file_archives inside the same snapshot.
-	if soRows, err := snapTx.QueryContext(ctx, `
-		SELECT object_key FROM storage_objects WHERE owner_scope = 'rt' AND rt_id = $1::uuid AND storage_tier = 'active'
-	`, b.RTID); err == nil {
-		for soRows.Next() {
-			var k string
-			if soRows.Scan(&k) == nil && strings.TrimSpace(k) != "" {
-				referencedObjectKeys[strings.TrimPrefix(strings.TrimSpace(k), "/")] = struct{}{}
+	// 3. Discover additional RT-owned objects registered in storage_objects (active & archived)
+	// and verified file_archives inside the same REPEATABLE READ snapshot.
+	// Any enumeration error MUST fail the backup explicitly rather than producing an empty manifest.
+	type archivedObjectLocation struct {
+		ArchiveBucket    string
+		ArchiveObjectKey string
+		SHA256Checksum   string
+		ActiveDeletedAt  *time.Time
+	}
+	archivedLocations := make(map[string]archivedObjectLocation)
+	storageTierByKey := make(map[string]string)
+
+	soRows, soErr := snapTx.QueryContext(ctx, `
+		SELECT so.object_key,
+		       so.storage_tier,
+		       COALESCE(fa.archive_bucket, ''),
+		       COALESCE(fa.archive_object_key, ''),
+		       COALESCE(fa.sha256_checksum, ''),
+		       fa.active_deleted_at
+		FROM storage_objects so
+		LEFT JOIN LATERAL (
+			SELECT archive_bucket, archive_object_key, sha256_checksum, active_deleted_at
+			FROM file_archives
+			WHERE storage_object_id = so.id
+			  AND verification_status = 'verified'
+			ORDER BY created_at DESC
+			LIMIT 1
+		) fa ON true
+		WHERE so.owner_scope = 'rt'
+		  AND so.rt_id = $1::uuid
+		  AND so.storage_tier IN ('active', 'archived')
+	`, b.RTID)
+	if soErr != nil {
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("enumerate storage_objects failed: %s", sanitizeOperatorError(soErr)))
+	}
+	for soRows.Next() {
+		var rawKey, tier, archBucket, archKey, archSHA string
+		var activeDeletedAt sql.NullTime
+		if scanErr := soRows.Scan(&rawKey, &tier, &archBucket, &archKey, &archSHA, &activeDeletedAt); scanErr != nil {
+			_ = soRows.Close()
+			return s.failTenantBackup(ctx, backupID, fmt.Sprintf("scan storage_objects failed: %s", sanitizeOperatorError(scanErr)))
+		}
+		if key := storage.NormalizeObjectKey(rawKey); key != "" {
+			registryDiscoveredKeys[key] = struct{}{}
+			referencedObjectKeys[key] = struct{}{}
+			storageTierByKey[key] = strings.TrimSpace(tier)
+			if strings.TrimSpace(archBucket) != "" && strings.TrimSpace(archKey) != "" {
+				var delPtr *time.Time
+				if activeDeletedAt.Valid {
+					t := activeDeletedAt.Time
+					delPtr = &t
+				}
+				archivedLocations[key] = archivedObjectLocation{
+					ArchiveBucket:    strings.TrimSpace(archBucket),
+					ArchiveObjectKey: strings.TrimLeft(strings.TrimSpace(archKey), "/"),
+					SHA256Checksum:   strings.TrimSpace(archSHA),
+					ActiveDeletedAt:  delPtr,
+				}
 			}
 		}
-		_ = soRows.Close()
 	}
+	if rowsErr := soRows.Err(); rowsErr != nil {
+		_ = soRows.Close()
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("iterate storage_objects failed: %s", sanitizeOperatorError(rowsErr)))
+	}
+	_ = soRows.Close()
+
+	faRows, faErr := snapTx.QueryContext(ctx, `
+		SELECT original_object_key, archive_bucket, archive_object_key, COALESCE(sha256_checksum, ''), active_deleted_at
+		FROM file_archives
+		WHERE owner_scope = 'rt'
+		  AND rt_id = $1::uuid
+		  AND verification_status = 'verified'
+		ORDER BY created_at DESC
+	`, b.RTID)
+	if faErr != nil {
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("enumerate file_archives failed: %s", sanitizeOperatorError(faErr)))
+	}
+	for faRows.Next() {
+		var rawOrigKey, archBucket, archKey, archSHA string
+		var activeDeletedAt sql.NullTime
+		if scanErr := faRows.Scan(&rawOrigKey, &archBucket, &archKey, &archSHA, &activeDeletedAt); scanErr != nil {
+			_ = faRows.Close()
+			return s.failTenantBackup(ctx, backupID, fmt.Sprintf("scan file_archives failed: %s", sanitizeOperatorError(scanErr)))
+		}
+		if key := storage.NormalizeObjectKey(rawOrigKey); key != "" {
+			archiveDiscoveredKeys[key] = struct{}{}
+			referencedObjectKeys[key] = struct{}{}
+			if _, exists := archivedLocations[key]; !exists && strings.TrimSpace(archBucket) != "" && strings.TrimSpace(archKey) != "" {
+				var delPtr *time.Time
+				if activeDeletedAt.Valid {
+					t := activeDeletedAt.Time
+					delPtr = &t
+				}
+				archivedLocations[key] = archivedObjectLocation{
+					ArchiveBucket:    strings.TrimSpace(archBucket),
+					ArchiveObjectKey: strings.TrimLeft(strings.TrimSpace(archKey), "/"),
+					SHA256Checksum:   strings.TrimSpace(archSHA),
+					ActiveDeletedAt:  delPtr,
+				}
+			}
+		}
+	}
+	if rowsErr := faRows.Err(); rowsErr != nil {
+		_ = faRows.Close()
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("iterate file_archives failed: %s", sanitizeOperatorError(rowsErr)))
+	}
+	_ = faRows.Close()
 
 	// Detect shared objects referenced by OTHER RTs or RW scope in storage_object_references / storage_objects.
 	sharedObjectKeys := make(map[string]bool)
-	if shRows, err := snapTx.QueryContext(ctx, `
+	shRows, shErr := snapTx.QueryContext(ctx, `
 		SELECT DISTINCT so.object_key
 		FROM storage_objects so
 		JOIN storage_object_references sor ON sor.storage_object_id = so.id
 		WHERE (sor.rt_id IS NULL OR sor.rt_id <> $1::uuid OR sor.rw_id IS NOT NULL)
-	`, b.RTID); err == nil {
-		for shRows.Next() {
-			var k string
-			if shRows.Scan(&k) == nil && k != "" {
-				sharedObjectKeys[strings.TrimPrefix(strings.TrimSpace(k), "/")] = true
-			}
-		}
-		_ = shRows.Close()
+	`, b.RTID)
+	if shErr != nil {
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("enumerate shared object references failed: %s", sanitizeOperatorError(shErr)))
 	}
+	for shRows.Next() {
+		var k string
+		if scanErr := shRows.Scan(&k); scanErr != nil {
+			_ = shRows.Close()
+			return s.failTenantBackup(ctx, backupID, fmt.Sprintf("scan shared object references failed: %s", sanitizeOperatorError(scanErr)))
+		}
+		if key := storage.NormalizeObjectKey(k); key != "" {
+			sharedObjectKeys[key] = true
+		}
+	}
+	if rowsErr := shRows.Err(); rowsErr != nil {
+		_ = shRows.Close()
+		return s.failTenantBackup(ctx, backupID, fmt.Sprintf("iterate shared object references failed: %s", sanitizeOperatorError(rowsErr)))
+	}
+	_ = shRows.Close()
 
 	// Snapshot transaction is no longer needed; release read snapshot cleanly.
 	_ = snapTx.Rollback()
@@ -504,23 +641,74 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 	sort.Strings(sortedObjKeys)
 
 	objectInventory := make([]TenantObjectArtifact, 0, len(sortedObjKeys))
+	missingKeys := make([]string, 0)
 	var totalObjBytes int64
 	sharedCount := 0
 
 	for _, origKey := range sortedObjKeys {
-		srcBucket := s.storage.ActiveBucketName()
-		tier := "active"
-		rd, gErr := s.storage.GetBucketObject(ctx, srcBucket, origKey)
-		if gErr != nil && errors.Is(gErr, storage.ErrNotFound) {
-			// Fallback to archive bucket if object was archived.
-			srcBucket = s.storage.ArchiveBucketName()
+		var (
+			srcBucket string
+			tier      string
+			rd        *storage.ObjectReader
+			gErr      error
+		)
+
+		archLoc, hasArchLoc := archivedLocations[origKey]
+		if storageTierByKey[origKey] == "archived" && hasArchLoc {
+			// Object is archived: read from verified archive bucket + archive_object_key first.
+			srcBucket = archLoc.ArchiveBucket
 			tier = "archive"
+			rd, gErr = s.storage.GetBucketObject(ctx, srcBucket, archLoc.ArchiveObjectKey)
+			if gErr != nil && errors.Is(gErr, storage.ErrNotFound) {
+				if archLoc.ActiveDeletedAt != nil {
+					// Active copy was already deleted per file_archives metadata: fail closed, NEVER fallback to active!
+					slog.Error("tenant backup: archived object missing in archive bucket and already deleted from active bucket",
+						"rt_id", b.RTID,
+						"backup_id", backupID,
+						"object_key", origKey,
+						"archive_bucket", archLoc.ArchiveBucket,
+						"archive_object_key", archLoc.ArchiveObjectKey,
+					)
+				} else {
+					// Metadata proves active copy has NOT been deleted yet: allowed to fallback to active bucket.
+					slog.Warn("tenant backup: archived object missing in archive bucket; falling back to active bucket because active_deleted_at is NULL",
+						"rt_id", b.RTID,
+						"backup_id", backupID,
+						"object_key", origKey,
+						"archive_bucket", archLoc.ArchiveBucket,
+					)
+					srcBucket = s.storage.ActiveBucketName()
+					tier = "active"
+					rd, gErr = s.storage.GetBucketObject(ctx, srcBucket, origKey)
+				}
+			}
+		} else {
+			// Active or domain-referenced object: read from active bucket first.
+			srcBucket = s.storage.ActiveBucketName()
+			tier = "active"
 			rd, gErr = s.storage.GetBucketObject(ctx, srcBucket, origKey)
+			if gErr != nil && errors.Is(gErr, storage.ErrNotFound) {
+				// Fallback to verified archive location if known, else archive bucket under origKey.
+				if hasArchLoc {
+					srcBucket = archLoc.ArchiveBucket
+					tier = "archive"
+					rd, gErr = s.storage.GetBucketObject(ctx, srcBucket, archLoc.ArchiveObjectKey)
+				} else if archBucket := s.storage.ArchiveBucketName(); archBucket != "" {
+					srcBucket = archBucket
+					tier = "archive"
+					rd, gErr = s.storage.GetBucketObject(ctx, srcBucket, origKey)
+				}
+			}
 		}
+
 		if gErr != nil {
 			if errors.Is(gErr, storage.ErrNotFound) {
-				// Record missing source object explicitly? Do not silently drop — fail or log; here skip only non-existent legacy URL strings that aren't S3 keys.
-				slog.Warn("tenant backup: referenced object not found in active or archive bucket", "rt_id", b.RTID, "object_key", origKey)
+				slog.Error("tenant backup: referenced object missing in active and archive buckets",
+					"rt_id", b.RTID,
+					"backup_id", backupID,
+					"object_key", origKey,
+				)
+				missingKeys = append(missingKeys, origKey)
 				continue
 			}
 			return s.failTenantBackup(ctx, backupID, fmt.Sprintf("read source object %s failed: %s", origKey, sanitizeOperatorError(gErr)))
@@ -532,6 +720,19 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 		}
 
 		objSHA := storage.SHA256Hex(rawBytes)
+		// Validate archived object checksum against verified file_archives.sha256_checksum.
+		if tier == "archive" && hasArchLoc && archLoc.SHA256Checksum != "" && !strings.EqualFold(objSHA, archLoc.SHA256Checksum) {
+			slog.Error("tenant backup: archived object checksum mismatch",
+				"rt_id", b.RTID,
+				"backup_id", backupID,
+				"object_key", origKey,
+				"archive_bucket", srcBucket,
+				"archive_object_key", archLoc.ArchiveObjectKey,
+				"expected_sha256", archLoc.SHA256Checksum,
+				"actual_sha256", objSHA,
+			)
+			return s.failTenantBackup(ctx, backupID, fmt.Sprintf("archived object %s checksum mismatch in %s (expected=%s actual=%s)", origKey, srcBucket, archLoc.SHA256Checksum[:12], objSHA[:12]))
+		}
 		dstKey := fmt.Sprintf("%s/objects/%s", b.PrefixKey, strings.TrimPrefix(origKey, "/"))
 		ct := rd.ContentType
 		if ct == "" {
@@ -563,12 +764,36 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 		}
 	}
 
+	// Fail closed if ANY expected object was missing from both active and archive storage.
+	// A backup with missing objects MUST NEVER be marked completed/verified.
+	if len(missingKeys) > 0 {
+		sample := missingKeys
+		if len(sample) > 5 {
+			sample = sample[:5]
+		}
+		msg := fmt.Sprintf(
+			"tenant backup incomplete: %d of %d expected object(s) missing from active and archive storage (domain_refs=%d, registry=%d, archive=%d, backed_up=%d, missing=%d, sample=%s)",
+			len(missingKeys), len(sortedObjKeys),
+			len(domainReferencedKeys), len(registryDiscoveredKeys), len(archiveDiscoveredKeys),
+			len(objectInventory), len(missingKeys),
+			strings.Join(sample, ", "),
+		)
+		return s.failTenantBackup(ctx, backupID, msg)
+	}
+
 	// 5. Build Manifest & Checksums (versioned, HMAC-signed, zero secrets).
 	finishedAt := time.Now().UTC()
 	rootSHA := computeTenantRootSHA256(tableInventory, objectInventory)
 
 	userIDList := mapKeysSorted(referencedUserIDs)
 	membershipIDList := mapKeysSorted(referencedMembershipIDs)
+
+	objectsComponentStatus := "verified"
+	completenessStatus := "complete"
+	if len(sortedObjKeys) == 0 {
+		objectsComponentStatus = "empty"
+		completenessStatus = "empty"
+	}
 
 	manifest := TenantBackupManifest{
 		FormatVersion:   TenantBackupFormatVersion,
@@ -589,6 +814,18 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 		},
 		TableInventory:  tableInventory,
 		ObjectInventory: objectInventory,
+		ObjectCompleteness: &TenantObjectCompleteness{
+			DomainDiscoveredCount:   len(domainReferencedKeys),
+			DomainReferencedCount:   len(domainReferencedKeys),
+			RegistryDiscoveredCount: len(registryDiscoveredKeys),
+			ArchiveDiscoveredCount:  len(archiveDiscoveredKeys),
+			ExpectedUniqueCount:     len(sortedObjKeys),
+			BackedUpCount:           len(objectInventory),
+			MissingCount:            0,
+			FailedCount:             0,
+			VerifiedCount:           len(objectInventory),
+			CompletenessStatus:      completenessStatus,
+		},
 		DependencyReferences: TenantDependencyReferences{
 			RTID:          b.RTID,
 			RWID:          rwID.String,
@@ -597,7 +834,7 @@ func (s *TenantBackupService) ExecuteTenantBackup(ctx context.Context, backupID 
 		},
 		ComponentStatuses: map[string]string{
 			"database": "verified",
-			"objects":  "verified",
+			"objects":  objectsComponentStatus,
 			"manifest": "verified",
 		},
 		RootSHA256:       rootSHA,
@@ -884,7 +1121,468 @@ func (s *TenantBackupService) loadAndVerifyArtifacts(ctx context.Context, b *Ten
 			return nil, nil, fmt.Errorf("%w: object artifact %s checksum/size mismatch", ErrIntegrityFailed, o.OriginalKey)
 		}
 	}
+
+	// 4. Validate object completeness metadata when present (additive; legacy format 2.0 manifests with nil ObjectCompleteness remain valid).
+	if oc := manifest.ObjectCompleteness; oc != nil {
+		if oc.MissingCount > 0 || oc.FailedCount > 0 || oc.CompletenessStatus == "incomplete" {
+			return nil, nil, fmt.Errorf("%w: object inventory incomplete (missing=%d, failed=%d, status=%s)", ErrIntegrityFailed, oc.MissingCount, oc.FailedCount, oc.CompletenessStatus)
+		}
+		if oc.ExpectedUniqueCount != len(manifest.ObjectInventory) || oc.BackedUpCount != len(manifest.ObjectInventory) {
+			return nil, nil, fmt.Errorf("%w: object completeness count mismatch (expected=%d, backed_up=%d, inventory=%d)", ErrIntegrityFailed, oc.ExpectedUniqueCount, oc.BackedUpCount, len(manifest.ObjectInventory))
+		}
+		if oc.ExpectedUniqueCount == 0 && oc.CompletenessStatus != "empty" {
+			return nil, nil, fmt.Errorf("%w: empty object inventory must have completeness_status=empty (got %q)", ErrIntegrityFailed, oc.CompletenessStatus)
+		}
+	}
 	return &manifest, &checksumDoc, nil
+}
+
+// TenantBackupDeleteResult reports the outcome of a tenant backup deletion request.
+type TenantBackupDeleteResult struct {
+	BackupID         string `json:"backup_id"`
+	BackupCode       string `json:"backup_code"`
+	RTID             string `json:"rt_id"`
+	Status           string `json:"status"` // "deleted" or "deleting"
+	ArtifactsDeleted int    `json:"artifacts_deleted"`
+	FreedBytes       int64  `json:"freed_bytes"`
+	Message          string `json:"message"`
+}
+
+// GetTenantBackupIncludingDeleted fetches a tenant backup regardless of deleted_at
+// so idempotent DELETE requests and ownership checks can inspect already-deleted rows.
+func (s *TenantBackupService) GetTenantBackupIncludingDeleted(ctx context.Context, backupID string) (*TenantBackup, error) {
+	var b TenantBackup
+	var rtName sql.NullString
+	var manifestBytes, tableCountsBytes []byte
+	err := s.repo.DB().QueryRowContext(ctx, `
+		SELECT tb.id::text, tb.backup_code, tb.scope, tb.tenant_type, tb.rt_id::text, r.name,
+		       tb.trigger_type, tb.triggered_by::text, tb.app_version, tb.db_schema_version,
+		       tb.format_version, tb.status, tb.integrity_status, tb.hmac_status,
+		       tb.backup_bucket, tb.prefix_key, tb.manifest_object_key, tb.checksums_object_key,
+		       tb.manifest_sha256, tb.root_sha256, tb.manifest_json, tb.table_counts_json,
+		       tb.object_count, tb.shared_object_count, tb.db_size_bytes, tb.objects_size_bytes,
+		       tb.total_size_bytes, tb.retention_hold, tb.retention_hold_reason, tb.error_message,
+		       tb.started_at, tb.finished_at, tb.verified_at, tb.created_at, tb.updated_at
+		FROM tenant_backups tb
+		JOIN rts r ON r.id = tb.rt_id
+		WHERE tb.id = $1::uuid
+	`, backupID).Scan(
+		&b.ID, &b.BackupCode, &b.Scope, &b.TenantType, &b.RTID, &rtName,
+		&b.TriggerType, &b.TriggeredBy, &b.AppVersion, &b.DBSchemaVersion,
+		&b.FormatVersion, &b.Status, &b.IntegrityStatus, &b.HMACStatus,
+		&b.BackupBucket, &b.PrefixKey, &b.ManifestObjectKey, &b.ChecksumsObjectKey,
+		&b.ManifestSHA256, &b.RootSHA256, &manifestBytes, &tableCountsBytes,
+		&b.ObjectCount, &b.SharedObjectCount, &b.DBSizeBytes, &b.ObjectsSizeBytes,
+		&b.TotalSizeBytes, &b.RetentionHold, &b.RetentionHoldReason, &b.ErrorMessage,
+		&b.StartedAt, &b.FinishedAt, &b.VerifiedAt, &b.CreatedAt, &b.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.RTName = rtName.String
+	if len(manifestBytes) > 0 {
+		b.ManifestJSON = json.RawMessage(manifestBytes)
+	}
+	if len(tableCountsBytes) > 0 {
+		b.TableCountsJSON = json.RawMessage(tableCountsBytes)
+	}
+	return &b, nil
+}
+
+// DeleteTenantBackup safely validates guards, transitions the backup to status='deleting',
+// and removes only the artifacts strictly owned by this backup ID in the backup bucket.
+// Active Bucket, Archive Bucket, shared objects, and other RTs are NEVER touched.
+// If called from sf-api (which lacks backup-bucket delete permission), it leaves status='deleting'
+// so backup-worker reconciles the deletion asynchronously using sf-backup identity.
+func (s *TenantBackupService) DeleteTenantBackup(ctx context.Context, backupID, actorID, actorName, actorRole, ipAddr, reqID string) (*TenantBackupDeleteResult, error) {
+	if _, err := uuid.Parse(backupID); err != nil {
+		return nil, fmt.Errorf("%w: invalid backup_id", ErrValidation)
+	}
+
+	tx, err := s.repo.DB().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var (
+		rtID          string
+		backupCode    string
+		status        string
+		retentionHold bool
+		backupBucket  string
+		prefixKey     string
+		totalSize     int64
+	)
+	err = tx.QueryRowContext(ctx, `
+		SELECT rt_id::text, backup_code, status, retention_hold, backup_bucket, prefix_key, total_size_bytes
+		FROM tenant_backups
+		WHERE id = $1::uuid
+		FOR UPDATE
+	`, backupID).Scan(&rtID, &backupCode, &status, &retentionHold, &backupBucket, &prefixKey, &totalSize)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// Idempotent: already deleted.
+	if status == "deleted" {
+		_ = tx.Commit()
+		return &TenantBackupDeleteResult{
+			BackupID:   backupID,
+			BackupCode: backupCode,
+			RTID:       rtID,
+			Status:     "deleted",
+			Message:    "Backup RT sudah dihapus.",
+		}, nil
+	}
+
+	// Reject unsafe states.
+	if status == "pending" || status == "running" || status == "restoring" {
+		return nil, fmt.Errorf("%w: tidak dapat menghapus backup RT dengan status %s", ErrConflict, status)
+	}
+	if retentionHold {
+		return nil, fmt.Errorf("%w: backup RT dilindungi oleh retention hold dan tidak dapat dihapus", ErrConflict)
+	}
+
+	// Reject if an active restore journal references this backup.
+	var activeRestore bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM tenant_restore_journals
+			WHERE tenant_backup_id = $1::uuid
+			  AND status IN ('pending', 'running', 'validating', 'indexing')
+		)
+	`, backupID).Scan(&activeRestore); err != nil {
+		return nil, err
+	}
+	if activeRestore {
+		return nil, fmt.Errorf("%w: backup RT sedang digunakan oleh proses restore aktif", ErrConflict)
+	}
+
+	// Reject if Historical Explorer is currently indexing this backup.
+	var activeIndexing bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM historical_explorer_snapshots
+			WHERE backup_type = 'tenant'
+			  AND backup_id = $1::uuid
+			  AND status IN ('queued', 'indexing')
+		)
+	`, backupID).Scan(&activeIndexing); err != nil {
+		return nil, err
+	}
+	if activeIndexing {
+		return nil, fmt.Errorf("%w: backup RT sedang diindeks oleh Backup Explorer", ErrConflict)
+	}
+
+	// Strict artifact boundary validation BEFORE transitioning state.
+	expectedPrefix := fmt.Sprintf("tenants/%s/%s", rtID, backupID)
+	if strings.Trim(strings.TrimSpace(prefixKey), "/") != expectedPrefix {
+		return nil, fmt.Errorf("%w: prefix artifact backup tidak valid untuk backup ini", ErrValidation)
+	}
+	if backupBucket == "" ||
+		backupBucket == s.storage.ActiveBucketName() ||
+		backupBucket == s.storage.ArchiveBucketName() {
+		return nil, fmt.Errorf("%w: target bucket penghapusan tidak diizinkan", ErrValidation)
+	}
+
+	if status != "deleting" {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE tenant_backups
+			SET status = 'deleting', error_message = NULL, updated_at = now()
+			WHERE id = $1::uuid
+		`, backupID); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+
+	return s.ExecuteDeleteTenantBackup(ctx, backupID, actorID, actorName, actorRole, ipAddr, reqID)
+}
+
+// ExecuteDeleteTenantBackup deletes all backup-bucket artifacts strictly scoped to
+// tenants/{rt_id}/{backup_id}/, leaving Active Bucket, Archive Bucket, shared objects,
+// and other RTs untouched. Safe to retry on partial failure or worker reconciliation.
+func (s *TenantBackupService) ExecuteDeleteTenantBackup(ctx context.Context, backupID, actorID, actorName, actorRole, ipAddr, reqID string) (*TenantBackupDeleteResult, error) {
+	b, err := s.GetTenantBackupIncludingDeleted(ctx, backupID)
+	if err != nil {
+		return nil, err
+	}
+	if b.Status == "deleted" {
+		return &TenantBackupDeleteResult{
+			BackupID:   b.ID,
+			BackupCode: b.BackupCode,
+			RTID:       b.RTID,
+			Status:     "deleted",
+			Message:    "Backup RT sudah dihapus.",
+		}, nil
+	}
+	if b.Status != "deleting" {
+		return nil, fmt.Errorf("%w: backup RT tidak dalam status deleting (status=%s)", ErrConflict, b.Status)
+	}
+	if b.RetentionHold {
+		return nil, fmt.Errorf("%w: backup RT dilindungi oleh retention hold dan tidak dapat dihapus", ErrConflict)
+	}
+
+	expectedPrefix := fmt.Sprintf("tenants/%s/%s", b.RTID, b.ID)
+	if strings.Trim(strings.TrimSpace(b.PrefixKey), "/") != expectedPrefix {
+		return nil, fmt.Errorf("%w: prefix artifact backup tidak valid", ErrValidation)
+	}
+	if b.BackupBucket == "" ||
+		b.BackupBucket == s.storage.ActiveBucketName() ||
+		b.BackupBucket == s.storage.ArchiveBucketName() {
+		return nil, fmt.Errorf("%w: target bucket penghapusan tidak diizinkan", ErrValidation)
+	}
+
+	// Acquire per-RT advisory lock so concurrent backup/delete or duplicate workers on the same RT cannot race.
+	lockConn, err := s.repo.DB().Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer lockConn.Close()
+	lockKey := tenantAdvisoryLockKey("backup", b.RTID)
+	var locked bool
+	if err := lockConn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, lockKey).Scan(&locked); err != nil {
+		return nil, err
+	}
+	if !locked {
+		return &TenantBackupDeleteResult{
+			BackupID:   b.ID,
+			BackupCode: b.BackupCode,
+			RTID:       b.RTID,
+			Status:     "deleting",
+			Message:    "Penghapusan backup RT sedang diproses oleh worker lain.",
+		}, nil
+	}
+	defer func() { _, _ = lockConn.ExecContext(context.Background(), `SELECT pg_advisory_unlock($1)`, lockKey) }()
+
+	// Re-verify active restore journals and explorer indexing AFTER acquiring lock (worker defense-in-depth).
+	var activeRestore bool
+	if err := s.repo.DB().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM tenant_restore_journals
+			WHERE tenant_backup_id = $1::uuid
+			  AND status IN ('pending', 'running', 'validating', 'indexing')
+		)
+	`, b.ID).Scan(&activeRestore); err != nil {
+		return nil, err
+	}
+	if activeRestore {
+		return nil, fmt.Errorf("%w: backup RT sedang digunakan oleh proses restore aktif", ErrConflict)
+	}
+	var activeIndexing bool
+	if err := s.repo.DB().QueryRowContext(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM historical_explorer_snapshots
+			WHERE backup_type = 'tenant'
+			  AND backup_id = $1::uuid
+			  AND status IN ('queued', 'indexing')
+		)
+	`, b.ID).Scan(&activeIndexing); err != nil {
+		return nil, err
+	}
+	if activeIndexing {
+		return nil, fmt.Errorf("%w: backup RT sedang diindeks oleh Backup Explorer", ErrConflict)
+	}
+
+	// Build exact, verified artifact key set owned strictly by this Backup ID.
+	strictPrefix := expectedPrefix + "/"
+	artifactKeys := make(map[string]struct{})
+	addIfOwned := func(raw string) {
+		k := strings.TrimLeft(strings.TrimSpace(raw), "/")
+		if k != "" && strings.HasPrefix(k, strictPrefix) && !strings.Contains(k, "..") {
+			artifactKeys[k] = struct{}{}
+		}
+	}
+
+	if len(b.ManifestJSON) > 0 {
+		var manifest TenantBackupManifest
+		if json.Unmarshal(b.ManifestJSON, &manifest) == nil {
+			if manifest.BackupID == b.ID && manifest.TenantID == b.RTID {
+				for _, t := range manifest.TableInventory {
+					addIfOwned(t.ObjectKey)
+				}
+				for _, o := range manifest.ObjectInventory {
+					// ONLY BackupKey (tenants/{rt_id}/{backup_id}/objects/...), NEVER OriginalKey!
+					addIfOwned(o.BackupKey)
+				}
+			}
+		}
+	}
+	if b.ManifestObjectKey != nil {
+		addIfOwned(*b.ManifestObjectKey)
+	}
+	if b.ChecksumsObjectKey != nil {
+		addIfOwned(*b.ChecksumsObjectKey)
+	}
+
+	// Also list objects strictly under tenants/{rt_id}/{backup_id}/ to catch partial/failed backup files.
+	listed, listErr := s.storage.ListBucketObjects(ctx, b.BackupBucket, strictPrefix)
+	if listErr != nil {
+		if isStorageAccessOrTransportError(listErr) {
+			// Delegate to backup-worker (sf-backup has Delete permission on backup bucket).
+			s.repo.LogActivity(ctx, ActivityEntry{
+				Category:    "tenant_backup",
+				Action:      "tenant_backup.delete_queued",
+				ActorUserID: actorID,
+				ActorName:   actorName,
+				ActorRole:   actorRole,
+				RTID:        b.RTID,
+				TargetType:  "tenant_backup",
+				TargetID:    b.ID,
+				Status:      "success",
+				Details:     map[string]any{"backup_code": b.BackupCode, "reason": sanitizeOperatorError(listErr)},
+				IPAddress:   ipAddr,
+				RequestID:   reqID,
+			})
+			return &TenantBackupDeleteResult{
+				BackupID:   b.ID,
+				BackupCode: b.BackupCode,
+				RTID:       b.RTID,
+				Status:     "deleting",
+				Message:    "Penghapusan backup RT masuk antrean backup-worker.",
+			}, nil
+		}
+		reason := fmt.Sprintf("list backup artifacts failed: %s", sanitizeOperatorError(listErr))
+		_, _ = s.repo.DB().ExecContext(ctx, `UPDATE tenant_backups SET error_message = $2, updated_at = now() WHERE id = $1::uuid`, b.ID, reason)
+		s.repo.LogActivity(ctx, ActivityEntry{
+			Category:     "tenant_backup",
+			Action:       "tenant_backup.delete_failed",
+			ActorUserID:  actorID,
+			ActorName:    actorName,
+			ActorRole:    actorRole,
+			RTID:         b.RTID,
+			TargetType:   "tenant_backup",
+			TargetID:     b.ID,
+			Status:       "failed",
+			ErrorMessage: reason,
+			IPAddress:    ipAddr,
+			RequestID:    reqID,
+		})
+		return nil, fmt.Errorf("delete tenant backup %s: %w", b.ID, listErr)
+	}
+	for _, obj := range listed {
+		addIfOwned(obj.Key)
+	}
+
+	sortedKeys := make([]string, 0, len(artifactKeys))
+	for k := range artifactKeys {
+		sortedKeys = append(sortedKeys, k)
+	}
+	sort.Strings(sortedKeys)
+
+	deletedCount := 0
+	var failedKeys []string
+	for _, k := range sortedKeys {
+		if delErr := s.storage.RemoveBucketObject(ctx, b.BackupBucket, k); delErr != nil && !errors.Is(delErr, storage.ErrNotFound) {
+			if isStorageAccessOrTransportError(delErr) {
+				s.repo.LogActivity(ctx, ActivityEntry{
+					Category:    "tenant_backup",
+					Action:      "tenant_backup.delete_queued",
+					ActorUserID: actorID,
+					ActorName:   actorName,
+					ActorRole:   actorRole,
+					RTID:        b.RTID,
+					TargetType:  "tenant_backup",
+					TargetID:    b.ID,
+					Status:      "success",
+					Details:     map[string]any{"backup_code": b.BackupCode, "reason": sanitizeOperatorError(delErr)},
+					IPAddress:   ipAddr,
+					RequestID:   reqID,
+				})
+				return &TenantBackupDeleteResult{
+					BackupID:         b.ID,
+					BackupCode:       b.BackupCode,
+					RTID:             b.RTID,
+					Status:           "deleting",
+					ArtifactsDeleted: deletedCount,
+					Message:          "Penghapusan backup RT masuk antrean backup-worker.",
+				}, nil
+			}
+			slog.Warn("delete tenant backup artifact failed", "backup_id", b.ID, "object_key", k, "error", delErr)
+			failedKeys = append(failedKeys, k)
+			continue
+		}
+		deletedCount++
+	}
+
+	// Partial failure: NEVER mark status='deleted'; keep status='deleting' for automatic worker retry/reconciliation.
+	if len(failedKeys) > 0 {
+		reason := fmt.Sprintf("partial artifact deletion failure: %d of %d artifact(s) failed to delete (will retry)", len(failedKeys), len(sortedKeys))
+		_, _ = s.repo.DB().ExecContext(ctx, `UPDATE tenant_backups SET error_message = $2, updated_at = now() WHERE id = $1::uuid`, b.ID, reason)
+		s.repo.LogActivity(ctx, ActivityEntry{
+			Category:     "tenant_backup",
+			Action:       "tenant_backup.delete_partial_failed",
+			ActorUserID:  actorID,
+			ActorName:    actorName,
+			ActorRole:    actorRole,
+			RTID:         b.RTID,
+			TargetType:   "tenant_backup",
+			TargetID:     b.ID,
+			Status:       "failed",
+			ErrorMessage: reason,
+			Details: map[string]any{
+				"backup_code":       b.BackupCode,
+				"artifacts_deleted": deletedCount,
+				"artifacts_failed":  len(failedKeys),
+			},
+			IPAddress: ipAddr,
+			RequestID: reqID,
+		})
+		return &TenantBackupDeleteResult{
+			BackupID:         b.ID,
+			BackupCode:       b.BackupCode,
+			RTID:             b.RTID,
+			Status:           "deleting",
+			ArtifactsDeleted: deletedCount,
+			Message:          reason,
+		}, errors.New(reason)
+	}
+
+	if _, err := s.repo.DB().ExecContext(ctx, `
+		UPDATE tenant_backups
+		SET status = 'deleted', deleted_at = now(), error_message = NULL, updated_at = now()
+		WHERE id = $1::uuid
+	`, b.ID); err != nil {
+		return nil, err
+	}
+
+	s.repo.LogActivity(ctx, ActivityEntry{
+		Category:    "tenant_backup",
+		Action:      "tenant_backup.deleted",
+		ActorUserID: actorID,
+		ActorName:   actorName,
+		ActorRole:   actorRole,
+		RTID:        b.RTID,
+		TargetType:  "tenant_backup",
+		TargetID:    b.ID,
+		Status:      "success",
+		Details: map[string]any{
+			"backup_code":       b.BackupCode,
+			"artifacts_deleted": deletedCount,
+			"freed_bytes":       b.TotalSizeBytes,
+		},
+		IPAddress: ipAddr,
+		RequestID: reqID,
+	})
+
+	return &TenantBackupDeleteResult{
+		BackupID:         b.ID,
+		BackupCode:       b.BackupCode,
+		RTID:             b.RTID,
+		Status:           "deleted",
+		ArtifactsDeleted: deletedCount,
+		FreedBytes:       b.TotalSizeBytes,
+		Message:          "Backup RT dan seluruh artifact-nya berhasil dihapus.",
+	}, nil
 }
 
 // EnforceTenantRetention prunes expired backups for one RT while strictly protecting:
@@ -1162,17 +1860,27 @@ func mapKeysSorted(m map[string]struct{}) []string {
 	return out
 }
 
-// normalizeRustFSObjectKey extracts an S3 object key from stored paths or relative URLs.
-func normalizeRustFSObjectKey(raw string) string {
-	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://") || strings.HasPrefix(s, "data:") {
-		return ""
+// extractNestedObjectURLs extracts RustFS object URLs stored inside JSONB columns
+// (consistent with storage.Registry.BackfillExistingMetadata).
+func extractNestedObjectURLs(table string, rowMap map[string]any) []string {
+	var out []string
+	switch table {
+	case "activities", "announcements", "banners":
+		if sc, ok := rowMap["style_config"].(map[string]any); ok {
+			if img, ok := sc["image"].(map[string]any); ok {
+				if u, ok := img["url"].(string); ok && strings.TrimSpace(u) != "" {
+					out = append(out, u)
+				}
+			}
+		}
+	case "notification_logs":
+		if payload, ok := rowMap["payload"].(map[string]any); ok {
+			if u, ok := payload["image_url"].(string); ok && strings.TrimSpace(u) != "" {
+				out = append(out, u)
+			}
+		}
 	}
-	s = strings.TrimPrefix(s, "/")
-	if strings.HasPrefix(s, "api/") || strings.Contains(s, "..") {
-		return ""
-	}
-	return s
+	return out
 }
 
 func readGzipLines(data []byte) ([]string, error) {

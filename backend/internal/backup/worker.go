@@ -185,6 +185,20 @@ func (w *Worker) processQueuedJobs(ctx context.Context) {
 			}
 			return
 		}
+
+		// 3c. Process queued / partial-retry Tenant Backup deletions (delegated from sf-api or reconciling partial failure)
+		var deleteTBID string
+		if err := w.repo.DB().QueryRowContext(ctx, `
+			SELECT id::text FROM tenant_backups
+			WHERE status = 'deleting' AND deleted_at IS NULL
+			ORDER BY updated_at ASC LIMIT 1
+		`).Scan(&deleteTBID); err == nil && deleteTBID != "" {
+			slog.Info("backup-worker executing queued tenant backup deletion", "backup_id", deleteTBID)
+			if _, dErr := w.tenantBackup.ExecuteDeleteTenantBackup(ctx, deleteTBID, "", "Backup Worker", "backup_worker", "", ""); dErr != nil {
+				slog.Warn("tenant backup deletion failed (will retry on next poll)", "backup_id", deleteTBID, "error", dErr)
+			}
+			return
+		}
 	}
 
 	// 4. Process queued Tenant Restore journals

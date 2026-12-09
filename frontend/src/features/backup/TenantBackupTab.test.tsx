@@ -15,6 +15,7 @@ vi.mock('./backupApi', async (importOriginal) => {
     apiVerifyTenantBackup: vi.fn(),
     apiRequestTenantRestore: vi.fn(),
     apiRetryTenantRestore: vi.fn(),
+    apiDeleteTenantBackup: vi.fn(),
   }
 })
 
@@ -259,6 +260,118 @@ describe('TenantBackupTab RBAC, States & Actions', () => {
     await waitFor(() => {
       expect(backupApi.apiRetryTenantRestore).toHaveBeenCalledTimes(1)
       expect(backupApi.apiRetryTenantRestore).toHaveBeenCalledWith('journal-failed-1')
+    })
+  })
+
+  it('shows Hapus button according to canDelete permission and handles Batal vs Konfirmasi + error retention', async () => {
+    vi.mocked(backupApi.apiDeleteTenantBackup).mockResolvedValueOnce({
+      backup_id: 'bkp-1',
+      backup_code: 'sf-rtbkp-20261207-001',
+      rt_id: sampleBackup.rt_id,
+      status: 'deleted',
+      artifacts_deleted: 5,
+      freed_bytes: 3072,
+      message: 'Backup RT dan seluruh artifact-nya berhasil dihapus.',
+    })
+
+    // 1. When canDelete=false, Hapus button must NOT be rendered.
+    const { unmount } = render(<TenantBackupTab isSuperAdmin={false} canDelete={false} />)
+    await waitFor(() => expect(screen.getByText('sf-rtbkp-20261207-001')).toBeInTheDocument())
+    expect(screen.queryByRole('button', { name: /Hapus/i })).not.toBeInTheDocument()
+    unmount()
+
+    // 2. When canDelete=true (default), clicking Hapus opens confirmation modal showing Backup ID & Kode.
+    render(<TenantBackupTab isSuperAdmin={false} />)
+    await waitFor(() => expect(screen.getByRole('button', { name: /Hapus/i })).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Hapus/i }))
+    await waitFor(() => {
+      expect(screen.getByText(/Hapus Backup RT/i)).toBeInTheDocument()
+      expect(screen.getByText(/Backup tidak lagi tersedia untuk recovery setelah dihapus/i)).toBeInTheDocument()
+      expect(screen.getByText('bkp-1')).toBeInTheDocument()
+    })
+
+    // 3. Clicking Batal cancels without calling API.
+    fireEvent.click(screen.getByRole('button', { name: /^Batal$/i }))
+    expect(backupApi.apiDeleteTenantBackup).not.toHaveBeenCalled()
+
+    // 4. Re-open and confirm Hapus -> calls apiDeleteTenantBackup('bkp-1') and refreshes list.
+    fireEvent.click(screen.getAllByRole('button', { name: /Hapus/i })[0])
+    await waitFor(() => expect(screen.getByText(/Hapus Backup RT/i)).toBeInTheDocument())
+    const deleteButtons = screen.getAllByRole('button', { name: /Hapus/i })
+    fireEvent.click(deleteButtons[deleteButtons.length - 1])
+
+    await waitFor(() => {
+      expect(backupApi.apiDeleteTenantBackup).toHaveBeenCalledTimes(1)
+      expect(backupApi.apiDeleteTenantBackup).toHaveBeenCalledWith('bkp-1')
+      expect(backupApi.apiListTenantBackups).toHaveBeenCalledTimes(3) // mount1 + mount2 + post-delete refresh
+    })
+  })
+
+  it('keeps backup row intact in table when delete API returns error', async () => {
+    vi.mocked(backupApi.apiDeleteTenantBackup).mockRejectedValueOnce(new Error('Backup sedang digunakan proses restore'))
+
+    render(<TenantBackupTab isSuperAdmin={false} />)
+    await waitFor(() => expect(screen.getByText('sf-rtbkp-20261207-001')).toBeInTheDocument())
+
+    fireEvent.click(screen.getByRole('button', { name: /Hapus/i }))
+    await waitFor(() => expect(screen.getByText(/Hapus Backup RT/i)).toBeInTheDocument())
+    const deleteButtons = screen.getAllByRole('button', { name: /Hapus/i })
+    fireEvent.click(deleteButtons[deleteButtons.length - 1])
+
+    await waitFor(() => {
+      expect(backupApi.apiDeleteTenantBackup).toHaveBeenCalledWith('bkp-1')
+    })
+    // Row must remain visible in the table on failure (no optimistic removal).
+    expect(screen.getAllByText('sf-rtbkp-20261207-001').length).toBeGreaterThan(0)
+  })
+
+  it('disables Hapus button for running/deleting/retention_hold backups and prevents double submission on HTTP 202', async () => {
+    const runningBackup: backupApi.TenantBackup = { ...sampleBackup, id: 'bkp-run', backup_code: 'sf-rtbkp-run', status: 'running' }
+    const holdBackup: backupApi.TenantBackup = { ...sampleBackup, id: 'bkp-hold', backup_code: 'sf-rtbkp-hold', retention_hold: true }
+
+    vi.mocked(backupApi.apiListTenantBackups).mockResolvedValue({
+      data: [sampleBackup, runningBackup, holdBackup],
+      pagination: { page: 1, per_page: 50, total: 3, total_pages: 1 },
+    })
+
+    let resolveDelete!: (val: backupApi.TenantBackupDeleteResult) => void
+    vi.mocked(backupApi.apiDeleteTenantBackup).mockImplementationOnce(
+      () => new Promise<backupApi.TenantBackupDeleteResult>((resolve) => { resolveDelete = resolve }),
+    )
+
+    render(<TenantBackupTab isSuperAdmin={false} />)
+    await waitFor(() => expect(screen.getByText('sf-rtbkp-hold')).toBeInTheDocument())
+
+    const hapusButtons = screen.getAllByRole('button', { name: /Hapus/i })
+    expect(hapusButtons).toHaveLength(3)
+    expect(hapusButtons[0]).toBeEnabled()
+    expect(hapusButtons[1]).toBeDisabled() // running
+    expect(hapusButtons[2]).toBeDisabled() // retention_hold
+
+    // Open confirmation modal for sampleBackup and double-click confirm rapidly while in-flight.
+    fireEvent.click(hapusButtons[0])
+    await waitFor(() => expect(screen.getByText(/Hapus Backup RT/i)).toBeInTheDocument())
+    const allHapus = screen.getAllByRole('button', { name: /Hapus/i })
+    const confirmBtn = allHapus[allHapus.length - 1]
+    fireEvent.click(confirmBtn)
+    fireEvent.click(confirmBtn)
+
+    expect(backupApi.apiDeleteTenantBackup).toHaveBeenCalledTimes(1)
+
+    // Resolve with HTTP 202 (status: 'deleting' queued for backup-worker) -> refreshes list.
+    resolveDelete({
+      backup_id: 'bkp-1',
+      backup_code: 'sf-rtbkp-20261207-001',
+      rt_id: sampleBackup.rt_id,
+      status: 'deleting',
+      artifacts_deleted: 0,
+      freed_bytes: 0,
+      message: 'Penghapusan backup RT masuk antrean backup-worker.',
+    })
+
+    await waitFor(() => {
+      expect(backupApi.apiListTenantBackups).toHaveBeenCalledTimes(2)
     })
   })
 })

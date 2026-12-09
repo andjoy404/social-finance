@@ -752,8 +752,21 @@ export const apiRetryTenantRestore = (
   })
 }
 
+export interface TenantBackupDeleteResult {
+  backup_id: string
+  backup_code: string
+  rt_id: string
+  status: 'deleted' | 'deleting'
+  artifacts_deleted: number
+  freed_bytes: number
+  message: string
+}
+
 export const apiArchiveTenantBackup = (backupId: string) =>
   reqJSON<TenantBackup>(`/tenants/${backupId}/archive`, { method: 'POST' })
+
+export const apiDeleteTenantBackup = (backupId: string) =>
+  reqJSON<TenantBackupDeleteResult>(`/tenants/${backupId}`, { method: 'DELETE' })
 
 export interface HistoricalFinancialSummary {
   total_income_rupiah: number

@@ -79,28 +79,51 @@ func (r *Registry) ImageOptimizationEnabled(ctx context.Context) (bool, error) {
 	return enabled, nil
 }
 
-// NormalizeObjectKey strips known API proxy prefixes so the canonical RustFS
-// object key is stored consistently in storage_objects.
+// NormalizeObjectKey strips known API proxy prefixes and query/fragment suffixes
+// so the canonical RustFS object key is stored and queried consistently across
+// storage_objects, backfill, and tenant backup enumeration.
+// External URLs (http://, https://, //, data:, javascript:), unknown /api/...
+// paths, and path traversal sequences are rejected by returning "".
 func NormalizeObjectKey(raw string) string {
 	key := strings.TrimSpace(raw)
-	if key == "" || strings.Contains(strings.ToLower(key), "://") || strings.HasPrefix(key, "//") {
+	if key == "" {
+		return ""
+	}
+	lower := strings.ToLower(key)
+	if strings.Contains(lower, "://") ||
+		strings.HasPrefix(key, "//") ||
+		strings.HasPrefix(lower, "data:") ||
+		strings.HasPrefix(lower, "javascript:") {
+		return ""
+	}
+	if qIdx := strings.IndexAny(key, "?#"); qIdx >= 0 {
+		key = key[:qIdx]
+	}
+	key = strings.TrimLeft(key, "/")
+	if key == "" {
 		return ""
 	}
 	for _, prefix := range []string{
-		"/api/v1/community/images/",
-		"/api/v1/notifications/images/",
 		"api/v1/community/images/",
+		"api/community/images/",
 		"api/v1/notifications/images/",
+		"api/notifications/images/",
+		"api/v1/security-device/images/",
+		"api/security-device/images/",
 	} {
-		if idx := strings.Index(key, prefix); idx >= 0 {
-			key = key[idx+len(prefix):]
+		if strings.HasPrefix(key, prefix) {
+			key = key[len(prefix):]
 			break
 		}
 	}
-	if qIdx := strings.IndexByte(key, '?'); qIdx >= 0 {
-		key = key[:qIdx]
+	key = strings.TrimLeft(key, "/")
+	if key == "" ||
+		strings.HasPrefix(strings.ToLower(key), "api/") ||
+		strings.Contains(key, "..") ||
+		strings.Contains(key, "\\") {
+		return ""
 	}
-	return strings.TrimLeft(key, "/")
+	return key
 }
 
 // TaxonomyForCategory maps a storage category to its canonical File Archive Explorer
@@ -569,7 +592,30 @@ type BackfillStats struct {
 	Scanned  int
 	Inserted int
 	Missing  int
+	Unmapped int
 	Errors   int
+}
+
+// classifyUnmappedObjectKey returns a safe, non-sensitive rejection reason for logging
+// without ever exposing full external URLs or embedded query credentials.
+func classifyUnmappedObjectKey(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "empty"
+	}
+	lower := strings.ToLower(s)
+	switch {
+	case strings.Contains(lower, "://") || strings.HasPrefix(s, "//"):
+		return "external_url"
+	case strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "javascript:"):
+		return "disallowed_scheme"
+	case strings.Contains(s, "..") || strings.Contains(s, "\\"):
+		return "path_traversal"
+	case strings.HasPrefix(strings.TrimLeft(lower, "/"), "api/"):
+		return "unknown_api_prefix"
+	default:
+		return "invalid_key"
+	}
 }
 
 // BackfillExistingMetadata idempotently scans all 12 domain tables and indexes
@@ -614,6 +660,13 @@ func (r *Registry) BackfillExistingMetadata(ctx context.Context, mb MultiBucketS
 			}
 			key := NormalizeObjectKey(sr.rawKey)
 			if key == "" {
+				stats.Unmapped++
+				slog.Warn("storage metadata backfill skipped unmapped object reference",
+					"owner_scope", sr.ownerScope,
+					"entity_type", sr.entityType,
+					"entity_id", sr.entityID,
+					"reason", classifyUnmappedObjectKey(sr.rawKey),
+				)
 				continue
 			}
 			stats.Scanned++

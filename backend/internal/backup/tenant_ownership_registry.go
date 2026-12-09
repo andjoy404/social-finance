@@ -161,7 +161,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts", "bills", "dues", "users"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"proof_image_url", "proof_url"},
+			ObjectURLColumns:  []string{"proof_path"},
 			UserRefColumns:    []string{"submitted_by", "verified_by", "proof_uploaded_by"},
 			SharedStrategy:    "Pre-restore verifies no rw_transactions reference payments being deleted",
 		},
@@ -185,7 +185,6 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
 			SelfRefColumn:     "reverses_transaction_id",
-			ObjectURLColumns:  []string{"proof_image_url", "proof_url"},
 			UserRefColumns:    []string{"created_by"},
 		},
 		{
@@ -220,7 +219,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"image_url", "background_image_url"},
+			ObjectURLColumns:  []string{"image_url"},
 		},
 		{
 			Table:             "banners",
@@ -231,7 +230,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts", "banner_templates", "users"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"image_url", "banner_image_url"},
+			ObjectURLColumns:  []string{"image_url"},
 			UserRefColumns:    []string{"created_by"},
 		},
 		{
@@ -243,7 +242,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts", "banner_templates", "users"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"banner_image_url", "image_url"},
+			ObjectURLColumns:  []string{"image_url"},
 			UserRefColumns:    []string{"created_by", "updated_by"},
 		},
 		{
@@ -255,7 +254,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts", "users"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"banner_image_url", "image_url"},
+			ObjectURLColumns:  []string{"poster_url"},
 			UserRefColumns:    []string{"created_by", "updated_by"},
 		},
 		{
@@ -267,6 +266,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts"},
 			FilterSQL:         "rt_id = $1::uuid AND rw_id IS NULL",
 			PKColumn:          "id",
+			ObjectURLColumns:  []string{"image_url"},
 			SharedStrategy:    "RW-scoped templates (rw_id IS NOT NULL) are excluded",
 		},
 		{
@@ -356,7 +356,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"patrol_bundles", "patrol_templates"},
 			FilterSQL:         "patrol_bundle_id IN (SELECT id FROM patrol_bundles WHERE rt_id = $1::uuid)",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"photo_url", "image_url"},
+			ObjectURLColumns:  []string{"image_key"},
 		},
 		{
 			Table:             "paket_reports",
@@ -389,7 +389,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"paket_reports", "paket_items"},
 			FilterSQL:         "paket_report_id IN (SELECT id FROM paket_reports WHERE rt_id = $1::uuid)",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"photo_url", "image_url"},
+			ObjectURLColumns:  []string{"image_key"},
 		},
 		{
 			Table:             "attendance_method_configs",
@@ -500,7 +500,7 @@ func TenantOwnershipRegistry() []TableOwnershipSpec {
 			ParentDeps:        []string{"rts", "household_occupancies", "security_devices"},
 			FilterSQL:         "rt_id = $1::uuid",
 			PKColumn:          "id",
-			ObjectURLColumns:  []string{"photo_url"},
+			ObjectURLColumns:  []string{"photo_key"},
 		},
 		{
 			Table:             "security_read_receipts",
