@@ -1087,7 +1087,7 @@ export function PaketPage() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
               <button
                 type="button"
-                className="sf-btn-secondary"
+                className="sf-btn-cancel"
                 onClick={() => switchTab('list')}
                 disabled={createSubmitting}
               >
@@ -1095,7 +1095,7 @@ export function PaketPage() {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={createSubmitting || !selectedWarga}
                 style={{ minWidth: 160 }}
               >
@@ -1358,7 +1358,7 @@ export function PaketPage() {
             )}
           </ModalBody>
           <ModalFooter>
-            <button className="sf-btn-primary" onClick={() => setSelectedReport(null)}>
+            <button className="sf-btn-cancel" onClick={() => setSelectedReport(null)}>
               Tutup
             </button>
           </ModalFooter>
@@ -1449,7 +1449,7 @@ export function PaketPage() {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-secondary"
+                className="sf-btn-cancel"
                 onClick={closePickupModal}
                 disabled={statusSubmitting}
               >
@@ -1457,7 +1457,7 @@ export function PaketPage() {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={statusSubmitting || !proofFile}
               >
                 {statusSubmitting ? 'Menyimpan...' : 'Konfirmasi Serah Terima'}

@@ -191,7 +191,7 @@ export function CorrectionDetailModal({ open, correction, onClose, onRefresh, ca
         footer={
           canDecideThis ? (
             <>
-              <Button onClick={onClose} disabled={deciding !== null}>Tutup</Button>
+              <Button className="sf-btn-cancel" onClick={onClose} disabled={deciding !== null}>Tutup</Button>
               <Button
                 danger
                 icon={<CloseCircleOutlined />}
@@ -203,6 +203,7 @@ export function CorrectionDetailModal({ open, correction, onClose, onRefresh, ca
               </Button>
               <Button
                 type="primary"
+                className="sf-btn-positive"
                 icon={<CheckCircleOutlined />}
                 loading={deciding === 'approve'}
                 disabled={deciding === 'reject'}
@@ -212,7 +213,7 @@ export function CorrectionDetailModal({ open, correction, onClose, onRefresh, ca
               </Button>
             </>
           ) : (
-            <Button onClick={onClose}>Tutup</Button>
+            <Button className="sf-btn-cancel" onClick={onClose}>Tutup</Button>
           )
         }
       >
@@ -417,7 +418,12 @@ export function CorrectionDetailModal({ open, correction, onClose, onRefresh, ca
         okText={confirmAction === 'approve' ? 'Setujui' : 'Tolak'}
         cancelText="Batal"
         confirmLoading={deciding !== null}
-        okButtonProps={confirmAction === 'reject' ? { danger: true } : undefined}
+        okButtonProps={
+          confirmAction === 'reject'
+            ? { danger: true }
+            : { type: 'primary', className: 'sf-btn-positive' }
+        }
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
         onCancel={decisionGuard.onCancel}
         keyboard={decisionGuard.keyboard}
         maskClosable={decisionGuard.maskClosable}

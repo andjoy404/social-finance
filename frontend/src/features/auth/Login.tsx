@@ -461,7 +461,7 @@ export function Login() {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-ghost"
+                className="sf-btn-cancel"
                 onClick={closeResetModal}
                 disabled={resetLoading}
               >
@@ -469,7 +469,7 @@ export function Login() {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={resetLoading}
               >
                 {resetLoading ? 'Menyimpan...' : 'Ubah Kata Sandi'}

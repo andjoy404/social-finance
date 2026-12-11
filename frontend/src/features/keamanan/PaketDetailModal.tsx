@@ -94,7 +94,7 @@ export function PaketDetailModal({ reportId, open, onClose }: PaketDetailModalPr
               <div style={{ color: 'var(--sf-danger)', marginBottom: 12 }}>
                 {error || 'Data paket tidak ditemukan'}
               </div>
-              <button className="sf-btn-outline" onClick={handleClose}>Tutup</button>
+              <button className="sf-btn-cancel" onClick={handleClose}>Tutup</button>
             </div>
           )}
 

@@ -704,7 +704,7 @@ export function WargaImportModal({
           <>
             <button
               type="button"
-              className="sf-btn-secondary"
+              className="sf-btn-cancel"
               onClick={handleClose}
               disabled={loading}
             >
@@ -712,7 +712,7 @@ export function WargaImportModal({
             </button>
             <button
               type="button"
-              className="sf-btn-primary"
+              className="sf-btn-positive"
               onClick={handlePreview}
               disabled={!selectedFile || loading || (isSuperAdmin && !targetRtId)}
             >
@@ -740,7 +740,7 @@ export function WargaImportModal({
             {previewResult && previewResult.invalid_rows === 0 && previewResult.valid_rows > 0 ? (
               <button
                 type="button"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 onClick={handleCommit}
                 disabled={loading}
               >
@@ -749,7 +749,7 @@ export function WargaImportModal({
             ) : (
               <button
                 type="button"
-                className="sf-btn-secondary"
+                className="sf-btn-cancel"
                 onClick={handleClose}
                 disabled={loading}
               >
@@ -762,7 +762,7 @@ export function WargaImportModal({
         {step === 'success' && (
           <button
             type="button"
-            className="sf-btn-primary"
+            className="sf-btn-positive"
             onClick={handleFinish}
           >
             Selesai

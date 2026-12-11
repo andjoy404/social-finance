@@ -634,12 +634,12 @@ export function HouseholdCreate() {
           />
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose} disabled={loading}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={loading}>
             Batal
           </button>
           <button
             type="submit"
-            className="sf-btn-primary"
+            className="sf-btn-positive"
             disabled={loading || (adminMode && !selectedRtId)}
           >
             {adminMode && !selectedRtId ? 'Pilih RT' : loading ? 'Menyimpan...' : 'Simpan'}
@@ -835,7 +835,7 @@ export function HouseholdEdit({ id: extId, onClose: propOnClose, onSaved: propOn
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Batal
             </button>
           </ModalFooter>
@@ -848,7 +848,7 @@ export function HouseholdEdit({ id: extId, onClose: propOnClose, onSaved: propOn
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Batal
             </button>
           </ModalFooter>
@@ -882,10 +882,10 @@ export function HouseholdEdit({ id: extId, onClose: propOnClose, onSaved: propOn
             />
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost sf-btn-cancel-red" onClick={handleClose} disabled={saving}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={saving}>
               Batal
             </button>
-            <button type="submit" className="sf-btn-primary" disabled={saving}>
+            <button type="submit" className="sf-btn-positive" disabled={saving}>
               {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
             </button>
           </ModalFooter>

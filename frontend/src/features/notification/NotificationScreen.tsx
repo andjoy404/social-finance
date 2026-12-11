@@ -2038,8 +2038,7 @@ const knownEventNames: Record<string, string> = {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-primary"
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
+                className="sf-btn-cancel"
                 onClick={closeCreateModal}
                 disabled={formSubmitting}
               >
@@ -2047,7 +2046,7 @@ const knownEventNames: Record<string, string> = {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={formSubmitting}
               >
                 {formSubmitting ? 'Menyimpan...' : 'Simpan'}
@@ -2201,8 +2200,7 @@ const knownEventNames: Record<string, string> = {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-primary"
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
+                className="sf-btn-cancel"
                 onClick={closeEditModal}
                 disabled={formSubmitting}
               >
@@ -2222,7 +2220,7 @@ const knownEventNames: Record<string, string> = {
 
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={formSubmitting}
               >
                 {formSubmitting ? 'Menyimpan...' : 'Simpan'}
@@ -2247,7 +2245,7 @@ const knownEventNames: Record<string, string> = {
           <ModalFooter>
             <button
               type="button"
-              className="sf-btn-outline"
+              className="sf-btn-cancel"
               onClick={() => setDeletingTemplate(null)}
               disabled={formSubmitting}
             >
@@ -2255,8 +2253,7 @@ const knownEventNames: Record<string, string> = {
             </button>
             <button
               type="button"
-              className="sf-btn-primary"
-              style={{ background: 'var(--sf-danger)', borderColor: 'var(--sf-danger)' }}
+              className="sf-btn-danger"
               onClick={handleDeleteSubmit}
               disabled={formSubmitting}
             >
@@ -2289,7 +2286,7 @@ const knownEventNames: Record<string, string> = {
           <ModalFooter>
             <button
               type="button"
-              className="sf-btn-outline"
+              className="sf-btn-cancel"
               onClick={() => setResettingTemplate(null)}
               disabled={formSubmitting}
             >
@@ -2344,7 +2341,7 @@ const knownEventNames: Record<string, string> = {
           <ModalFooter>
             <button
               type="button"
-              className="sf-btn-outline"
+              className="sf-btn-cancel"
               onClick={() => setConfirmBroadcastItem(null)}
               disabled={broadcastSubmitting}
             >
@@ -2352,8 +2349,7 @@ const knownEventNames: Record<string, string> = {
             </button>
             <button
               type="button"
-              className="sf-btn-primary"
-              style={{ background: 'var(--sf-success)', borderColor: 'var(--sf-success)' }}
+              className="sf-btn-positive"
               onClick={handleBroadcastPush}
               disabled={broadcastSubmitting}
             >
@@ -2569,7 +2565,7 @@ const knownEventNames: Record<string, string> = {
 
             <button
               type="button"
-              className="sf-btn-primary"
+              className="sf-btn-cancel"
               onClick={() => setPreviewItem(null)}
             >
               Tutup Preview
@@ -2815,8 +2811,7 @@ const knownEventNames: Record<string, string> = {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-primary"
-                style={{ background: '#ef4444', borderColor: '#ef4444' }}
+                className="sf-btn-cancel"
                 onClick={closeScheduleModal}
                 disabled={scheduleFormSubmitting}
               >
@@ -2824,7 +2819,7 @@ const knownEventNames: Record<string, string> = {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={scheduleFormSubmitting}
               >
                 {scheduleFormSubmitting ? 'Menyimpan...' : editingSchedule ? 'Simpan Perubahan' : 'Buat Jadwal'}

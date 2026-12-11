@@ -453,7 +453,7 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 12 }}>
             <button
               type="button"
-              className="sf-btn sf-btn-outline"
+              className="sf-btn sf-btn-cancel"
               onClick={handleRequestClose}
               disabled={saving}
             >
@@ -461,10 +461,10 @@ export function ActivityModal({ activity, onClose, onSuccess }: ActivityModalPro
             </button>
             <button
               type="submit"
-              className="sf-btn sf-btn-primary"
+              className="sf-btn sf-btn-positive"
               disabled={saving}
             >
-              {saving ? 'Menyimpan...' : isEditing ? 'Simpan Perubahan' : 'Tambah Kegiatan'}
+              {saving ? 'Menyimpan...' : 'Simpan'}
             </button>
           </div>
         </form>

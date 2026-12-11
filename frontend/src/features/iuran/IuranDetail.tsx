@@ -447,7 +447,7 @@ function ProofPreviewModal({
         </div>
       </ModalBody>
       <ModalFooter>
-        <button type="button" className="sf-btn-primary" onClick={onClose}>
+        <button type="button" className="sf-btn-cancel" onClick={onClose}>
           Tutup
         </button>
       </ModalFooter>
@@ -1724,8 +1724,8 @@ export function IuranDetail({
                 </div>
               </ModalBody>
               <ModalFooter>
-                <button type="button" className="sf-btn-ghost" onClick={handleCloseReversal} disabled={reversingLoading}>Batal</button>
-                <button type="submit" className="sf-btn" disabled={reversingLoading} style={{ background: 'var(--sf-danger)', color: '#fff' }}>
+                <button type="button" className="sf-btn-cancel" onClick={handleCloseReversal} disabled={reversingLoading}>Batal</button>
+                <button type="submit" className="sf-btn-danger" disabled={reversingLoading}>
                   {reversingLoading ? 'Memproses...' : 'Konfirmasi Reversal'}
                 </button>
               </ModalFooter>
@@ -2373,17 +2373,14 @@ function VerificationDialog({
         >
           <button
             type="button"
+            className="sf-btn-cancel"
             onClick={handleClose}
             disabled={isSubmitting}
             style={{
               padding: '8px 16px',
               fontSize: '13px',
-              fontWeight: 500,
-              color: 'var(--sf-text)',
-              background: 'var(--sf-surface)',
-              border: '1px solid var(--sf-border)',
+              fontWeight: 600,
               borderRadius: 'var(--sf-radius-sm)',
-              cursor: 'pointer',
             }}
           >
             {canApprove ? 'Batal' : 'Tutup'}

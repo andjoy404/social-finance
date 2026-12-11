@@ -23,6 +23,37 @@
   --sf-danger: #f2495c;
   --sf-info: #5794f2;
 
+  /* Semantic button tokens — Positive / Confirm (Green) */
+  --sf-btn-positive-bg: #16a34a;
+  --sf-btn-positive-bg-hover: #15803d;
+  --sf-btn-positive-bg-active: #166534;
+  --sf-btn-positive-border: #16a34a;
+  --sf-btn-positive-text: #ffffff;
+  --sf-btn-positive-focus: 0 0 0 3px rgba(22, 163, 74, 0.35);
+
+  /* Semantic button tokens — Cancel / Dismiss (Red) */
+  --sf-btn-cancel-bg: #dc2626;
+  --sf-btn-cancel-bg-hover: #b91c1c;
+  --sf-btn-cancel-bg-active: #991b1b;
+  --sf-btn-cancel-border: #dc2626;
+  --sf-btn-cancel-text: #ffffff;
+  --sf-btn-cancel-focus: 0 0 0 3px rgba(220, 38, 38, 0.35);
+
+  /* Semantic button tokens — Warning / Special Action (Orange) */
+  --sf-btn-warning-bg: #ea580c;
+  --sf-btn-warning-bg-hover: #c2410c;
+  --sf-btn-warning-bg-active: #9a3412;
+  --sf-btn-warning-border: #ea580c;
+  --sf-btn-warning-text: #ffffff;
+  --sf-btn-warning-focus: 0 0 0 3px rgba(234, 88, 12, 0.35);
+
+  /* Semantic button tokens — Destructive (Separate) */
+  --sf-btn-destructive-bg: var(--sf-danger);
+  --sf-btn-destructive-bg-hover: #d9384a;
+  --sf-btn-destructive-bg-active: #b91c30;
+  --sf-btn-destructive-text: #ffffff;
+  --sf-btn-destructive-focus: 0 0 0 3px rgba(242, 73, 92, 0.35);
+
   /* Shadows (same for both themes) */
   --sf-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.4);
   --sf-shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.4);

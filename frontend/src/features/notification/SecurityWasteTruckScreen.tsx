@@ -485,7 +485,7 @@ export function SecurityWasteTruckScreen({ canDispatch = true }: { canDispatch?:
           <ModalFooter>
             <button
               type="button"
-              className="sf-btn-outline"
+              className="sf-btn-cancel"
               onClick={() => setPreviewEntry(null)}
             >
               Tutup

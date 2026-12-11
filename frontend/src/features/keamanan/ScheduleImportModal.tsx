@@ -251,9 +251,10 @@ export function ScheduleImportModal({ open, onClose, onSuccess }: ScheduleImport
       footer={
         !previewData ? (
           <Space>
-            <Button onClick={handleModalClose}>Batal</Button>
+            <Button className="sf-btn-cancel" onClick={handleModalClose}>Batal</Button>
             <Button
               type="primary"
+              className="sf-btn-positive"
               onClick={() => void handleProcessPreview()}
               disabled={!selectedFile}
               loading={loadingPreview}
@@ -274,11 +275,12 @@ export function ScheduleImportModal({ open, onClose, onSuccess }: ScheduleImport
               )}
             </Space>
             <Space>
-              <Button onClick={handleModalClose} disabled={committing}>
+              <Button className="sf-btn-cancel" onClick={handleModalClose} disabled={committing}>
                 Batal
               </Button>
               <Button
                 type="primary"
+                className="sf-btn-positive"
                 onClick={() => setConfirmOpen(true)}
                 loading={committing}
                 disabled={previewData.valid_rows === 0}
@@ -450,6 +452,8 @@ export function ScheduleImportModal({ open, onClose, onSuccess }: ScheduleImport
         confirmLoading={committing}
         okText="Ya, Simpan Jadwal"
         cancelText="Batal"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <p>
           Anda akan menyimpan <strong>{previewData?.valid_rows ?? 0} baris jadwal yang valid</strong> ke database.

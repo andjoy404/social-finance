@@ -184,7 +184,7 @@ export function ImportObligationWarningsPopup({
       <ModalFooter>
         <button
           type="button"
-          className="sf-btn-primary"
+          className="sf-btn-positive"
           onClick={onClose}
         >
           Mengerti

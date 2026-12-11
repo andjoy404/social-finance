@@ -1639,6 +1639,8 @@ export function KelolaKeamananPage() {
         confirmLoading={submitting}
         okText="Simpan"
         cancelText="Batal"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <Form
           form={shiftForm}
@@ -1738,6 +1740,8 @@ export function KelolaKeamananPage() {
         confirmLoading={submitting}
         okText={editingSchedule ? 'Simpan Perubahan' : 'Simpan Penugasan'}
         cancelText="Batal"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <Form
           form={scheduleForm}
@@ -1772,7 +1776,7 @@ export function KelolaKeamananPage() {
         </Form>
       </Modal>
 
-      <Modal open={Boolean(scheduleDetail)} title="Detail Penugasan Shift" footer={<Button onClick={() => setScheduleDetail(null)}>Tutup</Button>} onCancel={() => setScheduleDetail(null)}>
+      <Modal open={Boolean(scheduleDetail)} title="Detail Penugasan Shift" footer={<Button className="sf-btn-cancel" onClick={() => setScheduleDetail(null)}>Tutup</Button>} onCancel={() => setScheduleDetail(null)}>
         {scheduleDetail && scheduleDetail.length > 0 && (
           <Descriptions bordered column={1} size="small">
             <Descriptions.Item label="Nama Petugas">{scheduleDetail[0].officer_name}</Descriptions.Item>
@@ -1804,6 +1808,8 @@ export function KelolaKeamananPage() {
         confirmLoading={submitting}
         okText="Buat Token Pairing"
         cancelText="Batal"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <Form
           form={deviceForm}
@@ -1843,7 +1849,7 @@ export function KelolaKeamananPage() {
           >
             Salin Token
           </Button>,
-          <Button key="close" onClick={() => setProvisionResult(null)}>
+          <Button key="close" className="sf-btn-cancel" onClick={() => setProvisionResult(null)}>
             Tutup
           </Button>,
         ]}
@@ -1884,6 +1890,8 @@ export function KelolaKeamananPage() {
         confirmLoading={submitting}
         okText="Kirim Pengajuan"
         cancelText="Batal"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <Form
           form={correctionForm}
@@ -1935,8 +1943,13 @@ export function KelolaKeamananPage() {
         onOk={() => void handleSubmitDecision()}
         confirmLoading={submitting}
         okText={decisionModal?.approve ? 'Setujui' : 'Tolak'}
-        okButtonProps={{ danger: !decisionModal?.approve }}
+        okButtonProps={
+          decisionModal?.approve
+            ? { type: 'primary', className: 'sf-btn-positive' }
+            : { danger: true }
+        }
         cancelText="Batal"
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
       >
         <Form layout="vertical">
           <Form.Item label="Catatan Keputusan (Opsional)">

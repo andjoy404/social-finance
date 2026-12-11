@@ -1755,15 +1755,148 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
   border-color: var(--sf-text-muted);
 }
 
-.sf-btn-cancel-red {
-  color: #ef4444 !important;
-  border-color: rgba(239, 68, 68, 0.4) !important;
+/* Semantic Positive / Confirm button (Green) */
+.sf-btn-positive,
+.ant-btn.sf-btn-positive {
+  padding: 8px 20px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--sf-btn-positive-text) !important;
+  background: var(--sf-btn-positive-bg) !important;
+  border: 1px solid var(--sf-btn-positive-border) !important;
+  border-radius: var(--sf-radius-sm);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
 
-.sf-btn-cancel-red:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.08) !important;
-  border-color: #ef4444 !important;
-  color: #dc2626 !important;
+.ant-btn.sf-btn-positive {
+  padding: 4px 15px;
+}
+
+.sf-btn-positive:hover:not(:disabled),
+.ant-btn.sf-btn-positive:hover:not(:disabled) {
+  background: var(--sf-btn-positive-bg-hover) !important;
+  border-color: var(--sf-btn-positive-bg-hover) !important;
+  color: var(--sf-btn-positive-text) !important;
+}
+
+.sf-btn-positive:active:not(:disabled),
+.ant-btn.sf-btn-positive:active:not(:disabled) {
+  background: var(--sf-btn-positive-bg-active) !important;
+  border-color: var(--sf-btn-positive-bg-active) !important;
+  color: var(--sf-btn-positive-text) !important;
+}
+
+.sf-btn-positive:focus-visible,
+.ant-btn.sf-btn-positive:focus-visible {
+  outline: none;
+  box-shadow: var(--sf-btn-positive-focus) !important;
+}
+
+.sf-btn-positive:disabled,
+.ant-btn.sf-btn-positive:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Semantic Cancel / Dismiss button (Red) */
+.sf-btn-cancel,
+.sf-btn-cancel-red,
+.ant-btn.sf-btn-cancel {
+  padding: 8px 20px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--sf-btn-cancel-text) !important;
+  background: var(--sf-btn-cancel-bg) !important;
+  border: 1px solid var(--sf-btn-cancel-border) !important;
+  border-radius: var(--sf-radius-sm);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.ant-btn.sf-btn-cancel {
+  padding: 4px 15px;
+}
+
+.sf-btn-cancel:hover:not(:disabled),
+.sf-btn-cancel-red:hover:not(:disabled),
+.ant-btn.sf-btn-cancel:hover:not(:disabled) {
+  background: var(--sf-btn-cancel-bg-hover) !important;
+  border-color: var(--sf-btn-cancel-bg-hover) !important;
+  color: var(--sf-btn-cancel-text) !important;
+}
+
+.sf-btn-cancel:active:not(:disabled),
+.sf-btn-cancel-red:active:not(:disabled),
+.ant-btn.sf-btn-cancel:active:not(:disabled) {
+  background: var(--sf-btn-cancel-bg-active) !important;
+  border-color: var(--sf-btn-cancel-bg-active) !important;
+  color: var(--sf-btn-cancel-text) !important;
+}
+
+.sf-btn-cancel:focus-visible,
+.sf-btn-cancel-red:focus-visible,
+.ant-btn.sf-btn-cancel:focus-visible {
+  outline: none;
+  box-shadow: var(--sf-btn-cancel-focus) !important;
+}
+
+.sf-btn-cancel:disabled,
+.sf-btn-cancel-red:disabled,
+.ant-btn.sf-btn-cancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Semantic Warning / Special Action button (Orange) */
+.sf-btn-warning,
+.ant-btn.sf-btn-warning {
+  padding: 8px 20px;
+  font-size: 13px;
+  font-weight: 600;
+  font-family: inherit;
+  color: var(--sf-btn-warning-text) !important;
+  background: var(--sf-btn-warning-bg) !important;
+  border: 1px solid var(--sf-btn-warning-border) !important;
+  border-radius: var(--sf-radius-sm);
+  cursor: pointer;
+  transition: background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.sf-btn-warning:hover:not(:disabled),
+.ant-btn.sf-btn-warning:hover:not(:disabled) {
+  background: var(--sf-btn-warning-bg-hover) !important;
+  border-color: var(--sf-btn-warning-bg-hover) !important;
+  color: var(--sf-btn-warning-text) !important;
+}
+
+.sf-btn-warning:active:not(:disabled),
+.ant-btn.sf-btn-warning:active:not(:disabled) {
+  background: var(--sf-btn-warning-bg-active) !important;
+  border-color: var(--sf-btn-warning-bg-active) !important;
+  color: var(--sf-btn-warning-text) !important;
+}
+
+.sf-btn-warning:focus-visible,
+.ant-btn.sf-btn-warning:focus-visible {
+  outline: none;
+  box-shadow: var(--sf-btn-warning-focus) !important;
+}
+
+.sf-btn-warning:disabled,
+.ant-btn.sf-btn-warning:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sf-btn-positive.sf-btn-sm,
+.sf-btn-cancel.sf-btn-sm {
+  padding: 2px 8px;
+  font-size: 11px;
+  height: 22px;
+  line-height: 1;
 }
 
 
@@ -1790,16 +1923,25 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
   font-size: 13px;
   font-weight: 600;
   font-family: inherit;
-  color: #fff;
-  background: var(--sf-danger);
+  color: var(--sf-btn-destructive-text);
+  background: var(--sf-btn-destructive-bg);
   border: none;
   border-radius: var(--sf-radius-sm);
   cursor: pointer;
-  transition: background 150ms ease;
+  transition: background 150ms ease, box-shadow 150ms ease;
 }
 
 .sf-btn-danger:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--sf-danger) 85%, var(--sf-text));
+  background: var(--sf-btn-destructive-bg-hover);
+}
+
+.sf-btn-danger:active:not(:disabled) {
+  background: var(--sf-btn-destructive-bg-active);
+}
+
+.sf-btn-danger:focus-visible {
+  outline: none;
+  box-shadow: var(--sf-btn-destructive-focus);
 }
 
 .sf-btn-danger:disabled {
@@ -2571,15 +2713,15 @@ input[type="file"].sf-form-file::-webkit-file-upload-button:active {
   border-inline-end-color: var(--sf-border) !important;
 }
 
-.sf-correction-detail-modal .ant-btn-default,
-.sf-correction-confirm-modal .ant-btn-default {
+.sf-correction-detail-modal .ant-btn-default:not(.sf-btn-cancel):not(.sf-btn-positive),
+.sf-correction-confirm-modal .ant-btn-default:not(.sf-btn-cancel):not(.sf-btn-positive) {
   background: var(--sf-surface-subtle) !important;
   border-color: var(--sf-border) !important;
   color: var(--sf-text) !important;
 }
 
-.sf-correction-detail-modal .ant-btn-default:hover,
-.sf-correction-confirm-modal .ant-btn-default:hover {
+.sf-correction-detail-modal .ant-btn-default:not(.sf-btn-cancel):not(.sf-btn-positive):hover,
+.sf-correction-confirm-modal .ant-btn-default:not(.sf-btn-cancel):not(.sf-btn-positive):hover {
   background: var(--sf-surface-hover) !important;
   border-color: var(--sf-accent) !important;
   color: var(--sf-text) !important;

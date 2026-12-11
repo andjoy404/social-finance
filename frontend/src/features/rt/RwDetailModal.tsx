@@ -415,8 +415,8 @@ export function RwDetailModal({
               </div>
             </div>
             <ModalFooter>
-              <button type="button" className="sf-btn sf-btn-ghost" onClick={handleClose} disabled={editSaving}>Tutup</button>
-              <button type="submit" className="sf-btn sf-btn-primary" disabled={editSaving}>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={handleClose} disabled={editSaving}>Tutup</button>
+              <button type="submit" className="sf-btn sf-btn-positive" disabled={editSaving}>
                 {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>
             </ModalFooter>
@@ -545,7 +545,7 @@ export function RwDetailModal({
             <div style={{ display: 'flex', gap: 8 }}>
               <button
                 type="submit"
-                className="sf-btn sf-btn-primary"
+                className="sf-btn sf-btn-positive"
                 disabled={modalSaving || !canSave}
               >
                 {modalSaving ? 'Menyimpan...' : 'Simpan'}
@@ -562,7 +562,7 @@ export function RwDetailModal({
                 <button className="sf-btn sf-btn-danger sf-btn-sm" onClick={() => void handleRevoke()} disabled={modalSaving}>
                   {modalSaving ? 'Mencabut...' : 'Ya, Cabut'}
                 </button>
-                <button className="sf-btn sf-btn-ghost" onClick={() => { setConfirmRevoke(false); setRevokeTarget(null) }} disabled={modalSaving}>
+                <button className="sf-btn sf-btn-cancel" onClick={() => { setConfirmRevoke(false); setRevokeTarget(null) }} disabled={modalSaving}>
                   Batal
                 </button>
               </div>
@@ -572,7 +572,7 @@ export function RwDetailModal({
         </div>
         </div>
         <ModalFooter>
-          <button className="sf-btn sf-btn-ghost" onClick={handleClose} disabled={modalSaving}>Tutup</button>
+          <button className="sf-btn sf-btn-cancel" onClick={handleClose} disabled={modalSaving}>Tutup</button>
         </ModalFooter>
           </>
         )}
@@ -619,7 +619,7 @@ export function RwDetailModal({
             </div>
           </ModalBody>
           <ModalFooter>
-            <button className="sf-btn sf-btn-ghost" onClick={() => { setRtSelectorOpen(false); setRtSearch('') }}>Batal</button>
+            <button className="sf-btn sf-btn-cancel" onClick={() => { setRtSelectorOpen(false); setRtSearch('') }}>Batal</button>
           </ModalFooter>
         </Modal>
       )}
@@ -663,7 +663,7 @@ export function RwDetailModal({
             </div>
           </ModalBody>
           <ModalFooter>
-            <button className="sf-btn sf-btn-ghost" onClick={() => { setMemberSelectorOpen(false); setMemberSearch('') }}>Batal</button>
+            <button className="sf-btn sf-btn-cancel" onClick={() => { setMemberSelectorOpen(false); setMemberSearch('') }}>Batal</button>
           </ModalFooter>
         </Modal>
       )}

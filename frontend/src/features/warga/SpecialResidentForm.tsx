@@ -547,18 +547,18 @@ export function SpecialResidentForm({
           )}
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost sf-btn-cancel-red" onClick={handleClose} disabled={saving}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={saving}>
             {readOnly ? 'Tutup' : 'Batal'}
           </button>
           {mode === 'detail' && canEdit && residentId && (
             <button type="button" className="sf-btn-primary" onClick={() => navigate(`/warga/special/${residentId}/edit`)}>
-              Ubah Petugas
+              Ubah
             </button>
           )}
           {!readOnly && (
             <button
               type="submit"
-              className="sf-btn-primary"
+              className="sf-btn-positive"
               disabled={busy || (mode === 'create' && adminMode && !form.rt_id)}
             >
               {mode === 'create' && adminMode && !form.rt_id

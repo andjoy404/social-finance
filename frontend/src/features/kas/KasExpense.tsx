@@ -571,36 +571,24 @@ export function KasExpense() {
         <ModalFooter>
           <button
             type="button"
-            className="sf-btn"
+            className="sf-btn sf-btn-cancel"
             onClick={handleClose}
             disabled={saving}
             style={{
-              background: 'rgba(242, 73, 92, 0.16)',
-              border: '1px solid rgba(242, 73, 92, 0.6)',
-              color: 'var(--sf-danger)',
-              boxShadow: '0 0 12px rgba(242, 73, 92, 0.15)',
-              fontWeight: 600,
               padding: '7px 16px',
               borderRadius: 'var(--sf-radius-md)',
               fontSize: 13,
-              transition: 'all 0.2s ease',
             }}
           >
             Batal
           </button>
           <button
             type="submit"
-            className="sf-btn"
+            className="sf-btn sf-btn-positive"
             style={{
-              background: 'rgba(169, 112, 255, 0.16)',
-              border: '1px solid rgba(169, 112, 255, 0.6)',
-              color: 'var(--sf-accent)',
-              boxShadow: '0 0 12px rgba(169, 112, 255, 0.15)',
-              fontWeight: 600,
               padding: '7px 18px',
               borderRadius: 'var(--sf-radius-md)',
               fontSize: 13,
-              transition: 'all 0.2s ease',
             }}
             disabled={saving}
           >

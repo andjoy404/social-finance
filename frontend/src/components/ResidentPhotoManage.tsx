@@ -3,6 +3,7 @@ import { Button, Modal, Popconfirm, message } from 'antd'
 import { CameraOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useAuth, hasPermission } from '@/app/AuthContext'
 import { apiUploadResidentPhoto, apiDeleteResidentPhoto, getSessionPair, ApiError } from '@/app/api'
+import { SF_BTN_CANCEL, SF_BTN_POSITIVE, cancelButtonProps } from '@/components/buttonVariants'
 import { ResidentAvatar } from '@/components/ResidentAvatar'
 
 type ResidentPhotoManageProps = {
@@ -183,6 +184,7 @@ export function ResidentPhotoManage({ residentId, fullName, avatarPath, onChange
           description={`Foto ${fullName} akan dihapus.`}
           okText="Hapus"
           cancelText="Batal"
+          cancelButtonProps={cancelButtonProps()}
           onConfirm={() => {
             void handleDelete()
           }}
@@ -204,6 +206,7 @@ export function ResidentPhotoManage({ residentId, fullName, avatarPath, onChange
         footer={[
           <Button
             key="cancel"
+            className={SF_BTN_CANCEL}
             onClick={() => {
               setPreviewOpen(false)
               revokePreview()
@@ -212,7 +215,7 @@ export function ResidentPhotoManage({ residentId, fullName, avatarPath, onChange
           >
             Batal
           </Button>,
-          <Button key="save" type="primary" loading={saving} onClick={() => void handleSave()}>
+          <Button key="save" type="primary" className={SF_BTN_POSITIVE} loading={saving} onClick={() => void handleSave()}>
             Simpan
           </Button>,
         ]}

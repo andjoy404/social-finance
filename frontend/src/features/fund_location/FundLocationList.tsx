@@ -1061,8 +1061,8 @@ export function FundLocationList() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <button type="button" className="sf-btn-ghost" onClick={closeCreateModal} disabled={formSubmitting}>Batal</button>
-              <button type="submit" className="sf-btn-primary" disabled={formSubmitting}>
+              <button type="button" className="sf-btn-cancel" onClick={closeCreateModal} disabled={formSubmitting}>Batal</button>
+              <button type="submit" className="sf-btn-positive" disabled={formSubmitting}>
                 {formSubmitting ? 'Menyimpan...' : 'Simpan'}
               </button>
             </ModalFooter>
@@ -1131,8 +1131,8 @@ export function FundLocationList() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <button type="button" className="sf-btn-ghost" onClick={closeEditModal} disabled={formSubmitting}>Batal</button>
-              <button type="submit" className="sf-btn-primary" disabled={formSubmitting}>
+              <button type="button" className="sf-btn-cancel" onClick={closeEditModal} disabled={formSubmitting}>Batal</button>
+              <button type="submit" className="sf-btn-positive" disabled={formSubmitting}>
                 {formSubmitting ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>
             </ModalFooter>
@@ -1215,8 +1215,8 @@ export function FundLocationList() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <button type="button" className="sf-btn-ghost" onClick={closeTransferModal} disabled={formSubmitting}>Batal</button>
-              <button type="submit" className="sf-btn-primary" disabled={formSubmitting}>
+              <button type="button" className="sf-btn-cancel" onClick={closeTransferModal} disabled={formSubmitting}>Batal</button>
+              <button type="submit" className="sf-btn-positive" disabled={formSubmitting}>
                 {formSubmitting ? 'Memproses...' : 'Kirim Transfer'}
               </button>
             </ModalFooter>
@@ -1288,8 +1288,8 @@ export function FundLocationList() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <button type="button" className="sf-btn-ghost" onClick={closeOpeningModal} disabled={formSubmitting}>Batal</button>
-              <button type="submit" className="sf-btn-primary" disabled={formSubmitting}>
+              <button type="button" className="sf-btn-cancel" onClick={closeOpeningModal} disabled={formSubmitting}>Batal</button>
+              <button type="submit" className="sf-btn-positive" disabled={formSubmitting}>
                 {formSubmitting ? 'Memproses...' : 'Simpan Alokasi'}
               </button>
             </ModalFooter>
@@ -1347,7 +1347,7 @@ export function FundLocationList() {
             )}
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={() => setHistoryLocation(null)}>Tutup</button>
+            <button type="button" className="sf-btn-cancel" onClick={() => setHistoryLocation(null)}>Tutup</button>
           </ModalFooter>
         </Modal>
       )}
@@ -1381,7 +1381,7 @@ export function FundLocationList() {
               </div>
             </ModalBody>
             <ModalFooter>
-              <button type="button" className="sf-btn-ghost" onClick={closeReversalModal} disabled={formSubmitting}>Batal</button>
+              <button type="button" className="sf-btn-cancel" onClick={closeReversalModal} disabled={formSubmitting}>Batal</button>
               <button type="submit" className="sf-btn-danger" disabled={formSubmitting}>
                 {formSubmitting ? 'Memproses...' : 'Konfirmasi Reversal'}
               </button>

@@ -271,7 +271,7 @@ export function ResidentDetail() {
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Batal
             </button>
           </ModalFooter>
@@ -285,7 +285,7 @@ export function ResidentDetail() {
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Batal
             </button>
           </ModalFooter>
@@ -306,7 +306,7 @@ export function ResidentDetail() {
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Batal
             </button>
           </ModalFooter>
@@ -380,7 +380,7 @@ export function ResidentDetail() {
                   </button>
                   <button
                     type="button"
-                    className="sf-btn-ghost"
+                    className="sf-btn-cancel"
                     onClick={() => setResetCodeData(null)}
                     style={{ fontSize: '12px', padding: '6px 14px' }}
                   >
@@ -405,30 +405,31 @@ export function ResidentDetail() {
             <ResidentDetailFields resident={resident} showNik={showNik} showPhone={showPhone} showEmail={showEmail} />
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+            {canWrite && (
+              <button
+                type="button"
+                className="sf-btn-warning"
+                style={{ marginRight: 'auto' }}
+                onClick={handleGenerateResetCode}
+                disabled={generatingCode}
+                title="Buat kode reset kata sandi 4 digit untuk warga"
+              >
+                <KeyOutlined style={{ marginRight: 4 }} />
+                {generatingCode ? 'Membuat Kode...' : 'Reset Password'}
+              </button>
+            )}
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Tutup
             </button>
             {canWrite && (
-              <>
-                <button
-                  type="button"
-                  className="sf-btn-ghost"
-                  onClick={handleGenerateResetCode}
-                  disabled={generatingCode}
-                  title="Buat kode reset kata sandi 4 digit untuk warga"
-                >
-                  <KeyOutlined style={{ marginRight: 4 }} />
-                  {generatingCode ? 'Membuat Kode...' : 'Reset Password'}
-                </button>
-                <button
-                  type="button"
-                  className="sf-btn-primary"
-                  onClick={handleStartEdit}
-                >
-                  <EditOutlined style={{ marginRight: 4 }} />
-                  Ubah
-                </button>
-              </>
+              <button
+                type="button"
+                className="sf-btn-primary"
+                onClick={handleStartEdit}
+              >
+                <EditOutlined style={{ marginRight: 4 }} />
+                Ubah
+              </button>
             )}
           </ModalFooter>
         </>
@@ -782,7 +783,7 @@ export function ResidentDetail() {
           <ModalFooter>
             <button
               type="button"
-              className="sf-btn-ghost sf-btn-cancel-red"
+              className="sf-btn-cancel"
               onClick={handleCancelEdit}
               disabled={saving}
             >
@@ -790,7 +791,7 @@ export function ResidentDetail() {
             </button>
             <button
               type="submit"
-              className="sf-btn-primary"
+              className="sf-btn-positive"
               disabled={saving}
             >
               {saving ? 'Menyimpan...' : 'Simpan Perubahan'}

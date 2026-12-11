@@ -605,15 +605,14 @@ function RwManageModal({
             {editingRw && (
               <button
                 type="button"
-                className="sf-btn-ghost"
-                style={dangerBtnStyle}
+                className="sf-btn-cancel"
                 onClick={() => void confirmAction(resetForm)}
                 disabled={saving}
               >
                 Batal Ubah
               </button>
             )}
-            <button type="submit" className="sf-btn-primary" disabled={saving}>
+            <button type="submit" className="sf-btn-positive" disabled={saving}>
               {saving ? 'Menyimpan...' : editingRw ? 'Simpan RW' : '+ Tambah RW'}
             </button>
           </div>
@@ -684,7 +683,7 @@ function RwManageModal({
         </div>
       </ModalBody>
       <ModalFooter>
-        <button type="button" className="sf-btn-ghost" style={dangerBtnStyle} onClick={handleClose} disabled={saving}>
+        <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={saving}>
           Tutup
         </button>
       </ModalFooter>

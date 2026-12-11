@@ -986,15 +986,11 @@ export function RwKasList({ rwId, rwName }: { rwId: string; rwName?: string }) {
                 )}
               </div>
               <div className="sf-modal-footer">
-                <button type="button" className="sf-btn sf-btn-outline" onClick={closeTxModal} disabled={submittingTx}>Batal</button>
+                <button type="button" className="sf-btn sf-btn-cancel" onClick={closeTxModal} disabled={submittingTx}>Batal</button>
                 <button
                   type="submit"
-                  className="sf-btn sf-btn-primary"
+                  className="sf-btn sf-btn-positive"
                   disabled={submittingTx || locations.length === 0}
-                  style={{
-                    background: txType === 'income' ? 'var(--sf-success)' : 'var(--sf-danger)',
-                    borderColor: txType === 'income' ? 'var(--sf-success)' : 'var(--sf-danger)',
-                  }}
                 >
                   {submittingTx ? 'Menyimpan...' : 'Simpan Transaksi'}
                 </button>
@@ -1045,7 +1041,7 @@ export function RwKasList({ rwId, rwName }: { rwId: string; rwName?: string }) {
               <div className="sf-modal-footer">
                 <button
                   type="button"
-                  className="sf-btn sf-btn-outline"
+                  className="sf-btn sf-btn-cancel"
                   onClick={closeOpeningModal}
                   disabled={submittingOpeningBalance}
                 >
@@ -1053,7 +1049,7 @@ export function RwKasList({ rwId, rwName }: { rwId: string; rwName?: string }) {
                 </button>
                 <button
                   type="submit"
-                  className="sf-btn sf-btn-primary"
+                  className="sf-btn sf-btn-positive"
                   disabled={submittingOpeningBalance}
                 >
                   {submittingOpeningBalance ? 'Menyimpan...' : 'Simpan Saldo Awal'}

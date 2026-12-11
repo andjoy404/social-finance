@@ -1038,7 +1038,8 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
           maskClosable={manualPushGuard.maskClosable}
           closable={manualPushGuard.closable}
           confirmLoading={manualPushLoading}
-          okButtonProps={{ disabled: pushUploadingImage }}
+          okButtonProps={{ type: 'primary', className: 'sf-btn-positive', disabled: pushUploadingImage }}
+          cancelButtonProps={{ className: 'sf-btn-cancel' }}
           width={560}
         >
           <form onSubmit={handleManualPush} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1167,7 +1168,8 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
           maskClosable={templateGuard.maskClosable}
           closable={templateGuard.closable}
           confirmLoading={templateModalLoading}
-          okButtonProps={{ disabled: uploadingImage }}
+          okButtonProps={{ type: 'primary', className: 'sf-btn-positive', disabled: uploadingImage }}
+          cancelButtonProps={{ className: 'sf-btn-cancel' }}
           width={560}
         >
           <form onSubmit={handleSaveTemplate} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1298,6 +1300,7 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
           okText="Hapus"
           okButtonProps={{ danger: true }}
           cancelText="Batal"
+          cancelButtonProps={{ className: 'sf-btn-cancel' }}
           onCancel={() => {
             if (!deletingLoading) setDeletingTemplate(null)
           }}
@@ -1322,6 +1325,7 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
           footer={[
             <Button
               key="close"
+              className="sf-btn-cancel"
               onClick={() => {
                 setPreviewTemplate(null)
                 setPreviewData(null)
@@ -1451,7 +1455,9 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
           open={!!sendTemplate}
           onOk={handleExecuteSendTemplate}
           okText={sendingTemplate ? 'Mengirim...' : 'Kirim Sekarang'}
+          okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
           cancelText="Batal"
+          cancelButtonProps={{ className: 'sf-btn-cancel' }}
           onCancel={sendTemplateGuard.onCancel}
           keyboard={sendTemplateGuard.keyboard}
           maskClosable={sendTemplateGuard.maskClosable}
@@ -1515,7 +1521,7 @@ export function RwNotificationScreen({ rwId, rwName }: RwNotificationScreenProps
             title="Detail Notifikasi RW"
             onCancel={() => setDetailLog(null)}
             footer={[
-              <Button key="close" onClick={() => setDetailLog(null)}>
+              <Button key="close" className="sf-btn-cancel" onClick={() => setDetailLog(null)}>
                 Tutup
               </Button>,
             ]}

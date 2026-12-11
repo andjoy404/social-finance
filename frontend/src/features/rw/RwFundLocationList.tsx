@@ -1054,8 +1054,8 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
                 )}
               </div>
               <div className="sf-modal-footer">
-                <button type="button" className="sf-btn sf-btn-outline" onClick={closeCreateModal} disabled={submitting}>Batal</button>
-                <button type="submit" className="sf-btn sf-btn-primary" disabled={submitting}>
+                <button type="button" className="sf-btn sf-btn-cancel" onClick={closeCreateModal} disabled={submitting}>Batal</button>
+                <button type="submit" className="sf-btn sf-btn-positive" disabled={submitting}>
                   {submitting ? 'Menyimpan...' : 'Simpan'}
                 </button>
               </div>
@@ -1116,8 +1116,8 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
                 )}
               </div>
               <div className="sf-modal-footer">
-                <button type="button" className="sf-btn sf-btn-outline" onClick={closeEditModal} disabled={submitting}>Batal</button>
-                <button type="submit" className="sf-btn sf-btn-primary" disabled={submitting}>
+                <button type="button" className="sf-btn sf-btn-cancel" onClick={closeEditModal} disabled={submitting}>Batal</button>
+                <button type="submit" className="sf-btn sf-btn-positive" disabled={submitting}>
                   {submitting ? 'Menyimpan...' : 'Simpan Perubahan'}
                 </button>
               </div>
@@ -1194,8 +1194,8 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
                 </div>
               </div>
               <div className="sf-modal-footer">
-                <button type="button" className="sf-btn sf-btn-outline" onClick={closeTransferModal} disabled={submitting}>Batal</button>
-                <button type="submit" className="sf-btn sf-btn-primary" disabled={submitting}>
+                <button type="button" className="sf-btn sf-btn-cancel" onClick={closeTransferModal} disabled={submitting}>Batal</button>
+                <button type="submit" className="sf-btn sf-btn-positive" disabled={submitting}>
                   {submitting ? 'Memproses...' : 'Kirim Transfer'}
                 </button>
               </div>
@@ -1265,8 +1265,8 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
               </form>
             </div>
             <div className="sf-modal-footer">
-              <button type="button" className="sf-btn sf-btn-outline" onClick={closeAllocateModal} disabled={submittingAllocate}>Batal</button>
-              <button type="submit" className="sf-btn sf-btn-primary" disabled={submittingAllocate}>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={closeAllocateModal} disabled={submittingAllocate}>Batal</button>
+              <button type="submit" className="sf-btn sf-btn-positive" disabled={submittingAllocate}>
                 {submittingAllocate ? 'Memproses...' : 'Simpan Alokasi'}
               </button>
             </div>
@@ -1329,7 +1329,7 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
               )}
             </div>
             <div className="sf-modal-footer">
-              <button type="button" className="sf-btn sf-btn-outline" onClick={() => setHistoryLocation(null)}>Tutup</button>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={() => setHistoryLocation(null)}>Tutup</button>
             </div>
           </div>
         </div>
@@ -1405,7 +1405,7 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
               )}
             </div>
             <div className="sf-modal-footer">
-              <button type="button" className="sf-btn sf-btn-outline" onClick={() => setShowReconcileModal(false)}>Tutup</button>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={() => setShowReconcileModal(false)}>Tutup</button>
             </div>
           </div>
         </div>
@@ -1510,7 +1510,7 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
               )}
             </div>
             <div className="sf-modal-footer">
-              <button type="button" className="sf-btn sf-btn-outline" onClick={() => setShowTransfersModal(false)}>Tutup</button>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={() => setShowTransfersModal(false)}>Tutup</button>
             </div>
           </div>
         </div>
@@ -1561,7 +1561,7 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
               <div className="sf-modal-footer">
                 <button
                   type="button"
-                  className="sf-btn sf-btn-outline"
+                  className="sf-btn sf-btn-cancel"
                   onClick={closeReversalModal}
                   disabled={submittingReversal}
                 >
@@ -1569,8 +1569,7 @@ export function RwFundLocationList({ rwId, rwName }: { rwId: string; rwName?: st
                 </button>
                 <button
                   type="submit"
-                  className="sf-btn"
-                  style={{ background: 'var(--sf-danger)', color: '#fff', borderColor: 'var(--sf-danger)' }}
+                  className="sf-btn sf-btn-danger"
                   disabled={submittingReversal}
                 >
                   {submittingReversal ? 'Memproses Reversal...' : 'Konfirmasi Reversal'}

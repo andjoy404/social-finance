@@ -417,7 +417,7 @@ export function AttendanceGpsSettingsSection({
                   <button
                     type="button"
                     data-testid="gps-settings-accuracy-save"
-                    className="sf-btn sf-btn-primary"
+                    className="sf-btn sf-btn-positive"
                     disabled={savingAccuracy}
                     onClick={() => void handleSaveAccuracy()}
                     style={{ padding: '6px 14px', fontSize: 12 }}
@@ -523,7 +523,7 @@ export function AttendanceGpsSettingsSection({
                 <button
                   type="button"
                   data-testid="gps-location-save-btn"
-                  className="sf-btn sf-btn-primary"
+                  className="sf-btn sf-btn-positive"
                   disabled={savingLocation}
                   onClick={() => void handleSaveLocation()}
                   style={{ padding: '6px 14px', fontSize: 12 }}

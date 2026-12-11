@@ -333,14 +333,13 @@ export function RtCreate({
         <ModalFooter>
           <button
             type="button"
-            className="sf-btn-ghost"
-            style={dangerBtnStyle}
+            className="sf-btn-cancel"
             onClick={handleClose}
             disabled={loading}
           >
             Batal
           </button>
-          <button type="submit" className="sf-btn-primary" disabled={loading}>
+          <button type="submit" className="sf-btn-positive" disabled={loading}>
             {loading ? 'Menyimpan...' : 'Simpan'}
           </button>
         </ModalFooter>
@@ -537,7 +536,7 @@ export function RtEdit({ id: propId, onClose: propOnClose, onSaved: propOnSaved,
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn-ghost" style={dangerBtnStyle} onClick={handleClose}>
+            <button type="button" className="sf-btn-cancel" onClick={handleClose}>
               Tutup
             </button>
           </ModalFooter>
@@ -580,14 +579,13 @@ export function RtEdit({ id: propId, onClose: propOnClose, onSaved: propOnSaved,
             </button>
             <button
               type="button"
-              className="sf-btn-ghost"
-              style={dangerBtnStyle}
+              className="sf-btn-cancel"
               onClick={handleClose}
               disabled={saving || togglingActive}
             >
               Batal
             </button>
-            <button type="submit" className="sf-btn-primary" disabled={saving || togglingActive}>
+            <button type="submit" className="sf-btn-positive" disabled={saving || togglingActive}>
               {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
             </button>
           </ModalFooter>

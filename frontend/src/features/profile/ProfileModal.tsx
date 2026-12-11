@@ -425,7 +425,7 @@ export function ProfileModal({ open, onClose }: ProfileModalProps) {
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 24, gap: 10 }}>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={profileSaving}
               >
                 {profileSaving ? 'Menyimpan...' : 'Simpan Profil'}
@@ -516,7 +516,7 @@ export function ProfileModal({ open, onClose }: ProfileModalProps) {
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 24, gap: 10 }}>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={passwordSaving}
               >
                 {passwordSaving ? 'Mengubah...' : 'Ubah Kata Sandi'}
@@ -526,7 +526,7 @@ export function ProfileModal({ open, onClose }: ProfileModalProps) {
         )}
       </ModalBody>
       <ModalFooter>
-        <button type="button" className="sf-btn-ghost" onClick={handleClose} disabled={isSaving}>
+        <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={isSaving}>
           Tutup
         </button>
       </ModalFooter>

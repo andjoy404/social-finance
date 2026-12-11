@@ -274,7 +274,7 @@ describe('PatrolPage Frontend Tests', () => {
     fireEvent.change(textarea, { target: { value: 'Patroli putaran pertama aman.' } })
 
     // Submit form — target submit button by class, not by text (tab button has same text)
-    const submitBtn = container.querySelector('.sf-btn-primary[type="submit"]')
+    const submitBtn = container.querySelector('.sf-btn-positive[type="submit"]')
     expect(submitBtn).toBeInTheDocument()
     fireEvent.click(submitBtn!)
 

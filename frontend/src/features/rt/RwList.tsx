@@ -246,7 +246,7 @@ function RwManageModal({
           <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
             <button
               type="submit"
-              className="sf-btn sf-btn-primary sf-btn-sm"
+              className="sf-btn sf-btn-positive sf-btn-sm"
               disabled={saving}
             >
               {saving ? 'Menyimpan...' : editingRw ? 'Simpan Perubahan' : 'Tambah RW'}
@@ -254,7 +254,7 @@ function RwManageModal({
             {editingRw && (
               <button
                 type="button"
-                className="sf-btn sf-btn-ghost sf-btn-sm"
+                className="sf-btn sf-btn-cancel sf-btn-sm"
                 onClick={() => void confirmAction(resetForm)}
                 disabled={saving}
               >
@@ -318,7 +318,7 @@ function RwManageModal({
         </div>
       </ModalBody>
       <ModalFooter>
-        <button className="sf-btn sf-btn-ghost" onClick={handleClose} disabled={saving}>
+        <button className="sf-btn sf-btn-cancel" onClick={handleClose} disabled={saving}>
           Tutup
         </button>
       </ModalFooter>

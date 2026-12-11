@@ -225,7 +225,7 @@ describe('Special Resident positions (Keamanan, Operasional, Kebersihan)', () =>
     expect(screen.getByDisplayValue('Anggota RW RT 001')).toBeInTheDocument()
     expect((screen.getByLabelText(/Jenis Petugas/i) as HTMLSelectElement).value).toBe('anggota_rw')
     expect(screen.getByDisplayValue('RT 001 / RW 016 — 001')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Ubah Petugas' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ubah' })).toBeInTheDocument()
 
     // Must never call getHousehold or render HouseholdEdit 404
     expect(api.getHousehold).not.toHaveBeenCalled()

@@ -378,7 +378,7 @@ export function MonitoringScreen() {
               <div className="sf-modal-footer">
                 <button
                   type="button"
-                  className="sf-btn sf-btn-ghost"
+                  className="sf-btn sf-btn-cancel"
                   onClick={closeNoteModal}
                   disabled={savingNote}
                 >
@@ -386,7 +386,7 @@ export function MonitoringScreen() {
                 </button>
                 <button
                   type="button"
-                  className="sf-btn sf-btn-primary"
+                  className="sf-btn sf-btn-positive"
                   disabled={savingNote || noteText.trim() === '' || editingHousehold?.note === noteText}
                   onClick={() => {
                     if (!editingHousehold) return

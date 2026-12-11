@@ -1029,7 +1029,7 @@ export function BackupPage() {
 
               {isSuperAdmin && (
                 <div style={{ marginTop: 16 }}>
-                  <Button type="primary" loading={savingRetention} onClick={() => void handleSaveRetention()}>
+                  <Button type="primary" className="sf-btn-positive" loading={savingRetention} onClick={() => void handleSaveRetention()}>
                     Simpan Konfigurasi Retensi
                   </Button>
                 </div>
@@ -1351,7 +1351,7 @@ export function BackupPage() {
                 <Space wrap style={{ marginTop: 12 }}>
                   <Tag color="red">Auto Prune: Nonaktif (Tidak Pernah Hapus Backup Otomatis)</Tag>
                   <Tag color="purple">Backup Imported: Hanya Dihitung Terhadap Batas GB</Tag>
-                  <Button type="primary" size="small" loading={savingSysCfg} onClick={() => void handleSaveSystemConfig()}>
+                  <Button type="primary" size="small" className="sf-btn-positive" loading={savingSysCfg} onClick={() => void handleSaveSystemConfig()}>
                     Simpan Batas Kapasitas
                   </Button>
                 </Space>
@@ -1630,7 +1630,7 @@ export function BackupPage() {
                 <Button key="download" icon={<CloudDownloadOutlined />} onClick={() => void handleOpenArchiveContent(archiveDetail, true)}>
                   Unduh (Read-Only)
                 </Button>,
-                <Button key="close" onClick={() => setArchiveDetail(null)}>Tutup</Button>,
+                <Button key="close" className="sf-btn-cancel" onClick={() => setArchiveDetail(null)}>Tutup</Button>,
               ]
             : null
         }
@@ -1681,6 +1681,8 @@ export function BackupPage() {
         onCancel={() => setRestoreModalOpen(false)}
         onOk={() => void handleCreateRestore()}
         okText="Buat Sesi Restore Read-Only"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
         title={`Restore Read-Only (${selectedArchiveIds.length} file)`}
       >
         <Alert
@@ -1984,10 +1986,10 @@ export function BackupPage() {
               }
               action={
                 <Space direction="vertical">
-                  <Button size="small" onClick={() => void handleResolveConflict('skip')}>
+                  <Button size="small" className="sf-btn-cancel" onClick={() => void handleResolveConflict('skip')}>
                     Batalkan (Skip)
                   </Button>
-                  <Button size="small" type="primary" onClick={() => void handleResolveConflict('import_as_new_copy')}>
+                  <Button size="small" type="primary" className="sf-btn-positive" onClick={() => void handleResolveConflict('import_as_new_copy')}>
                     Import Sebagai Salinan Baru
                   </Button>
                 </Space>
@@ -2011,6 +2013,7 @@ export function BackupPage() {
         onCancel={() => setDeleteTarget(null)}
         onOk={() => void handleConfirmDeleteBackup()}
         okButtonProps={{ danger: true, disabled: deleteConfirmCode.trim() !== deleteTarget?.backup_code }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
         okText="Hapus Salinan di Server"
         title="Konfirmasi Hapus Backup dari Server"
       >
@@ -2041,6 +2044,8 @@ export function BackupPage() {
         onCancel={() => setRecoveryTargetModalOpen(false)}
         onOk={() => void handleSubmitRecoveryPreflight()}
         okText="Jalankan Preflight"
+        okButtonProps={{ type: 'primary', className: 'sf-btn-positive' }}
+        cancelButtonProps={{ className: 'sf-btn-cancel' }}
         title="Target Recovery Terisolasi"
       >
         <Alert

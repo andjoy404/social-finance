@@ -425,8 +425,8 @@ export function RtDetailModal({
             </ModalBody>
             </div>
             <ModalFooter>
-              <button type="button" className="sf-btn sf-btn-ghost" onClick={handleClose} disabled={editSaving}>Tutup</button>
-              <button type="submit" className="sf-btn sf-btn-primary" disabled={editSaving}>
+              <button type="button" className="sf-btn sf-btn-cancel" onClick={handleClose} disabled={editSaving}>Tutup</button>
+              <button type="submit" className="sf-btn sf-btn-positive" disabled={editSaving}>
                 {editSaving ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>
             </ModalFooter>
@@ -585,7 +585,7 @@ export function RtDetailModal({
 
             <button
               type="submit"
-              className="sf-btn sf-btn-primary"
+              className="sf-btn sf-btn-positive"
               disabled={modalSaving || !canSave}
             >
               {modalSaving ? 'Menyimpan...' : 'Simpan'}
@@ -608,7 +608,7 @@ export function RtDetailModal({
                 </button>
                 <button
                   type="button"
-                  className="sf-btn sf-btn-ghost"
+                  className="sf-btn sf-btn-cancel"
                   onClick={() => setRevokeTarget(null)}
                   disabled={modalSaving}
                 >
@@ -620,7 +620,7 @@ export function RtDetailModal({
         </ModalBody>
         </div>
         <ModalFooter>
-          <button className="sf-btn sf-btn-ghost" onClick={handleClose} disabled={modalSaving}>Tutup</button>
+          <button className="sf-btn sf-btn-cancel" onClick={handleClose} disabled={modalSaving}>Tutup</button>
         </ModalFooter>
           </>
         )}
@@ -705,7 +705,7 @@ export function RtDetailModal({
             </div>
           </ModalBody>
           <ModalFooter>
-            <button type="button" className="sf-btn sf-btn-ghost" onClick={() => { setSelectorOpen(false); setSelectorSearch('') }}>
+            <button type="button" className="sf-btn sf-btn-cancel" onClick={() => { setSelectorOpen(false); setSelectorSearch('') }}>
               Batal
             </button>
           </ModalFooter>

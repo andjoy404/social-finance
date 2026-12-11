@@ -1488,7 +1488,7 @@ export function IuranList() {
               <ModalFooter>
                 <button
                   type="button"
-                  className="sf-btn-secondary"
+                  className="sf-btn-cancel"
                   onClick={handleCloseEdit}
                   disabled={editDueLoading}
                   style={{ marginRight: 'auto' }}
@@ -1497,7 +1497,7 @@ export function IuranList() {
                 </button>
                 <button
                   type="button"
-                  className="sf-btn-primary"
+                  className="sf-btn-positive"
                   onClick={handleSaveEdit}
                   disabled={editDueLoading || !editDueForm.name.trim() || !editDueForm.amount}
                 >
@@ -1527,7 +1527,7 @@ export function IuranList() {
               <ModalFooter>
                 <button
                   type="button"
-                  className="sf-btn-secondary"
+                  className="sf-btn-cancel"
                   onClick={() => setShowSyncConfirm(false)}
                   disabled={syncBillsLoading}
                 >
@@ -1535,7 +1535,7 @@ export function IuranList() {
                 </button>
                 <button
                   type="button"
-                  className="sf-btn-primary"
+                  className="sf-btn-positive"
                   onClick={handleSyncBills}
                   disabled={syncBillsLoading}
                 >
@@ -1562,7 +1562,7 @@ export function IuranList() {
               <ModalFooter>
                 <button
                   type="button"
-                  className="sf-btn-secondary"
+                  className="sf-btn-cancel"
                   onClick={handleCloseDeactivate}
                   disabled={deactivateLoading}
                   style={{ marginRight: 'auto' }}

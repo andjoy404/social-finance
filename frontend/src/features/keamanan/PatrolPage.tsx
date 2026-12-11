@@ -848,7 +848,7 @@ export function PatrolPage() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12 }}>
               <button
                 type="button"
-                className="sf-btn-secondary"
+                className="sf-btn-cancel"
                 onClick={() => switchTab('history')}
                 disabled={submitting}
               >
@@ -856,7 +856,7 @@ export function PatrolPage() {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={submitting || stagedPhotos.length === 0}
                 style={{ minWidth: 160 }}
               >
@@ -1044,7 +1044,7 @@ export function PatrolPage() {
             )}
           </ModalBody>
           <ModalFooter>
-            <button className="sf-btn-primary" onClick={() => setSelectedBundle(null)}>
+            <button className="sf-btn-cancel" onClick={() => setSelectedBundle(null)}>
               Tutup
             </button>
           </ModalFooter>
@@ -1073,17 +1073,12 @@ export function PatrolPage() {
                 </label>
                 <input
                   type="text"
+                  className="sf-form-input"
                   required
+                  placeholder="Contoh: Gang Mawar, Pos Ronda 1"
                   value={templateForm.name}
                   onChange={(e) => setTemplateForm({ ...templateForm, name: e.target.value })}
                   disabled={templateSubmitting}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 'var(--sf-radius-sm)',
-                    border: '1px solid var(--sf-border)',
-                    fontSize: 14,
-                  }}
                 />
               </div>
 
@@ -1093,17 +1088,12 @@ export function PatrolPage() {
                 </label>
                 <input
                   type="text"
+                  className="sf-form-input"
                   required
+                  placeholder="Contoh: RT 002 Barat, Blok C"
                   value={templateForm.location_label}
                   onChange={(e) => setTemplateForm({ ...templateForm, location_label: e.target.value })}
                   disabled={templateSubmitting}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: 'var(--sf-radius-sm)',
-                    border: '1px solid var(--sf-border)',
-                    fontSize: 14,
-                  }}
                 />
               </div>
 
@@ -1124,7 +1114,7 @@ export function PatrolPage() {
             <ModalFooter>
               <button
                 type="button"
-                className="sf-btn-secondary"
+                className="sf-btn-cancel"
                 onClick={closeTemplateModal}
                 disabled={templateSubmitting}
               >
@@ -1132,7 +1122,7 @@ export function PatrolPage() {
               </button>
               <button
                 type="submit"
-                className="sf-btn-primary"
+                className="sf-btn-positive"
                 disabled={templateSubmitting}
               >
                 {templateSubmitting ? 'Menyimpan...' : 'Simpan'}

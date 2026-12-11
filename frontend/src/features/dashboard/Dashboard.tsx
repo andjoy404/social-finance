@@ -992,7 +992,7 @@ export function Dashboard() {
             <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 16, borderTop: '1px solid var(--sf-border)' }}>
               <button
                 type="button"
-                className="sf-btn sf-btn-outline"
+                className="sf-btn sf-btn-cancel"
                 onClick={() => setSelectedAnnouncementBanner(null)}
               >
                 Tutup

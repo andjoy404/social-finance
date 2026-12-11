@@ -530,7 +530,7 @@ export function DueCreate({
           onClose={rawClose}
         />
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={rawClose}>
+          <button type="button" className="sf-btn-cancel" onClick={rawClose}>
             Tutup
           </button>
         </ModalFooter>
@@ -570,10 +570,10 @@ export function DueCreate({
           />
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose} disabled={loading}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose} disabled={loading}>
             Batal
           </button>
-          <button type="submit" className="sf-btn-primary" disabled={loading}>
+          <button type="submit" className="sf-btn-positive" disabled={loading}>
             {loading ? 'Menyimpan...' : 'Simpan Iuran'}
           </button>
         </ModalFooter>

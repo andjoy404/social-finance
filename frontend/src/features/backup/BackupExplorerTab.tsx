@@ -1177,7 +1177,7 @@ export function BackupExplorerTab({ isSuperAdmin, initialSnapshotId }: BackupExp
         title={`Detail Data Historis — ${activeTableMeta.title}`}
         onCancel={() => setDetailRecord(null)}
         footer={[
-          <Button key="close" onClick={() => setDetailRecord(null)}>
+          <Button key="close" className="sf-btn-cancel" onClick={() => setDetailRecord(null)}>
             Tutup
           </Button>,
         ]}
@@ -1206,7 +1206,7 @@ export function BackupExplorerTab({ isSuperAdmin, initialSnapshotId }: BackupExp
               Download
             </Button>
           ),
-          <Button key="close" onClick={closePreview}>
+          <Button key="close" className="sf-btn-cancel" onClick={closePreview}>
             Tutup
           </Button>,
         ]}

@@ -13,6 +13,7 @@ import {
   Typography,
   message,
 } from 'antd'
+import { SF_BTN_CANCEL, cancelButtonProps, positiveButtonProps } from '@/components/buttonVariants'
 import {
   DatabaseOutlined,
   DeleteOutlined,
@@ -518,7 +519,7 @@ export function TenantBackupTab({ isSuperAdmin, canDelete = true, onOpenExplorer
         open={Boolean(detailBackup)}
         title={`Detail Backup RT — ${detailBackup?.backup_code ?? ''}`}
         onCancel={() => setDetailBackup(null)}
-        footer={[<Button key="close" onClick={() => setDetailBackup(null)}>Tutup</Button>]}
+        footer={[<Button key="close" className={SF_BTN_CANCEL} onClick={() => setDetailBackup(null)}>Tutup</Button>]}
         width={680}
       >
         {detailBackup && (
@@ -549,7 +550,7 @@ export function TenantBackupTab({ isSuperAdmin, canDelete = true, onOpenExplorer
         okText="Hapus"
         okButtonProps={{ danger: true, loading: deleting }}
         cancelText="Batal"
-        cancelButtonProps={{ disabled: deleting }}
+        cancelButtonProps={cancelButtonProps({ disabled: deleting })}
         onOk={() => void handleConfirmDelete()}
         onCancel={() => {
           if (!deleting) setDeleteTarget(null)
@@ -586,8 +587,9 @@ export function TenantBackupTab({ isSuperAdmin, canDelete = true, onOpenExplorer
         open={Boolean(restoreTarget)}
         title={<><SafetyCertificateOutlined style={{ color: '#52c41a' }} /> Buka Snapshot di Backup Explorer</>}
         okText="Indeks & Buka di Explorer"
-        okButtonProps={{ type: 'primary', loading: restoring }}
+        okButtonProps={positiveButtonProps({ loading: restoring })}
         cancelText="Batal"
+        cancelButtonProps={cancelButtonProps()}
         onOk={() => void handleConfirmRestore()}
         onCancel={() => !restoring && setRestoreTarget(null)}
       >
@@ -615,11 +617,11 @@ export function TenantBackupTab({ isSuperAdmin, canDelete = true, onOpenExplorer
         open={Boolean(legacyRetryTarget)}
         title={<><SafetyCertificateOutlined style={{ color: '#faad14' }} /> Konfirmasi Indeks Historis — Journal Restore Lama</>}
         okText="Lanjutkan Indeks Historis"
-        okButtonProps={{
-          type: 'primary',
+        okButtonProps={positiveButtonProps({
           loading: Boolean(legacyRetryTarget && retryingJournalId === legacyRetryTarget.id),
-        }}
+        })}
         cancelText="Batal"
+        cancelButtonProps={cancelButtonProps()}
         onOk={() => {
           if (legacyRetryTarget) {
             void executeRetryJournal(legacyRetryTarget.id, true)

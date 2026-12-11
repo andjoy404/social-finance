@@ -1032,14 +1032,10 @@ export function KasList() {
               )}
               <button
                 type="button"
-                className="sf-btn"
+                className="sf-btn sf-btn-cancel"
                 style={{
                   padding: '7px 16px',
                   fontSize: 13,
-                  fontWeight: 500,
-                  background: 'transparent',
-                  border: '1px solid var(--sf-border)',
-                  color: 'var(--sf-text-muted)',
                   borderRadius: 'var(--sf-radius-md)',
                 }}
                 onClick={() => setSelectedTx(null)}
@@ -1126,35 +1122,25 @@ export function KasList() {
             >
               <button
                 type="button"
-                className="sf-btn"
+                className="sf-btn sf-btn-cancel"
                 onClick={handleCloseOpening}
                 disabled={savingOpening}
                 style={{
-                  background: 'transparent',
-                  border: '1px solid var(--sf-border)',
-                  color: 'var(--sf-text-muted)',
                   padding: '7px 16px',
                   borderRadius: 'var(--sf-radius-md)',
                   fontSize: 13,
-                  fontWeight: 500,
                 }}
               >
                 Batal
               </button>
               <button
                 type="submit"
-                className="sf-btn"
+                className="sf-btn sf-btn-positive"
                 disabled={savingOpening}
                 style={{
-                  background: 'rgba(87, 148, 242, 0.16)',
-                  border: '1px solid rgba(87, 148, 242, 0.6)',
-                  color: 'var(--sf-info)',
-                  boxShadow: '0 0 12px rgba(87, 148, 242, 0.15)',
-                  fontWeight: 600,
                   padding: '7px 18px',
                   borderRadius: 'var(--sf-radius-md)',
                   fontSize: 13,
-                  transition: 'all 0.2s ease',
                 }}
               >
                 {savingOpening ? 'Menyimpan...' : 'Simpan Saldo Awal'}
@@ -1379,35 +1365,25 @@ export function KasList() {
               >
                 <button
                   type="button"
-                  className="sf-btn"
+                  className="sf-btn sf-btn-cancel"
                   onClick={handleCloseEditTx}
                   disabled={savingEdit}
                   style={{
-                    background: 'transparent',
-                    border: '1px solid var(--sf-border)',
-                    color: 'var(--sf-text-muted)',
                     padding: '7px 16px',
                     borderRadius: 'var(--sf-radius-md)',
                     fontSize: 13,
-                    fontWeight: 500,
                   }}
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="sf-btn"
+                  className="sf-btn sf-btn-positive"
                   disabled={savingEdit}
                   style={{
-                    background: 'rgba(169, 112, 255, 0.16)',
-                    border: '1px solid rgba(169, 112, 255, 0.6)',
-                    color: 'var(--sf-accent)',
-                    boxShadow: '0 0 12px rgba(169, 112, 255, 0.15)',
-                    fontWeight: 600,
                     padding: '7px 18px',
                     borderRadius: 'var(--sf-radius-md)',
                     fontSize: 13,
-                    transition: 'all 0.2s ease',
                   }}
                 >
                   {savingEdit ? 'Menyimpan...' : 'Simpan Perubahan'}

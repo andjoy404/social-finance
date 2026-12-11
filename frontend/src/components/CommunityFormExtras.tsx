@@ -1004,7 +1004,7 @@ export function GpsLocationPickerField({ value, onChange }: GpsLocationPickerFie
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <button
             type="button"
-            className="sf-btn sf-btn-outline"
+            className="sf-btn sf-btn-positive"
             onClick={handleApplyManualCoordinates}
             style={{ fontSize: 12, padding: '6px 10px' }}
           >

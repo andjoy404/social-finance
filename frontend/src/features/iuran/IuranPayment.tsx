@@ -334,7 +334,7 @@ function IuranPaymentContent({
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-primary" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Tutup
           </button>
         </ModalFooter>
@@ -774,7 +774,7 @@ function IuranPaymentContent({
         <ModalFooter>
           <button
             type="button"
-            className="sf-btn-ghost"
+            className="sf-btn-cancel"
             onClick={guardedHandleClose}
             disabled={submitting}
           >
@@ -782,7 +782,7 @@ function IuranPaymentContent({
           </button>
           <button
             type="submit"
-            className="sf-btn-primary"
+            className="sf-btn-positive"
             disabled={
               submitting ||
               (isMultiMonth && (monthCount === 0 || effectiveBills.length === 0)) ||
@@ -1059,7 +1059,7 @@ export function IuranPayment({
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Batal
           </button>
         </ModalFooter>
@@ -1081,7 +1081,7 @@ export function IuranPayment({
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Tutup
           </button>
         </ModalFooter>
@@ -1130,7 +1130,7 @@ export function IuranPayment({
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Tutup
           </button>
         </ModalFooter>

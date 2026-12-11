@@ -131,7 +131,7 @@ export function SpecialResidentEdit({ mode = 'edit' }: Props) {
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Batal
           </button>
         </ModalFooter>
@@ -149,7 +149,7 @@ export function SpecialResidentEdit({ mode = 'edit' }: Props) {
           </div>
         </ModalBody>
         <ModalFooter>
-          <button type="button" className="sf-btn-ghost" onClick={handleClose}>
+          <button type="button" className="sf-btn-cancel" onClick={handleClose}>
             Batal
           </button>
         </ModalFooter>
