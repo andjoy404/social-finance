@@ -6,6 +6,16 @@ import '../../../core/api/config.dart';
 import '../../../core/errors/app_errors.dart';
 import 'api_warga_models.dart';
 
+class CreatedHouseholdResult {
+  final String householdId;
+  final String? headResidentId;
+
+  const CreatedHouseholdResult({
+    required this.householdId,
+    this.headResidentId,
+  });
+}
+
 class WargaRepository {
   final ApiClient client;
 
@@ -13,7 +23,7 @@ class WargaRepository {
 
   // ── Household ───────────────────────────────────────────────────────
 
-  Future<String> createHousehold({
+  Future<CreatedHouseholdResult> createHouseholdWithResult({
     required CreateHouseholdRequest request,
     String? rtId,
   }) async {
@@ -36,7 +46,28 @@ class WargaRepository {
     if (id == null || id.isEmpty) {
       throw const FormatException('Response missing household id');
     }
-    return id;
+    final headResident = data['head_resident'];
+    final headResidentId = headResident is Map
+        ? (headResident['id'] as String?)
+        : null;
+    return CreatedHouseholdResult(
+      householdId: id,
+      headResidentId:
+          (headResidentId != null && headResidentId.isNotEmpty)
+              ? headResidentId
+              : null,
+    );
+  }
+
+  Future<String> createHousehold({
+    required CreateHouseholdRequest request,
+    String? rtId,
+  }) async {
+    final result = await createHouseholdWithResult(
+      request: request,
+      rtId: rtId,
+    );
+    return result.householdId;
   }
 
   Future<void> updateHousehold(String id, {required UpdateHouseholdRequest request}) async {

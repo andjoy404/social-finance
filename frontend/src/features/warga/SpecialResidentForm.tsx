@@ -12,7 +12,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import { ResidentAvatar } from '@/components/ResidentAvatar'
-import { ResidentPhotoManage } from '@/components/ResidentPhotoManage'
+import { ResidentPhotoManage, ResidentPhotoDraftPicker } from '@/components/ResidentPhotoManage'
 import {
   IdcardOutlined,
   MailOutlined,
@@ -64,6 +64,11 @@ interface Props {
   avatarPath?: string | null
   avatarThumbPath?: string | null
   onAvatarChange?: (newAvatarPath: string | null, newThumbPath: string | null) => void
+  /** Draft photo props (only used in mode="create"). */
+  draftPhoto?: File | null
+  onDraftPhotoChange?: (file: File | null) => void
+  photoUploadError?: string | null
+  onRetryPhotoUpload?: () => void
 }
 
 function isSuperAdmin(systemRole: string | null): boolean {
@@ -84,6 +89,10 @@ export function SpecialResidentForm({
   avatarPath,
   avatarThumbPath,
   onAvatarChange: externalOnAvatarChange,
+  draftPhoto,
+  onDraftPhotoChange,
+  photoUploadError,
+  onRetryPhotoUpload,
 }: Props) {
   const { user } = useAuth()
   const navigate = useNavigate()
@@ -187,10 +196,11 @@ export function SpecialResidentForm({
     }
   }, [adminMode, mode, navigate])
 
-  const isDirty = !readOnly && isSnapshotDirty(form, initialSnapshotRef.current)
+  const isDirty =
+    !readOnly && (isSnapshotDirty(form, initialSnapshotRef.current) || Boolean(draftPhoto))
   const { guardedClose, exitAfterSave, confirmModal } = useUnsavedChangesGuard({
     isDirty,
-    isSaving: saving,
+    isSaving: saving || !!externalLoading,
     active: !readOnly,
   })
 
@@ -293,6 +303,18 @@ export function SpecialResidentForm({
         subtitle={subtitle || (mode === 'create' ? 'Data petugas keamanan / operasional / kebersihan' : form.full_name || '')}
         onClose={handleClose}
       />
+      {mode === 'create' && onDraftPhotoChange && (
+        <div style={{ padding: '16px 20px 0' }}>
+          <ResidentPhotoDraftPicker
+            fullName={form.full_name.trim() || 'Petugas Baru'}
+            selectedFile={draftPhoto ?? null}
+            onChange={onDraftPhotoChange}
+            disabled={busy}
+            uploadError={photoUploadError ?? null}
+            onRetryUpload={onRetryPhotoUpload}
+          />
+        </div>
+      )}
       {showAvatar && (
         <div
           style={{

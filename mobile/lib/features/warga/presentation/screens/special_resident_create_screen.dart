@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
 import 'package:social_finance/core/widgets/app_text_field.dart';
+import 'package:social_finance/features/warga/data/profile_photo_api.dart';
+import 'package:social_finance/features/warga/presentation/widgets/resident_photo_manage.dart';
 import '../../data/api_warga_models.dart';
 import '../../data/warga_repository.dart';
 import '../../data/warga_providers.dart';
@@ -15,7 +18,15 @@ import '../../data/warga_providers.dart';
 class SpecialResidentCreateScreen extends ConsumerStatefulWidget {
   final bool isSuperAdmin;
 
-  const SpecialResidentCreateScreen({super.key, required this.isSuperAdmin});
+  /// Optional test hook overriding gallery image picking for the draft photo.
+  @visibleForTesting
+  final Future<XFile?> Function()? pickPhotoOverride;
+
+  const SpecialResidentCreateScreen({
+    super.key,
+    required this.isSuperAdmin,
+    this.pickPhotoOverride,
+  });
 
   @override
   ConsumerState<SpecialResidentCreateScreen> createState() =>
@@ -40,6 +51,12 @@ class _SpecialResidentCreateScreenState
   String? _error;
   List<String> _validationErrors = [];
 
+  // Draft profile photo state (uploaded only after special resident create succeeds)
+  XFile? _pendingPhoto;
+  String? _createdResidentId;
+  String? _photoUploadError;
+  bool _uploadingPhoto = false;
+
   static const String _routePath = '/home/warga/baru/petugas';
   late final FormSnapshot _snapshot;
   FormGuardRegistration? _guardReg;
@@ -53,6 +70,7 @@ class _SpecialResidentCreateScreenState
     'password': _passwordCtrl.text,
     'isActive': _isActive,
     'selectedRtId': _selectedRtId,
+    'pendingPhoto': _pendingPhoto?.path,
   };
 
   @override
@@ -62,7 +80,7 @@ class _SpecialResidentCreateScreenState
     _guardReg = FormNavigationGuard.register(
       _routePath,
       isDirty: () => _snapshot.isDirty(_currentValues()),
-      isSaving: () => _saving,
+      isSaving: () => _saving || _uploadingPhoto,
     );
     _nikCtrl.addListener(() {
       if (_nikCtrl.text.length > 16) {
@@ -147,14 +165,82 @@ class _SpecialResidentCreateScreenState
     return errors.isEmpty;
   }
 
+  Future<void> _uploadPendingPhoto(String residentId) async {
+    final photo = _pendingPhoto;
+    if (photo == null) return;
+
+    setState(() {
+      _uploadingPhoto = true;
+      _photoUploadError = null;
+    });
+
+    try {
+      final fileName = photo.name.isNotEmpty
+          ? photo.name
+          : photo.path.split('/').last;
+      await ref
+          .read(profilePhotoApiProvider)
+          .upload(residentId, photo.path, fileName);
+      await ref.read(wargaListProvider.notifier).refresh();
+
+      if (mounted) {
+        setState(() {
+          _uploadingPhoto = false;
+          _photoUploadError = null;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Data petugas dan foto profil berhasil ditambahkan.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/warga',
+        );
+      }
+    } catch (e) {
+      await ref.read(wargaListProvider.notifier).refresh();
+      if (mounted) {
+        setState(() {
+          _uploadingPhoto = false;
+          _photoUploadError =
+              'Data petugas sudah berhasil dibuat, tetapi foto profil gagal diunggah: '
+              '${ResidentPhotoDraftPicker.mapUploadError(e)}';
+        });
+      }
+    }
+  }
+
   Future<void> _save() async {
+    // If special resident was already created and only photo upload failed earlier,
+    // NEVER re-create the resident — only retry photo upload (or finish if photo removed).
+    if (_createdResidentId != null) {
+      if (_pendingPhoto != null) {
+        await _uploadPendingPhoto(_createdResidentId!);
+        return;
+      }
+      await ref.read(wargaListProvider.notifier).refresh();
+      if (mounted) {
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/warga',
+        );
+      }
+      return;
+    }
+
     if (!_validate()) return;
 
     setState(() {
       _saving = true;
       _error = null;
+      _photoUploadError = null;
     });
 
+    String? createdResidentId;
     try {
       final repo = ref.read(wargaRepositoryProvider);
       final request = CreateSpecialResidentRequest(
@@ -167,35 +253,53 @@ class _SpecialResidentCreateScreenState
         isActive: _isActive,
       );
 
-      await repo.createSpecialResident(
+      createdResidentId = await repo.createSpecialResident(
         request: request,
         rtId: widget.isSuperAdmin ? _selectedRtId : null,
       );
-
-      // Refresh warga list before popping so the new resident appears
-      await ref.read(wargaListProvider.notifier).refresh();
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Data petugas berhasil ditambahkan.'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-        // Successful save — exit via official guard path without dialog.
-        FormNavigationGuard.exitAfterSave(
-          context,
-          routePath: _routePath,
-          fallbackRoute: '/home/warga',
-        );
-      }
     } catch (e) {
       final error = ref.read(wargaRepositoryProvider).mapDioError(e);
       if (mounted) {
-        setState(() => _error = error.message);
+        setState(() {
+          _saving = false;
+          _error = error.message;
+        });
       }
+      return;
+    }
+
+    if (!mounted) return;
+
+    // Step 2: if a draft photo was picked, upload it using the newly created resident ID.
+    if (_pendingPhoto != null) {
+      setState(() {
+        _saving = false;
+        _createdResidentId = createdResidentId;
+      });
+      await _uploadPendingPhoto(createdResidentId);
+      return;
+    }
+
+    // No photo selected: refresh warga list and exit cleanly.
+    try {
+      await ref.read(wargaListProvider.notifier).refresh();
     } finally {
       if (mounted) setState(() => _saving = false);
+    }
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Data petugas berhasil ditambahkan.'),
+          backgroundColor: AppColors.success,
+        ),
+      );
+      // Successful save — exit via official guard path without dialog.
+      FormNavigationGuard.exitAfterSave(
+        context,
+        routePath: _routePath,
+        fallbackRoute: '/home/warga',
+      );
     }
   }
 
@@ -239,6 +343,29 @@ class _SpecialResidentCreateScreenState
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.base),
             children: [
+              // Foto Profil Petugas (hanya tampil untuk pengguna berhak resident.profile_photo.manage)
+              Center(
+                child: ResidentPhotoDraftPicker(
+                  fullName: _fullNameCtrl.text.trim().isEmpty
+                      ? 'Petugas Baru'
+                      : _fullNameCtrl.text.trim(),
+                  selectedPhoto: _pendingPhoto,
+                  busy: _saving || _uploadingPhoto,
+                  uploadError: _photoUploadError,
+                  onRetryUpload: _createdResidentId != null
+                      ? () => _uploadPendingPhoto(_createdResidentId!)
+                      : null,
+                  pickImageOverride: widget.pickPhotoOverride,
+                  onChanged: (file) {
+                    setState(() {
+                      _pendingPhoto = file;
+                      _photoUploadError = null;
+                    });
+                  },
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+
               // Error message
               if (_error != null)
                 Container(
@@ -516,44 +643,47 @@ class _SpecialResidentCreateScreenState
     );
   }
 
-  Widget _buildSimpanButton() => SizedBox(
-    height: 48,
-    child: ElevatedButton(
-      onPressed: _saving ? null : _save,
-      style: ElevatedButton.styleFrom(
-        backgroundColor: AppColors.success,
-        foregroundColor: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-        visualDensity: VisualDensity.compact,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.base),
+  Widget _buildSimpanButton() {
+    final busy = _saving || _uploadingPhoto;
+    return SizedBox(
+      height: 48,
+      child: ElevatedButton(
+        onPressed: busy ? null : _save,
+        style: ElevatedButton.styleFrom(
+          backgroundColor: AppColors.success,
+          foregroundColor: Colors.white,
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+          visualDensity: VisualDensity.compact,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.base),
+          ),
         ),
-      ),
-      child: _saving
-          ? SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(
-                strokeWidth: 2,
-                backgroundColor: Colors.transparent,
-                valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+        child: busy
+            ? SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  backgroundColor: Colors.transparent,
+                  valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                ),
+              )
+            : const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.save_outlined, size: 18),
+                  SizedBox(width: 6),
+                  Text('Simpan'),
+                ],
               ),
-            )
-          : const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.save_outlined, size: 18),
-                SizedBox(width: 6),
-                Text('Simpan'),
-              ],
-            ),
-    ),
-  );
+      ),
+    );
+  }
 
   Widget _buildBatalButton() => SizedBox(
     height: 48,
     child: ElevatedButton(
-      onPressed: _saving ? null : _confirmCancel,
+      onPressed: (_saving || _uploadingPhoto) ? null : _confirmCancel,
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.danger,
         foregroundColor: Colors.white,

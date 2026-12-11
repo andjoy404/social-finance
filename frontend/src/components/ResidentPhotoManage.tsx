@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Button, Modal, Popconfirm, message } from 'antd'
-import { CameraOutlined, DeleteOutlined } from '@ant-design/icons'
+import { CameraOutlined, DeleteOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useAuth, hasPermission } from '@/app/AuthContext'
 import { apiUploadResidentPhoto, apiDeleteResidentPhoto, getSessionPair, ApiError } from '@/app/api'
+import { ResidentAvatar } from '@/components/ResidentAvatar'
 
 type ResidentPhotoManageProps = {
   residentId: string
@@ -27,7 +28,7 @@ function isAcceptedImageFile(file: File): boolean {
 }
 
 /** Map any upload/delete failure to a user-friendly Indonesian message. */
-function toUploadErrorMessage(err: unknown): string {
+export function toUploadErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     switch (err.status) {
       case 400:
@@ -228,5 +229,170 @@ export function ResidentPhotoManage({ residentId, fullName, avatarPath, onChange
         ) : null}
       </Modal>
     </span>
+  )
+}
+
+type ResidentPhotoDraftPickerProps = {
+  fullName: string
+  selectedFile: File | null
+  onChange: (file: File | null) => void
+  disabled?: boolean
+  uploadError?: string | null
+  onRetryUpload?: () => void
+  retrying?: boolean
+}
+
+/**
+ * Local draft profile-photo picker for "Tambah Warga" before a resident ID exists.
+ *
+ * Reuses the exact same validation limits (5 MiB, JPEG/PNG/WebP), avatar styling,
+ * and `resident.profile_photo.manage` effective-permission gate as [ResidentPhotoManage].
+ */
+export function ResidentPhotoDraftPicker({
+  fullName,
+  selectedFile,
+  onChange,
+  disabled = false,
+  uploadError,
+  onRetryUpload,
+  retrying = false,
+}: ResidentPhotoDraftPickerProps) {
+  const { user } = useAuth()
+  const canManage = hasPermission(user, 'resident.profile_photo.manage')
+
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const fileInputId = useId()
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null)
+  const [validationError, setValidationError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setPreviewUrl(null)
+      return
+    }
+    const url = URL.createObjectURL(selectedFile)
+    setPreviewUrl(url)
+    return () => {
+      URL.revokeObjectURL(url)
+    }
+  }, [selectedFile])
+
+  const handlePicked = (file: File | null) => {
+    if (!file) return
+    if (file.size > MAX_BYTES) {
+      const msg = 'Ukuran maksimum foto profil adalah 5 MB.'
+      setValidationError(msg)
+      message.error(msg)
+      return
+    }
+    if (!isAcceptedImageFile(file)) {
+      const msg = 'Format foto tidak didukung. Gunakan JPG, PNG, atau WebP.'
+      setValidationError(msg)
+      message.error(msg)
+      return
+    }
+    setValidationError(null)
+    onChange(file)
+  }
+
+  if (!canManage) return null
+
+  const displayError = uploadError || validationError
+
+  return (
+    <div
+      data-testid="resident-photo-draft-section"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 16,
+        padding: '12px 14px',
+        borderRadius: 'var(--sf-radius-md)',
+        border: '1px solid var(--sf-border)',
+        background: 'var(--sf-surface-subtle)',
+      }}
+    >
+      {previewUrl ? (
+        <img
+          data-testid="resident-photo-draft-preview"
+          src={previewUrl}
+          alt={`Preview foto ${fullName || 'Warga Baru'}`}
+          style={{
+            width: 72,
+            height: 72,
+            borderRadius: '50%',
+            objectFit: 'cover',
+            border: '1px solid var(--sf-border)',
+          }}
+        />
+      ) : (
+        <ResidentAvatar name={fullName || 'Warga Baru'} size={72} />
+      )}
+
+      <input
+        id={fileInputId}
+        ref={inputRef}
+        data-testid="resident-photo-draft-input"
+        type="file"
+        accept={ACCEPT}
+        style={{ display: 'none' }}
+        onChange={(e) => handlePicked(e.target.files?.[0] ?? null)}
+      />
+
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+        <Button
+          size="small"
+          icon={<CameraOutlined />}
+          disabled={disabled || retrying}
+          onClick={() => {
+            if (inputRef.current) {
+              inputRef.current.value = ''
+              inputRef.current.click()
+            }
+          }}
+        >
+          {selectedFile ? 'Ganti Foto' : 'Pilih Foto'}
+        </Button>
+        {selectedFile ? (
+          <Button
+            size="small"
+            danger
+            icon={<DeleteOutlined />}
+            disabled={disabled || retrying}
+            onClick={() => {
+              setValidationError(null)
+              onChange(null)
+            }}
+          >
+            Hapus
+          </Button>
+        ) : null}
+      </div>
+
+      {displayError ? (
+        <div
+          role="alert"
+          data-testid="resident-photo-draft-error"
+          style={{ fontSize: 12, color: 'var(--sf-danger)', textAlign: 'center', lineHeight: 1.4 }}
+        >
+          {displayError}
+        </div>
+      ) : null}
+
+      {uploadError && onRetryUpload && selectedFile ? (
+        <Button
+          size="small"
+          type="primary"
+          className={SF_BTN_POSITIVE}
+          icon={<ReloadOutlined />}
+          loading={retrying}
+          onClick={onRetryUpload}
+        >
+          Coba Unggah Ulang
+        </Button>
+      ) : null}
+    </div>
   )
 }

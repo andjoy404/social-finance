@@ -263,3 +263,220 @@ class _ResidentPhotoManageState extends ConsumerState<ResidentPhotoManage> {
     );
   }
 }
+
+/// Local draft profile-photo picker for "Tambah Warga" before a resident ID exists.
+///
+/// Mirrors [ResidentPhotoManage] visually (84dp circular avatar, camera/delete
+/// buttons, 5 MiB + JPEG/PNG/WebP guard) and uses the exact same
+/// `resident.profile_photo.manage` effective-permission gate.
+class ResidentPhotoDraftPicker extends ConsumerStatefulWidget {
+  final String fullName;
+  final XFile? selectedPhoto;
+  final bool busy;
+  final String? uploadError;
+  final VoidCallback? onRetryUpload;
+  final ValueChanged<XFile?> onChanged;
+  final Future<XFile?> Function()? pickImageOverride;
+
+  const ResidentPhotoDraftPicker({
+    super.key,
+    required this.fullName,
+    required this.selectedPhoto,
+    this.busy = false,
+    this.uploadError,
+    this.onRetryUpload,
+    required this.onChanged,
+    this.pickImageOverride,
+  });
+
+  static const int maxBytes = 5 * 1024 * 1024; // 5 MiB — matches backend limit.
+  static final RegExp _acceptedExtRe = RegExp(
+    r'\.(jpe?g|png|webp)$',
+    caseSensitive: false,
+  );
+
+  static String mapUploadError(Object e) {
+    if (e is DioException) {
+      final status = e.response?.statusCode;
+      if (status == 403 || status == 401) {
+        return 'Anda tidak berwenang mengubah foto ini.';
+      }
+      if (status == 400) {
+        return 'File foto tidak valid (format atau ukuran).';
+      }
+      if (status == 413) {
+        return 'File terlalu besar (maks 5 MB).';
+      }
+      if (status == 415) {
+        return 'Format file tidak didukung. Gunakan JPG, PNG, atau WebP.';
+      }
+    }
+    return 'Gagal mengunggah foto.';
+  }
+
+  @override
+  ConsumerState<ResidentPhotoDraftPicker> createState() =>
+      _ResidentPhotoDraftPickerState();
+}
+
+class _ResidentPhotoDraftPickerState
+    extends ConsumerState<ResidentPhotoDraftPicker> {
+  String? _validationError;
+
+  Future<void> _pickPhoto() async {
+    XFile? picked;
+    try {
+      if (widget.pickImageOverride != null) {
+        picked = await widget.pickImageOverride!();
+      } else {
+        final picker = ImagePicker();
+        picked = await picker.pickImage(
+          source: ImageSource.gallery,
+          maxWidth: 1024,
+          maxHeight: 1024,
+          imageQuality: 85,
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _validationError = 'Tidak dapat membuka galeri.');
+      }
+      return;
+    }
+    if (picked == null) return;
+
+    final fileName = picked.name.isNotEmpty ? picked.name : picked.path;
+    final mime = picked.mimeType?.toLowerCase();
+    final validMime = mime == 'image/jpeg' ||
+        mime == 'image/png' ||
+        mime == 'image/webp';
+    final validExt = ResidentPhotoDraftPicker._acceptedExtRe.hasMatch(fileName);
+    if (!validMime && !validExt) {
+      if (mounted) {
+        setState(
+          () => _validationError =
+              'Format foto tidak didukung. Gunakan JPG, PNG, atau WebP.',
+        );
+      }
+      return;
+    }
+
+    try {
+      final length = await picked.length();
+      if (length > ResidentPhotoDraftPicker.maxBytes) {
+        if (mounted) {
+          setState(
+            () => _validationError =
+                'Ukuran maksimum foto profil adalah 5 MB.',
+          );
+        }
+        return;
+      }
+    } on FileSystemException {
+      // Fall through and let backend enforce size limit.
+    }
+
+    if (!mounted) return;
+    setState(() => _validationError = null);
+    widget.onChanged(picked);
+  }
+
+  void _removePhoto() {
+    setState(() => _validationError = null);
+    widget.onChanged(null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = ref.watch(authRepositoryProvider)?.valueOrNull;
+    final canManage = canManageResidentProfilePhoto(user);
+    if (!canManage) {
+      return const SizedBox.shrink();
+    }
+
+    final photo = widget.selectedPhoto;
+    final displayError = widget.uploadError ?? _validationError;
+
+    return Column(
+      key: const Key('resident-photo-draft-section'),
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (photo != null)
+          ClipOval(
+            key: const Key('resident-photo-draft-preview'),
+            child: SizedBox(
+              width: 84,
+              height: 84,
+              child: Image.file(
+                File(photo.path),
+                width: 84,
+                height: 84,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => ResidentAvatar(
+                  name: widget.fullName,
+                  avatarPath: null,
+                  size: 84,
+                ),
+              ),
+            ),
+          )
+        else
+          ResidentAvatar(
+            name: widget.fullName,
+            avatarPath: null,
+            size: 84,
+          ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              key: const Key('resident-photo-draft-pick'),
+              onPressed: widget.busy ? null : _pickPhoto,
+              icon: const Icon(Icons.photo_camera_outlined, size: 16),
+              label: Text(photo == null ? 'Pilih Foto' : 'Ganti Foto'),
+            ),
+            if (photo != null)
+              TextButton.icon(
+                key: const Key('resident-photo-draft-remove'),
+                onPressed: widget.busy ? null : _removePhoto,
+                icon: const Icon(Icons.delete_outline, size: 16),
+                label: const Text('Hapus'),
+              ),
+            if (widget.busy)
+              const Padding(
+                padding: EdgeInsets.all(6),
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+          ],
+        ),
+        if (displayError != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            displayError,
+            key: const Key('resident-photo-draft-error'),
+            style: TextStyle(color: AppColors.danger, fontSize: 12),
+            textAlign: TextAlign.center,
+          ),
+        ],
+        if (widget.uploadError != null &&
+            widget.onRetryUpload != null &&
+            photo != null) ...[
+          const SizedBox(height: 8),
+          FilledButton.icon(
+            key: const Key('resident-photo-draft-retry'),
+            onPressed: widget.busy ? null : widget.onRetryUpload,
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Coba Unggah Ulang'),
+          ),
+        ],
+      ],
+    );
+  }
+}

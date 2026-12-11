@@ -1,22 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'package:social_finance/core/navigators/form_navigation_guard.dart';
 import 'package:social_finance/core/theme/app_colors.dart';
 import 'package:social_finance/core/theme/app_radius.dart';
 import 'package:social_finance/core/theme/app_spacing.dart';
+import 'package:social_finance/core/utils/permissions.dart';
 import 'package:social_finance/core/widgets/app_text_field.dart';
+import 'package:social_finance/features/auth/data/mock_auth_repository.dart';
 import '../../data/api_warga_models.dart';
+import '../../data/profile_photo_api.dart';
 import '../../data/warga_repository.dart';
 import '../../data/warga_providers.dart';
+import '../widgets/resident_photo_manage.dart';
 import '../../../iuran/data/iuran_providers.dart';
 
 /// Screen for creating a new household (adding a warga/head of family).
 class HouseholdCreateScreen extends ConsumerStatefulWidget {
   final bool isSuperAdmin;
+  final Future<XFile?> Function()? pickPhotoOverride;
 
-  const HouseholdCreateScreen({super.key, required this.isSuperAdmin});
+  const HouseholdCreateScreen({
+    super.key,
+    required this.isSuperAdmin,
+    this.pickPhotoOverride,
+  });
 
   @override
   ConsumerState<HouseholdCreateScreen> createState() =>
@@ -44,6 +54,9 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
   bool _rtLoading = false;
   String? _error;
   List<String> _validationErrors = [];
+  XFile? _pendingPhoto;
+  String? _createdResidentId;
+  String? _photoUploadError;
 
   static const String _routePath = '/home/warga/baru';
   late final FormSnapshot _snapshot;
@@ -62,6 +75,7 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
     'endDate': _endDate,
     'isActive': _isActive,
     'selectedRtId': _selectedRtId,
+    'pendingPhoto': _pendingPhoto?.path,
   };
 
   @override
@@ -160,12 +174,82 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
     return errors.isEmpty;
   }
 
+  Future<void> _uploadPendingPhoto(String residentId) async {
+    final photo = _pendingPhoto;
+    if (photo == null) {
+      await ref.read(wargaListProvider.notifier).refresh();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Data warga berhasil ditambahkan.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/warga',
+        );
+      }
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+      _photoUploadError = null;
+    });
+
+    try {
+      final photoApi = ref.read(profilePhotoApiProvider);
+      final fileName = photo.name.isNotEmpty
+          ? photo.name
+          : photo.path.split('/').last;
+      await photoApi.upload(residentId, photo.path, fileName);
+
+      await ref.read(wargaListProvider.notifier).refresh();
+      ref.read(overdueWarningSummaryProvider.notifier).refresh();
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Data warga dan foto profil berhasil ditambahkan.'),
+            backgroundColor: AppColors.success,
+          ),
+        );
+        FormNavigationGuard.exitAfterSave(
+          context,
+          routePath: _routePath,
+          fallbackRoute: '/home/warga',
+        );
+      }
+    } catch (e) {
+      final reason = ResidentPhotoDraftPicker.mapUploadError(e);
+      if (mounted) {
+        setState(() {
+          _photoUploadError =
+              'Data warga sudah berhasil dibuat, tetapi foto profil gagal diunggah: $reason';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   Future<void> _save() async {
+    // If resident was already created and only photo upload failed, retry upload
+    // using the stored resident ID — NEVER create a duplicate resident.
+    if (_createdResidentId != null) {
+      await _uploadPendingPhoto(_createdResidentId!);
+      return;
+    }
+
     if (!_validate()) return;
 
     setState(() {
       _saving = true;
       _error = null;
+      _photoUploadError = null;
     });
 
     try {
@@ -188,7 +272,7 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
         isActive: _isActive,
       );
 
-      await repo.createHousehold(
+      final created = await repo.createHouseholdWithResult(
         request: request,
         rtId: widget.isSuperAdmin ? _selectedRtId : null,
       );
@@ -199,20 +283,43 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
       // Refresh overdue warning summary
       ref.read(overdueWarningSummaryProvider.notifier).refresh();
 
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Data warga berhasil ditambahkan.'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-        // Successful save — exit via official guard path without dialog.
-        FormNavigationGuard.exitAfterSave(
-          context,
-          routePath: _routePath,
-          fallbackRoute: '/home/warga',
-        );
+      final user = ref.read(authRepositoryProvider)?.valueOrNull;
+      final shouldUploadPhoto =
+          _pendingPhoto != null && canManageResidentProfilePhoto(user);
+
+      if (!shouldUploadPhoto) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Data warga berhasil ditambahkan.'),
+              backgroundColor: AppColors.success,
+            ),
+          );
+          // Successful save — exit via official guard path without dialog.
+          FormNavigationGuard.exitAfterSave(
+            context,
+            routePath: _routePath,
+            fallbackRoute: '/home/warga',
+          );
+        }
+        return;
       }
+
+      final residentId = created.headResidentId;
+      if (residentId == null || residentId.isEmpty) {
+        if (mounted) {
+          setState(() {
+            _photoUploadError =
+                'Data warga sudah berhasil dibuat, tetapi ID warga tidak tersedia untuk unggah foto. Silakan unggah melalui Ubah Warga.';
+          });
+        }
+        return;
+      }
+
+      if (mounted) {
+        setState(() => _createdResidentId = residentId);
+      }
+      await _uploadPendingPhoto(residentId);
     } catch (e) {
       final error = ref.read(wargaRepositoryProvider).mapDioError(e);
       if (mounted) {
@@ -257,6 +364,26 @@ class _HouseholdCreateScreenState extends ConsumerState<HouseholdCreateScreen> {
           child: ListView(
             padding: const EdgeInsets.all(AppSpacing.base),
             children: [
+              // Profile photo picker (visible only for users with resident.profile_photo.manage)
+              Center(
+                child: ResidentPhotoDraftPicker(
+                  fullName: _headNameCtrl.text.trim().isNotEmpty
+                      ? _headNameCtrl.text.trim()
+                      : 'Warga Baru',
+                  selectedPhoto: _pendingPhoto,
+                  busy: _saving,
+                  uploadError: _photoUploadError,
+                  onRetryUpload: _createdResidentId != null
+                      ? () => _uploadPendingPhoto(_createdResidentId!)
+                      : null,
+                  onChanged: (photo) => setState(() {
+                    _pendingPhoto = photo;
+                    if (photo == null) _photoUploadError = null;
+                  }),
+                  pickImageOverride: widget.pickPhotoOverride,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
               // Error message
               if (_error != null)
                 Container(

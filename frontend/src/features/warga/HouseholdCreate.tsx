@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { useAuth } from '@/app/AuthContext'
+import { message } from 'antd'
+import { useAuth, hasPermission } from '@/app/AuthContext'
 import { hasWargaWriteAccess } from '@/app/wargaAuth'
 import { isSnapshotDirty, useUnsavedChangesGuard } from '@/hooks/useUnsavedChangesGuard'
 import {
@@ -7,6 +8,7 @@ import {
   getHousehold,
   updateHousehold,
   apiListRTs,
+  apiUploadResidentPhoto,
   ApiError as ApiErrorType,
   clearSessionPair,
   getSessionPair,
@@ -17,6 +19,7 @@ import {
 } from '@/app/api'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Modal, ModalHeader, ModalBody, ModalFooter } from '@/components/Modal'
+import { ResidentPhotoDraftPicker, toUploadErrorMessage } from '@/components/ResidentPhotoManage'
 import { SearchableSelect } from '@/components/SearchableSelect'
 import {
   HomeOutlined,
@@ -360,6 +363,9 @@ export function HouseholdCreate() {
   const [startDate, setStartDate] = useState('')
   const [endDate, setEndDate] = useState('')
   const [validationErrors, setValidationErrors] = useState<string[]>([])
+  const [pendingPhoto, setPendingPhoto] = useState<File | null>(null)
+  const [createdResidentId, setCreatedResidentId] = useState<string | null>(null)
+  const [photoUploadError, setPhotoUploadError] = useState<string | null>(null)
 
   /* SUPER_ADMIN RT selector state */
   const [rtOptions, setRtOptions] = useState<ApiRT[]>([])
@@ -368,9 +374,11 @@ export function HouseholdCreate() {
   const [rtLoading, setRtLoading] = useState(false)
   const [rtError, setRtError] = useState<ApiErrorType | null>(null)
 
+  const canManagePhoto = hasPermission(user, 'resident.profile_photo.manage')
+
   const isDirty = isSnapshotDirty(
-    { form, startDate, endDate, selectedRtId },
-    { form: emptyHouseholdForm, startDate: '', endDate: '', selectedRtId: initialRtId },
+    { form, startDate, endDate, selectedRtId, hasPendingPhoto: Boolean(pendingPhoto) },
+    { form: emptyHouseholdForm, startDate: '', endDate: '', selectedRtId: initialRtId, hasPendingPhoto: false },
   )
   const { guardedClose, exitAfterSave, confirmModal } = useUnsavedChangesGuard({
     isDirty,
@@ -419,10 +427,46 @@ export function HouseholdCreate() {
     if (validationErrors.length > 0) setValidationErrors([])
   }
 
+  const uploadPendingPhoto = async (residentId: string, file: File | null) => {
+    if (!file) {
+      exitAfterSave(() => navigate('/warga'))
+      return
+    }
+    const pair = getSessionPair()
+    if (!pair?.accessToken) { navigate('/login'); return }
+    setLoading(true)
+    setPhotoUploadError(null)
+    try {
+      await apiUploadResidentPhoto(pair.accessToken, residentId, file)
+      message.success('Data warga dan foto profil berhasil disimpan.')
+      exitAfterSave(() => navigate('/warga'))
+    } catch (err) {
+      if (err instanceof ApiErrorType && err.code === 'auth_expired') {
+        clearSessionPair()
+        navigate('/login')
+        return
+      }
+      setPhotoUploadError(
+        `Data warga sudah berhasil dibuat, tetapi foto profil gagal diunggah: ${toUploadErrorMessage(err)}`,
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
+
+    // If resident was already created and only photo upload failed, retry upload
+    // using the stored resident ID — NEVER create a duplicate resident.
+    if (createdResidentId) {
+      await uploadPendingPhoto(createdResidentId, pendingPhoto)
+      return
+    }
+
     setValidationErrors([])
     setError(null)
+    setPhotoUploadError(null)
 
     const errs: string[] = []
     if (!form.house_number.trim()) errs.push('Nomor rumah harus diisi.')
@@ -472,8 +516,24 @@ export function HouseholdCreate() {
         body.rt_id = selectedRtId
       }
 
-      await createHousehold(pair.accessToken, body)
-      exitAfterSave(() => navigate('/warga'))
+      const created = await createHousehold(pair.accessToken, body)
+      const shouldUploadPhoto = Boolean(pendingPhoto) && canManagePhoto
+
+      if (!shouldUploadPhoto) {
+        exitAfterSave(() => navigate('/warga'))
+        return
+      }
+
+      const residentId = created?.head_resident?.id
+      if (!residentId) {
+        setPhotoUploadError(
+          'Data warga sudah berhasil dibuat, tetapi ID warga tidak tersedia untuk unggah foto. Silakan unggah melalui Ubah Warga.',
+        )
+        return
+      }
+
+      setCreatedResidentId(residentId)
+      await uploadPendingPhoto(residentId, pendingPhoto)
     } catch (err) {
       if (err instanceof ApiErrorType && err.code === 'auth_expired') {
         clearSessionPair()
@@ -537,6 +597,23 @@ export function HouseholdCreate() {
               Memuat daftar RT...
             </div>
           )}
+
+          <ResidentPhotoDraftPicker
+            fullName={form.head_name.trim() || 'Warga Baru'}
+            selectedFile={pendingPhoto}
+            onChange={(file) => {
+              setPendingPhoto(file)
+              if (!file) setPhotoUploadError(null)
+            }}
+            disabled={loading}
+            uploadError={photoUploadError}
+            onRetryUpload={
+              createdResidentId
+                ? () => void uploadPendingPhoto(createdResidentId, pendingPhoto)
+                : undefined
+            }
+            retrying={loading}
+          />
 
           <HouseholdFormFields
             form={form}
