@@ -79,14 +79,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     }
   }
 
-  bool _isKetuaRT(Map<String, dynamic>? user) {
-    if (user == null) return false;
-    final sysRole = (user['system_role'] ?? '').toString().trim().toLowerCase();
-    if (sysRole == 'super_admin' || user['role'] == AppRole.superAdmin) {
-      return false;
-    }
-    final jabatan = (user['jabatan'] ?? '').toString().trim().toLowerCase();
-    return jabatan == 'ketua';
+  bool _isKeamananPosition(String rawPosition) {
+    final normalized = rawPosition.trim().toLowerCase();
+    return normalized == 'keamanan' ||
+        normalized == 'keamanan_rt' ||
+        normalized == 'seksi_keamanan' ||
+        normalized == 'seksi_keamanan_rt';
   }
 
   @override
@@ -695,8 +693,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       final resident = wargaMap[o.id];
       final avatarPath = o.avatarPath ?? resident?.avatarPath;
       final avatarThumbPath = o.avatarThumbPath ?? resident?.avatarThumbPath;
-                      final canViewContact = _isKetuaRT(ref.read(authRepositoryProvider)?.asData?.value);
-      final phone = canViewContact ? (o.phone ?? '') : '';
+      // Scoped exception: on-duty Petugas Keamanan phone is provided by backend
+      // to all authenticated roles; never fall back to another resident's phone.
+      final phone = (o.phone ?? '').trim();
       final name = o.name;
       return {
         'avatarPath': avatarPath ?? '',
@@ -791,32 +790,48 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                                 color: AppColors.accent,
                                               ),
                                         ),
-                                        if (hasPhone) ...[
-                                          const SizedBox(height: 2),
-                                          Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const Icon(
-                                                Icons.phone,
-                                                size: 11,
-                                                color: AppColors.success,
-                                              ),
-                                              const SizedBox(width: 3),
-                                              Text(
-                                                phone.trim(),
+                                        const SizedBox(height: 2),
+                                        Row(
+                                          children: [
+                                            Icon(
+                                              Icons.phone,
+                                              size: 11,
+                                              color: hasPhone
+                                                  ? AppColors.success
+                                                  : theme.colorScheme
+                                                        .onSurfaceVariant,
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Flexible(
+                                              child: Text(
+                                                hasPhone
+                                                    ? phone.trim()
+                                                    : 'Nomor telepon tidak tersedia',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  fontFamily: 'monospace',
-                                                  letterSpacing: 0.6,
-                                                  fontWeight: FontWeight.w700,
-                                                  fontSize: 11,
-                                                  color: AppColors.warning,
-                                                ),
+                                                style: hasPhone
+                                                    ? const TextStyle(
+                                                        fontFamily: 'monospace',
+                                                        letterSpacing: 0.6,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        fontSize: 11,
+                                                        color:
+                                                            AppColors.warning,
+                                                      )
+                                                    : theme.textTheme.bodySmall
+                                                          ?.copyWith(
+                                                            fontSize: 11,
+                                                            fontStyle: FontStyle
+                                                                .italic,
+                                                            color: theme
+                                                                .colorScheme
+                                                                .onSurfaceVariant,
+                                                          ),
                                               ),
-                                            ],
-                                          ),
-                                        ],
+                                            ),
+                                          ],
+                                        ),
                                       ],
                                     ),
                                   ),
@@ -1119,10 +1134,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       final name = member.name.trim();
                       final warga = memberWargaMap[member.userId];
                       final memberPhone = (member.phone ?? '').trim();
-                      // Contact privacy: only exact RT jabatan "ketua" may receive phone/email.
-                      // Backend redacts for everyone else; UI must not display leaked/fallback contacts.
-      final canViewContact = _isKetuaRT(ref.read(authRepositoryProvider)?.asData?.value);
-                      final showPhone = canViewContact && memberPhone.isNotEmpty;
+                      // Scoped exception: ONLY Petugas Keamanan org chart nodes
+                      // display phone numbers to all authenticated users.
+                      // Non-Keamanan nodes must never display phone numbers.
+                      final isKeamananNode = _isKeamananPosition(
+                        member.jabatan.isNotEmpty ? member.jabatan : jabatan,
+                      );
+                      final hasPhone = memberPhone.isNotEmpty;
                       final houseNumber = warga?.houseNumber.trim() ?? '';
                       return Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1190,29 +1208,47 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                                         ],
                                       ),
                                     ],
-                                    // Ketua RT dan Keamanan → tampilkan nomor telepon
-                                    if (showPhone) ...[
+                                    // Hanya node Petugas Keamanan yang menampilkan nomor telepon
+                                    if (isKeamananNode) ...[
                                       const SizedBox(height: 2),
                                       Row(
                                         crossAxisAlignment:
                                             CrossAxisAlignment.center,
                                         children: [
-                                          const Icon(
+                                          Icon(
                                             Icons.phone,
                                             size: 11,
-                                            color: AppColors.success,
+                                            color: hasPhone
+                                                ? AppColors.success
+                                                : theme.colorScheme
+                                                      .onSurfaceVariant,
                                           ),
                                           const SizedBox(width: 3),
-                                          Text(
-                                            memberPhone,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontFamily: 'monospace',
-                                              letterSpacing: 0.6,
-                                              fontWeight: FontWeight.w700,
-                                              fontSize: 11,
-                                              color: AppColors.warning,
+                                          Flexible(
+                                            child: Text(
+                                              hasPhone
+                                                  ? memberPhone
+                                                  : 'Nomor telepon tidak tersedia',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: hasPhone
+                                                  ? const TextStyle(
+                                                      fontFamily: 'monospace',
+                                                      letterSpacing: 0.6,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      fontSize: 11,
+                                                      color: AppColors.warning,
+                                                    )
+                                                  : theme.textTheme.bodySmall
+                                                        ?.copyWith(
+                                                          fontSize: 11,
+                                                          fontStyle:
+                                                              FontStyle.italic,
+                                                          color: theme
+                                                              .colorScheme
+                                                              .onSurfaceVariant,
+                                                        ),
                                             ),
                                           ),
                                         ],

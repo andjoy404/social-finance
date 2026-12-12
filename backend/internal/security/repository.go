@@ -2960,7 +2960,7 @@ func (r *Repository) GetOnDutyOfficers(ctx context.Context, rtID string, now tim
 			       to_char(s.start_time_snapshot, 'HH24:MI') AS shift_start,
 			       to_char(s.end_time_snapshot, 'HH24:MI') AS shift_end,
 			       COALESCE(ar.status, 'belum_hadir') AS status,
-			       COALESCE(u.phone, (SELECT r.phone FROM residents r WHERE r.user_id = u.id AND r.is_active = true LIMIT 1)) AS phone,
+			       COALESCE(NULLIF(TRIM(u.phone), ''), (SELECT NULLIF(TRIM(r.phone), '') FROM residents r WHERE r.user_id = u.id AND r.rt_id = $1 AND r.is_active = true LIMIT 1)) AS phone,
 			       (SELECT r.avatar_path FROM residents r WHERE r.user_id = u.id AND r.is_active = true LIMIT 1) AS avatar_path,
 			       (SELECT r.avatar_thumb_path FROM residents r WHERE r.user_id = u.id AND r.is_active = true LIMIT 1) AS avatar_thumb_path,
 			       ar.checked_in_at, s.scheduled_start_at,

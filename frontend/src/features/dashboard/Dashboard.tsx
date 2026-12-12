@@ -498,7 +498,8 @@ export function Dashboard() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               {security.officers.map((officer) => {
                 const name = officer.full_name ?? ''
-                const phoneRow = officer.phone_number && officer.phone_number.trim() !== ''
+                const trimmedPhone = (officer.phone_number ?? '').trim()
+                const hasPhone = trimmedPhone !== ''
                 return (
                   <div
                     key={officer.user_id}
@@ -525,14 +526,28 @@ export function Dashboard() {
                           {name}
                         </span>
                       </div>
-                      {phoneRow && (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <PhoneOutlined style={{ fontSize: 12, color: '#16A34A', flexShrink: 0 }} />
-                          <span style={{ fontSize: 12, color: 'var(--sf-text-secondary, #94a3b8)', letterSpacing: '0.02em' }}>
-                            {officer.phone_number}
-                          </span>
-                        </div>
-                      )}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <PhoneOutlined
+                          style={{
+                            fontSize: 12,
+                            color: hasPhone ? '#16A34A' : 'var(--sf-text-muted)',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span
+                          style={{
+                            fontSize: 12,
+                            color: hasPhone ? 'var(--sf-text-secondary, #94a3b8)' : 'var(--sf-text-muted)',
+                            fontStyle: hasPhone ? 'normal' : 'italic',
+                            letterSpacing: hasPhone ? '0.02em' : 'normal',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {hasPhone ? trimmedPhone : 'Nomor telepon tidak tersedia'}
+                        </span>
+                      </div>
                     </div>
                   </div>
                 )
@@ -797,11 +812,12 @@ export function Dashboard() {
                     >
                       {node.members.length > 0 ? (
                         node.members.map((member) => {
-                          const posLower = (member.jabatan ?? '').toLowerCase()
-                          const isKetuaPos = posLower === 'ketua' || posLower === 'ketua_rt'
+                          const posLower = (member.jabatan || node.position || '').trim().toLowerCase()
                           const isKeamananPos = ['keamanan', 'keamanan_rt', 'seksi_keamanan', 'seksi_keamanan_rt'].includes(posLower)
-                          // Backend sends phone for Ketua RT and Keamanan positions to all authenticated RT members
-                          const showPhone = isKetuaPos || isKeamananPos
+                          // Scoped exception: ONLY Petugas Keamanan nodes display phone number
+                          // to all authenticated users; non-Keamanan nodes never display phone.
+                          const trimmedPhone = (member.phone ?? '').trim()
+                          const hasPhone = trimmedPhone !== ''
                           return (
                           <div
                             key={member.user_id}
@@ -846,19 +862,29 @@ export function Dashboard() {
                                   <span>{member.house_number}</span>
                                 </div>
                               )}
-                              {showPhone && member.phone && (
+                              {isKeamananPos && (
                                 <div
                                   style={{
                                     fontSize: 12,
                                     color: 'var(--sf-text-muted)',
+                                    fontStyle: hasPhone ? 'normal' : 'italic',
                                     marginTop: 4,
                                     display: 'flex',
                                     alignItems: 'center',
                                     gap: 4,
+                                    minWidth: 0,
                                   }}
                                 >
-                                  <PhoneOutlined style={{ fontSize: 11, color: '#16A34A' }} />
-                                  <span>{member.phone}</span>
+                                  <PhoneOutlined
+                                    style={{
+                                      fontSize: 11,
+                                      color: hasPhone ? '#16A34A' : 'var(--sf-text-muted)',
+                                      flexShrink: 0,
+                                    }}
+                                  />
+                                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                    {hasPhone ? trimmedPhone : 'Nomor telepon tidak tersedia'}
+                                  </span>
                                 </div>
                               )}
                               {/* Divider selalu di bawah informasi terakhir (house_number/phone) */}

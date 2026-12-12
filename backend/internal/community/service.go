@@ -1374,8 +1374,9 @@ func (s *Service) GetHomeDashboard(ctx context.Context, rtID, userFullName, user
 	}
 
 	// 5. Security on-duty info (officers actually on duty now; backed by Security Attendance module).
-	// Contact privacy: phone/email are Warga PII and must only be returned to exact RT jabatan ketua.
-	// No bypass via role, generic permission, RW membership, org structure, or Super Admin.
+	// Scoped exception: on-duty Petugas Keamanan phone numbers are exposed to all
+	// authenticated RT members on Beranda as an operational security contact.
+	// Other resident/pengurus PII and other endpoints remain strictly protected.
 	securityInfo := SecurityOnDutyInfo{
 		IsAvailable: false,
 		Message:     "Tidak ada petugas keamanan yang sedang bertugas.",
@@ -1383,16 +1384,21 @@ func (s *Service) GetHomeDashboard(ctx context.Context, rtID, userFullName, user
 	}
 	if s.onDutyReader != nil {
 		if officers, err := s.onDutyReader(ctx, rtID); err == nil && len(officers) > 0 {
-			redacted := make([]SecurityOfficer, 0, len(officers))
+			normalized := make([]SecurityOfficer, 0, len(officers))
 			for _, o := range officers {
-				if !canViewContact {
-					o.PhoneNumber = nil
+				if o.PhoneNumber != nil {
+					trimmed := strings.TrimSpace(*o.PhoneNumber)
+					if trimmed == "" {
+						o.PhoneNumber = nil
+					} else {
+						o.PhoneNumber = &trimmed
+					}
 				}
-				redacted = append(redacted, o)
+				normalized = append(normalized, o)
 			}
 			securityInfo.IsAvailable = true
 			securityInfo.Message = "Petugas keamanan sedang bertugas."
-			securityInfo.Officers = redacted
+			securityInfo.Officers = normalized
 		}
 	}
 
